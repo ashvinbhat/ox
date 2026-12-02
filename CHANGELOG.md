@@ -219,6 +219,14 @@ mission harness is frozen.
     aren't running, waiting or parked.
   `ox now --thread <local_…>` prints the brief for that thread; it defaults
   to the thread ox runs in. `ox now --json` carries the `role`.
+- `ox serve`: home in a browser, the your-move queue, read-only. The top ask
+  sits alone with its kind chip (Send shows the text to post); every other
+  ask is one line in words, its age, PR state and GitHub link behind a peek;
+  then the threads at work and a "Done today" fold. Data is the asks queue
+  over the cached PR state, never a GitHub call per page; the PR refresh job
+  starts when due, and open pages update over Server-Sent Events. Listens on
+  127.0.0.1:7400 (`OX_ADDR` to change); a non-loopback address needs
+  `--allow-remote`, and a request for another host name is refused.
 
 ### Fixed
 - `ox work refresh` named a task by its hash. yoke reads an all-digit hash

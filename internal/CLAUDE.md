@@ -52,6 +52,8 @@ It sits here so threads that aren't about ox don't load it.
 - `ox repo add/list`, `ox personas`, `ox learnings` / `ox memory recall` (the
   memory.db archive)
 - `ox opencode [dir]` — opencode with ox provider keys wired in
+- `ox serve [--allow-remote]` — home in a browser, the your-move queue,
+  read-only, on 127.0.0.1:7400 (`OX_ADDR`); pages update over SSE
 - Frozen mission harness: `ox go`, `ox watch`, `ox missions`, `ox where`,
   `ox inbox`, `ox retro`, `ox plan`, `ox mcp`
 
@@ -94,6 +96,10 @@ It sits here so threads that aren't about ox don't load it.
 - `internal/jobs` — background job status and locks in `~/.ox/jobs/`: two
   clocks (last success sets the cadence, last attempt paces retries), a pid
   lock with stale takeover, a time limit; `Failing` feeds "ox problem:".
+- `internal/web` — `ox serve`: the home view built from `Inputs` (asks queue,
+  threads, cached PRs), `html/template` pages and embedded assets, the
+  loopback and Host guards, and the SSE version stream. `internal/cli/serve.go`
+  fills `Inputs` from `~/.ox` and the desktop app, read-only.
 - Frozen harness: `internal/{harness,mission,watcher,job,mcpserver}`. A mission
   is `~/.ox/missions/m<seq>-<slug>/` (mission.yaml, plan.md, events.jsonl,
   ledger.jsonl, agents.json, jobs.json); files are truth, every process is
