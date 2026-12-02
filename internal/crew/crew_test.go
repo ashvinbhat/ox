@@ -182,6 +182,64 @@ func TestClaudeRunLeavesEventsReportAndACommit(t *testing.T) {
 	}
 }
 
+// A crew Claude builds Go from the run's own cache: the sandbox may write
+// only there and reach only Go's two hosts, and the shared module cache is
+// read through GOPROXY=file://, never written.
+func TestClaudeBuildsGoOnlyFromTheRunsOwnCache(t *testing.T) {
+	repo := newRepo(t)
+	bin, out := fake(t, "claude-done.jsonl", "README.md")
+	a, _ := NewAgent("claude", Options{Bin: bin})
+
+	e, _ := run(t, context.Background(), a, PolicyFrom(config.CrewConfig{}), Brief{Goal: "Add a line", Repo: repo})
+
+	cache := realPath(filepath.Join(e.Dir, "cache"))
+	var s struct {
+		Sandbox struct {
+			Enabled, AllowUnsandboxedCommands, EnableWeakerNetworkIsolation bool
+			Filesystem                                                      struct{ AllowWrite []string }
+			Network                                                         struct{ AllowedDomains []string }
+		}
+		Permissions struct{ Allow []string }
+	}
+	if err := readJSON(filepath.Join(e.Dir, "claude-settings.json"), &s); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Sandbox.Enabled || s.Sandbox.AllowUnsandboxedCommands || !s.Sandbox.EnableWeakerNetworkIsolation {
+		t.Errorf("sandbox = %+v", s.Sandbox)
+	}
+	if !slices.Equal(s.Sandbox.Filesystem.AllowWrite, []string{cache}) {
+		t.Errorf("writable outside the worktree: %q, want only the run's cache %q", s.Sandbox.Filesystem.AllowWrite, cache)
+	}
+	if !slices.Equal(s.Sandbox.Network.AllowedDomains, []string{"proxy.golang.org", "sum.golang.org"}) {
+		t.Errorf("reachable hosts = %q, want only Go's two", s.Sandbox.Network.AllowedDomains)
+	}
+	if !slices.Equal(s.Permissions.Allow, []string{"Bash"}) {
+		t.Errorf("allowed = %q, want Bash (still sandboxed)", s.Permissions.Allow)
+	}
+
+	env := map[string]string{}
+	for _, kv := range strings.Split(recorded(t, out, "env"), "\n") {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			env[k] = v
+		}
+	}
+	for k, want := range map[string]string{
+		"GOCACHE":     filepath.Join(cache, "go-build"),
+		"GOMODCACHE":  filepath.Join(cache, "mod"),
+		"GOPATH":      filepath.Join(cache, "gopath"),
+		"GOTOOLCHAIN": "local",
+		"GOFLAGS":     "-modcacherw",
+	} {
+		if env[k] != want {
+			t.Errorf("%s = %q, want %q", k, env[k], want)
+		}
+	}
+	shared, rest, _ := strings.Cut(env["GOPROXY"], ",")
+	if !strings.HasPrefix(shared, "file:///") || !strings.HasSuffix(shared, "/cache/download") || strings.HasPrefix(strings.TrimPrefix(shared, "file://"), cache) || rest != "https://proxy.golang.org" {
+		t.Errorf("GOPROXY = %q, want the shared module cache read-only, then proxy.golang.org", env["GOPROXY"])
+	}
+}
+
 func TestChildEnvNeverCarriesAnAnthropicKeyOrAnotherSecret(t *testing.T) {
 	parent := []string{
 		"PATH=/bin", "ANTHROPIC_AUTH_TOKEN=tok", "ANTHROPIC_BASE_URL=http://127.0.0.1:9",

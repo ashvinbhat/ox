@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -13,17 +14,50 @@ type claudeAgent struct{ Options }
 
 func (a claudeAgent) Name() string { return "claude" }
 
-// claudeSettings turn Claude Code's sandbox on for the run: commands run
-// sandboxed and need no prompt, none may step outside it, and edits in the
-// worktree are accepted. Anything else would prompt, and with
-// --permission-prompts none a prompt is a refusal.
-var claudeSettings = map[string]any{
-	"sandbox": map[string]any{
-		"enabled":                  true,
-		"autoAllowBashIfSandboxed": true,
-		"allowUnsandboxedCommands": false,
-	},
-	"permissions": map[string]any{"defaultMode": "acceptEdits"},
+// goHosts are the only hosts a crew Claude may reach: Go's module proxy and
+// its checksum database.
+var goHosts = []string{"proxy.golang.org", "sum.golang.org"}
+
+// claudeSettings turn Claude Code's sandbox on for the run: every command
+// runs sandboxed with no prompt (one with a shell variable too), none may
+// step outside it, and edits in the worktree are accepted. Anything else
+// would prompt, and with --permission-prompts none a prompt is a refusal.
+// Outside the worktree only the run's cache is writable, and only goHosts
+// are reachable. Weaker network isolation lets Go's TLS reach macOS's
+// trustd; without it Go can't verify proxy.golang.org.
+func claudeSettings(cache string) map[string]any {
+	return map[string]any{
+		"sandbox": map[string]any{
+			"enabled":                      true,
+			"autoAllowBashIfSandboxed":     true,
+			"allowUnsandboxedCommands":     false,
+			"enableWeakerNetworkIsolation": true,
+			"filesystem":                   map[string]any{"allowWrite": []string{cache}},
+			"network":                      map[string]any{"allowedDomains": goHosts},
+		},
+		"permissions": map[string]any{"defaultMode": "acceptEdits", "allow": []string{"Bash"}},
+	}
+}
+
+// goEnv points Go at the run's own caches under cache. Modules already in
+// the shared module cache come from it read-only (GOPROXY=file://), the
+// rest from proxy.golang.org. The shared build and module caches are never
+// written: a later unsandboxed build would trust what a run planted there.
+func goEnv(cache string) []string {
+	proxy := "https://proxy.golang.org"
+	if out, err := exec.Command("go", "env", "GOMODCACHE").Output(); err == nil {
+		if shared := strings.TrimSpace(string(out)); filepath.IsAbs(shared) {
+			proxy = "file://" + filepath.Join(shared, "cache", "download") + "," + proxy
+		}
+	}
+	return []string{
+		"GOCACHE=" + filepath.Join(cache, "go-build"),
+		"GOMODCACHE=" + filepath.Join(cache, "mod"),
+		"GOPATH=" + filepath.Join(cache, "gopath"),
+		"GOPROXY=" + proxy,
+		"GOTOOLCHAIN=local",
+		"GOFLAGS=-modcacherw",
+	}
 }
 
 // claudeTools are the only tools a crew Claude gets: the shell and files. By
@@ -34,10 +68,16 @@ const claudeTools = "Bash,Read,Edit,Write,NotebookEdit"
 
 // Start runs `claude -p` in the worktree on the CLI's own login. User
 // settings and MCP servers stay out (his hooks are for his desktop threads);
-// the repo's project settings and the run's settings file apply.
+// the repo's project settings and the run's settings file apply. Go builds
+// use <run>/cache.
 func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
+	cache := filepath.Join(s.Dir, "cache")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		return nil, err
+	}
+	cache = realPath(cache)
 	settings := filepath.Join(s.Dir, "claude-settings.json")
-	data, _ := json.MarshalIndent(claudeSettings, "", "  ")
+	data, _ := json.MarshalIndent(claudeSettings(cache), "", "  ")
 	if err := os.WriteFile(settings, data, 0o644); err != nil {
 		return nil, err
 	}
@@ -52,7 +92,7 @@ func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 		name:  a.Name(),
 		bin:   a.bin("claude"),
 		args:  args,
-		env:   childEnv(os.Environ(), a.Secrets, a.Keys),
+		env:   append(childEnv(os.Environ(), a.Secrets, a.Keys), goEnv(cache)...),
 		stdin: s.Brief.Prompt(),
 		parse: &claudeParser{tracker: newTracker(s.Workdir)},
 	}, s)
