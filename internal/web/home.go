@@ -17,6 +17,7 @@ import (
 
 	"github.com/ashvinbhat/ox/internal/asks"
 	"github.com/ashvinbhat/ox/internal/desktop"
+	"github.com/ashvinbhat/ox/internal/drover"
 	"github.com/ashvinbhat/ox/internal/stops"
 )
 
@@ -30,6 +31,8 @@ type Inputs struct {
 	Reviews  []Review                 // the PRs behind review asks
 	Stops    []stops.Stop
 	Problems []string // ox's background jobs that keep failing
+	Chats    []drover.Summary
+	Drover   bool // chats run here: each ask offers Talk to Drover
 }
 
 // Thread is a desktop thread as home sees it.
@@ -75,6 +78,9 @@ type Item struct {
 	Stale   bool     `json:"stale,omitempty"`
 	Peek    []Line   `json:"peek,omitempty"`
 	Actions []Action `json:"actions"`
+	// Thread is the desktop thread a question comes from, for Talk to
+	// Drover.
+	Thread string `json:"-"`
 	// Waited is the age in words. It's left out of the page's version, so
 	// a minute passing doesn't push a refresh.
 	Waited string `json:"-"`
@@ -87,16 +93,18 @@ type Line struct {
 }
 
 // Action is one thing he can do from home: follow a link (a GitHub page in
-// a new tab, or the thread in the desktop app) or post Do to the server.
+// a new tab, the thread in the desktop app, or a Drover chat), post Do to
+// the server, or start a Drover chat about the ask Talk names.
 type Action struct {
 	Label  string `json:"label"`
 	URL    string `json:"url,omitempty"`
 	NewTab bool   `json:"newTab,omitempty"`
-	Do     string `json:"do,omitempty"`  // asks.DoSnooze or asks.DoDrop
-	Why    bool   `json:"why,omitempty"` // asks for an optional reason first
+	Do     string `json:"do,omitempty"`   // asks.DoSnooze or asks.DoDrop
+	Why    bool   `json:"why,omitempty"`  // asks for an optional reason first
+	Talk   string `json:"talk,omitempty"` // the ask a new chat is about
 }
 
-// Running is a thread at work.
+// Running is a thread or chat at work.
 type Running struct {
 	ID      string   `json:"id"`
 	Title   string   `json:"title"`
@@ -105,8 +113,9 @@ type Running struct {
 	Actions []Action `json:"actions"`
 }
 
-// Done is a thread that finished today, or an ask a merged or closed PR
-// settled. ID is the ask's id for a settled ask, so Clear can drop it.
+// Done is a thread that finished today, a chat closed today, or an ask a
+// merged or closed PR settled. ID is the ask's id for a settled ask, so
+// Clear can drop it.
 type Done struct {
 	ID      string   `json:"id"`
 	Title   string   `json:"title"`
@@ -134,19 +143,47 @@ const statusMax = 120
 
 // BuildHome lays out the queue: the top ask alone, the rest one line each,
 // running threads, and what finished today.
+//
+// Chats sit in the same sections by whose move it is: a permission card
+// first of all (Drover's turn waits on it), a chat waiting on his reply
+// after the asks, a chat at work with the running threads, and a closed one
+// in Done today.
 func BuildHome(in Inputs, now time.Time) Home {
 	ix := index(in)
 	var h Home
-	for i, a := range in.Queue.Waiting {
+	var cards, replies []Item
+	var working []Running
+	var closed []Done
+	for _, c := range in.Chats {
+		switch c.State {
+		case drover.StatePermit:
+			cards = append(cards, chatItem(c, now))
+		case drover.StateYours:
+			replies = append(replies, chatItem(c, now))
+		case drover.StateWorking:
+			working = append(working, Running{ID: chatPrefix + c.ID, Title: c.Title, Status: clip(c.Status, statusMax), Actions: openChat(c.ID)})
+		case drover.StateClosed:
+			closed = append(closed, Done{ID: chatPrefix + c.ID, Title: c.Title, Status: "chat closed", Actions: openChat(c.ID)})
+		}
+	}
+	items := cards
+	for _, a := range in.Queue.Waiting {
 		it := ix.item(a, now)
+		if in.Drover {
+			it.Actions = append(it.Actions, Action{Label: labelTalk, Talk: it.ID})
+		}
+		items = append(items, it)
+	}
+	items = append(items, replies...)
+	for i, it := range items {
 		if i == 0 {
 			h.Top = &it
 			continue
 		}
 		h.Also = append(h.Also, it)
 	}
-	h.Running = running(in.Threads)
-	h.Done = append(ix.resolved(in.Queue.Resolved), doneToday(in.Threads, now)...)
+	h.Running = append(working, running(in.Threads)...)
+	h.Done = append(append(ix.resolved(in.Queue.Resolved), closed...), doneToday(in.Threads, now)...)
 	var names []string
 	for _, d := range h.Done {
 		names = append(names, d.Title)
@@ -178,8 +215,38 @@ func index(in Inputs) lookup {
 	return ix
 }
 
+// chatItem is a chat waiting on him: a permission card, or his reply.
+func chatItem(c drover.Summary, now time.Time) Item {
+	it := Item{ID: chatPrefix + c.ID, Waited: waited(now.Sub(c.Updated)), Actions: openChat(c.ID)}
+	switch {
+	case c.State == drover.StatePermit:
+		it.Kind, it.Tone, it.Text, it.Where = "Allow", tonePeach, sentence(c.Card), c.Title
+	case c.Failed:
+		it.Kind, it.Tone, it.Text, it.Where = "Chat", toneLavender, c.Title, "Drover hit a problem"
+	case c.Status == "Not started" || c.Status == "New chat":
+		it.Kind, it.Tone, it.Text, it.Where = "Chat", toneLavender, c.Title, "not started"
+	default:
+		it.Kind, it.Tone, it.Text, it.Where = "Chat", toneLavender, c.Title, "Drover answered"
+	}
+	if c.State != drover.StatePermit && c.Status != "" {
+		it.Peek = append(it.Peek, Line{Text: c.Status})
+	}
+	return it
+}
+
+// chatPrefix marks a chat's id on home, apart from the asks'.
+const chatPrefix = "chat:"
+
+// chatPath is a Drover chat's page on this server.
+var chatPath = regexp.MustCompile(`^/chats/[a-z0-9-]{1,64}$`)
+
+// openChat opens a chat's page: every chat row's one action.
+func openChat(id string) []Action {
+	return []Action{{Label: labelChat, URL: "/chats/" + id}}
+}
+
 func (ix lookup) item(a asks.Ask, now time.Time) Item {
-	it := Item{ID: a.ID, Where: a.Where, Stale: a.Stale, Waited: waited(now.Sub(a.Since))}
+	it := Item{ID: a.ID, Where: a.Where, Stale: a.Stale, Waited: waited(now.Sub(a.Since)), Thread: a.Thread}
 	if isWeb(a.Link) {
 		it.Link = a.Link
 	}
@@ -287,6 +354,8 @@ func prState(p asks.PR) string {
 const (
 	labelThread  = "Open thread"
 	labelGitHub  = "Open on GitHub"
+	labelChat    = "Open chat"
+	labelTalk    = "Talk to Drover"
 	labelSnooze  = "Snooze for a day"
 	labelNotNeed = "Not needed"
 	labelClear   = "Clear"
@@ -522,10 +591,10 @@ func threadURL(id string) string {
 	return threadPrefix + id
 }
 
-// isLink says whether a URL is one home links to: an https page or a
-// thread's deep link.
+// isLink says whether a URL is one home links to: an https page, a
+// thread's deep link or a chat's page.
 func isLink(u string) bool {
-	if isWeb(u) {
+	if isWeb(u) || chatPath.MatchString(u) {
 		return true
 	}
 	id, ok := strings.CutPrefix(u, threadPrefix)

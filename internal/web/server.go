@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/drover"
 )
 
 //go:embed templates/*.html
@@ -27,7 +28,7 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href}).ParseFS(templateFS, "templates/*.html"))
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown}).ParseFS(templateFS, "templates/*.html"))
 
 // href lets a link through to the page only when home makes links like it:
 // https pages and threads' deep links. html/template would blank the
@@ -55,7 +56,9 @@ const csp = "default-src 'self'; script-src 'self'; style-src 'self' https://fon
 
 // Server serves home. Load is called for every page and every check for
 // changes; Refresh, when set, starts the PR state refresh if it's due; Act,
-// when set, snoozes or drops an ask, or undoes either.
+// when set, snoozes or drops an ask, or undoes either. Chats, when set, runs
+// Drover chats: their pages, home's New chat and Drover box, and Talk to
+// Drover on each ask.
 type Server struct {
 	Load        func(now time.Time) Inputs
 	Refresh     func(now time.Time)
@@ -63,11 +66,13 @@ type Server struct {
 	Now         func() time.Time
 	Every       time.Duration
 	AllowRemote bool
+	Chats       *drover.Manager
 
-	mu   sync.Mutex
-	ver  string
-	last *Home // the home view last built, for checking an action
-	subs map[chan string]struct{}
+	mu    sync.Mutex
+	ver   string
+	last  *Home // the home view last built, for checking an action
+	subs  map[chan string]struct{}
+	nudge *time.Timer
 
 	tokenOnce sync.Once
 	token     string
@@ -84,6 +89,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /home", s.fragment)
 	mux.HandleFunc("GET /events", s.events)
+	if s.Chats != nil {
+		s.chatRoutes(mux)
+	}
 	mux.HandleFunc("POST /act", s.mutating(s.act))
 	files := http.FileServerFS(staticFS)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +146,23 @@ func (s *Server) Watch(ctx context.Context) {
 	}
 }
 
+// Changed tells open home pages soon that a chat moved, without waiting for
+// the next round. Calls close together make one update.
+func (s *Server) Changed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nudge != nil {
+		return
+	}
+	s.nudge = time.AfterFunc(300*time.Millisecond, func() {
+		s.mu.Lock()
+		s.nudge = nil
+		s.mu.Unlock()
+		_, ver := s.view(s.Now())
+		s.publish(ver)
+	})
+}
+
 // Tick is one round of Watch.
 func (s *Server) Tick() {
 	now := s.Now()
@@ -166,16 +191,18 @@ func (s *Server) guard(next http.Handler) http.Handler {
 }
 
 // pageData is what the templates render. Token goes in the page's head for
-// the script to send with each action.
+// the script to send with each action. Chats turns on New chat, the Drover
+// box and Talk to Drover.
 type pageData struct {
 	Home  Home
 	Ver   string
 	Token string
+	Chats bool
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	h, ver := s.view(s.Now())
-	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.csrf()})
+	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.csrf(), Chats: s.Chats != nil})
 }
 
 // actMax bounds an action's body.
@@ -257,7 +284,7 @@ func offers(h Home, id, do string) bool {
 // fragment is the part of the page that changes, for the script to swap in.
 func (s *Server) fragment(w http.ResponseWriter, r *http.Request) {
 	h, ver := s.view(s.Now())
-	s.render(w, "main", pageData{Home: h, Ver: ver})
+	s.render(w, "main", pageData{Home: h, Ver: ver, Token: s.csrf(), Chats: s.Chats != nil})
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
@@ -275,13 +302,23 @@ func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
 // view builds home and its version: a hash of what the page shows, ages
 // aside, so a page refreshes only when something on it changed.
 func (s *Server) view(now time.Time) (Home, string) {
-	h := BuildHome(s.Load(now), now)
+	h := BuildHome(s.inputs(now), now)
 	b, _ := json.Marshal(h)
 	sum := sha256.Sum256(b)
 	s.mu.Lock()
 	s.last = &h
 	s.mu.Unlock()
 	return h, hex.EncodeToString(sum[:8])
+}
+
+// inputs is what home is built from: the loaded data and the chats.
+func (s *Server) inputs(now time.Time) Inputs {
+	in := s.Load(now)
+	if s.Chats != nil {
+		in.Chats = chatSummaries(s.Chats, now)
+		in.Drover = true
+	}
+	return in
 }
 
 // shown is the home view last built, which the page acting on it came from.

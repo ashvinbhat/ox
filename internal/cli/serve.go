@@ -6,13 +6,16 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/desktop"
+	"github.com/ashvinbhat/ox/internal/drover"
 	"github.com/ashvinbhat/ox/internal/jobs"
 	"github.com/ashvinbhat/ox/internal/livepath"
 	"github.com/ashvinbhat/ox/internal/park"
@@ -23,6 +26,10 @@ import (
 
 // AddrEnv overrides where ox serve listens.
 const AddrEnv = "OX_ADDR"
+
+// DroverDirEnv names the folder Drover chats work in; the folder ox serve
+// starts in by default.
+const DroverDirEnv = "OX_DROVER_DIR"
 
 var serveAllowRemote bool
 
@@ -41,7 +48,15 @@ machines can reach is refused unless --allow-remote: the page has no login.
 
 PR state comes from the cache ` + "`ox asks`" + ` keeps. ox serve starts the same
 refresh job when it's due, checks for changes every 20 seconds, and open
-pages update on their own.`,
+pages update on their own.
+
+New chat, the box under the queue and Talk to Drover on each ask start a
+Drover chat: one claude -p session per chat, on your own Claude login and
+settings, in the folder ox serve starts in (` + DroverDirEnv + ` changes it).
+Anything your settings don't allow shows in the chat as a card to allow
+once or deny. A chat's process closes after 15 quiet minutes and resumes
+the same session with the next message, across restarts too. Chats live in
+~/.ox/chats.`,
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE:         runServe,
@@ -66,11 +81,68 @@ func runServe(cmd *cobra.Command, args []string) error {
 	srv.Act = func(do, id, reason string, now time.Time) error {
 		return asks.Act(cfg.Home, do, []string{id}, reason, now)
 	}
+	chats, dir, err := droverChats(cfg.Home, ln.Addr().String(), srv.Changed)
+	if err != nil {
+		return err
+	}
+	srv.Chats = chats
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	fmt.Fprintf(cmd.OutOrStdout(), "ox home: http://%s (Ctrl-C stops it)\n", ln.Addr())
+	go sweepChats(ctx, chats)
+	defer chats.Shutdown(5 * time.Second)
+	fmt.Fprintf(cmd.OutOrStdout(), "ox home: http://%s (Ctrl-C stops it)\nDrover works in %s\n", ln.Addr(), dir)
 	return srv.Serve(ctx, ln)
+}
+
+// droverChats is the chat manager ox serve runs: claude on PATH with the
+// environment cleaned of every Anthropic and Claude variable and every
+// secrets.env name, in OX_DROVER_DIR or the folder ox serve starts in. Chats
+// that were mid-turn when the last server stopped end, saying so.
+func droverChats(oxHome, addr string, changed func()) (*drover.Manager, string, error) {
+	cfg, err := droverConfig(oxHome, addr, changed)
+	if err != nil {
+		return nil, "", err
+	}
+	m := drover.NewManager(cfg)
+	m.Recover()
+	return m, cfg.Dir, nil
+}
+
+func droverConfig(oxHome, addr string, changed func()) (drover.Config, error) {
+	dir := os.Getenv(DroverDirEnv)
+	if dir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return drover.Config{}, err
+		}
+		dir = wd
+	}
+	secrets, err := crew.ReadSecrets(filepath.Join(oxHome, "secrets.env"))
+	if err != nil {
+		return drover.Config{}, err
+	}
+	return drover.Config{
+		Store:     drover.NewStore(oxHome),
+		Dir:       dir,
+		Env:       crew.CleanEnv(os.Environ(), secrets),
+		PermitURL: "http://" + addr + "/drover/mcp",
+		OnChange:  changed,
+	}, nil
+}
+
+// sweepChats closes chat processes that have been quiet for the idle time.
+func sweepChats(ctx context.Context, m *drover.Manager) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			m.Sweep(now)
+		}
+	}
 }
 
 // homeInputs reads what home shows: the asks queue over the cached PR state

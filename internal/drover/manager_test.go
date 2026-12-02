@@ -1,0 +1,615 @@
+package drover
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// rig is a Manager over testdata/fakeclaude, with the permit tool served
+// over HTTP the way ox serve serves it.
+type rig struct {
+	t     *testing.T
+	m     *Manager
+	store *Store
+	out   string // where the fake records its args and env
+	cfg   Config
+	srv   *httptest.Server
+}
+
+func newRig(t *testing.T, env ...string) *rig {
+	t.Helper()
+	bin, err := filepath.Abs("testdata/fakeclaude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello, _ := filepath.Abs("testdata/claude-hello.jsonl")
+	auth, _ := filepath.Abs("../crew/testdata/claude-auth-failed.jsonl")
+	r := &rig{t: t, out: t.TempDir(), store: &Store{Dir: filepath.Join(t.TempDir(), "chats")}}
+	base := append(os.Environ(), "FAKE_OUT="+r.out, "FAKE_HELLO="+hello, "FAKE_AUTH="+auth)
+	r.cfg = Config{Store: r.store, Bin: bin, Dir: t.TempDir(), Env: append(base, env...)}
+	r.start()
+	t.Cleanup(func() {
+		r.m.Shutdown(5 * time.Second)
+		r.srv.Close()
+	})
+	return r
+}
+
+// start makes the Manager, as ox serve does when it starts.
+func (r *rig) start() {
+	var m *Manager
+	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { m.PermitHandler().ServeHTTP(w, req) }))
+	cfg := r.cfg
+	cfg.PermitURL = r.srv.URL + "/drover/mcp"
+	m = NewManager(cfg)
+	m.Recover()
+	r.m = m
+}
+
+// restart is ox serve stopping and starting again.
+func (r *rig) restart() {
+	r.m.Shutdown(5 * time.Second)
+	r.srv.Close()
+	r.start()
+}
+
+// waitState waits for the chat to reach state.
+func (r *rig) waitState(id string, want State) Meta {
+	r.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		meta, err := r.store.Get(id)
+		if err == nil && meta.State == want {
+			return meta
+		}
+		if time.Now().After(deadline) {
+			evs, _ := r.store.Events(id)
+			r.t.Fatalf("chat %s is %q, want %q; events: %+v", id, meta.State, want, evs)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitFor waits until the chat's log has an event matching ok.
+func (r *rig) waitFor(id string, ok func(Event) bool) Event {
+	r.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		evs, _ := r.store.Events(id)
+		for _, ev := range evs {
+			if ok(ev) {
+				return ev
+			}
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("no such event in %+v", evs)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// spawns is the argument list of each process the fake was started as.
+func (r *rig) spawns() [][]string {
+	r.t.Helper()
+	files, _ := filepath.Glob(filepath.Join(r.out, "args-*"))
+	var out [][]string
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		out = append(out, strings.Split(strings.TrimSpace(string(b)), "\n"))
+	}
+	return out
+}
+
+func (r *rig) envs() []string {
+	r.t.Helper()
+	files, _ := filepath.Glob(filepath.Join(r.out, "env-*"))
+	var out []string
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		out = append(out, string(b))
+	}
+	return out
+}
+
+func kinds(evs []Event) []Kind {
+	var ks []Kind
+	for _, ev := range evs {
+		if ev.Kind != KindProc {
+			ks = append(ks, ev.Kind)
+		}
+	}
+	return ks
+}
+
+func flagValue(args []string, flag string) string {
+	if i := slices.Index(args, flag); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
+}
+
+func TestChatTurnLogsMessagesAndResumesAfterARestart(t *testing.T) {
+	r := newRig(t)
+	meta, err := r.m.Start("hello there", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta = r.waitState(meta.ID, StateYours)
+	if !meta.Started || meta.Title != "hello there" {
+		t.Errorf("meta after the first turn = %+v, want started with the message as title", meta)
+	}
+	evs := slices.DeleteFunc(mustEvents(t, r.store, meta.ID), func(ev Event) bool { return ev.Kind == KindProc })
+	if got := kinds(evs); !slices.Equal(got, []Kind{KindYou, KindDrover, KindEnd}) {
+		t.Fatalf("events = %v, want you, drover, end", got)
+	}
+	if !strings.HasPrefix(evs[1].Text, "Oxen are cattle trained as draft animals") {
+		t.Errorf("Drover's text = %q, want the captured reply whole", evs[1].Text)
+	}
+	if !r.m.Live(meta.ID) {
+		t.Error("the chat's process closed after one turn; it should stay up for the next message")
+	}
+	first := r.spawns()
+	if len(first) != 1 || flagValue(first[0], "--session-id") != meta.Session || slices.Contains(first[0], "--resume") {
+		t.Fatalf("first start args = %v, want --session-id %s", first, meta.Session)
+	}
+
+	r.restart()
+	if r.m.Live(meta.ID) {
+		t.Fatal("a chat process outlived the server that started it")
+	}
+	if err := r.m.Send(meta.ID, "hello again"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	all := r.spawns()
+	if len(all) != 2 {
+		t.Fatalf("%d starts, want 2", len(all))
+	}
+	var resumed bool
+	for _, args := range all {
+		if flagValue(args, "--resume") == meta.Session {
+			resumed = true
+		}
+	}
+	if !resumed {
+		t.Errorf("after a restart the chat didn't resume session %s: %v", meta.Session, all)
+	}
+	evs, _ = r.store.Events(meta.ID)
+	if got := kinds(evs); !slices.Equal(got, []Kind{KindYou, KindDrover, KindEnd, KindYou, KindDrover, KindEnd}) {
+		t.Errorf("events after the second turn = %v", got)
+	}
+}
+
+func TestChatRunsWithTheSafeFlagsInItsFolder(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("hi", nil)
+	r.waitState(meta.ID, StateYours)
+	args := r.spawns()[0]
+	if flagValue(args, "--permission-prompt-tool") != PermitTool {
+		t.Errorf("claude started without --permission-prompt-tool %s: %v", PermitTool, args)
+	}
+	if flagValue(args, "--permission-mode") != "manual" {
+		t.Errorf("permission mode = %q, want manual", flagValue(args, "--permission-mode"))
+	}
+	for _, bad := range []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "bypassPermissions", "--bare", "--setting-sources", "--strict-mcp-config"} {
+		if slices.Contains(args, bad) {
+			t.Errorf("claude got %s: %v", bad, args)
+		}
+	}
+	pwd, _ := os.ReadFile(filepath.Join(r.out, "pwd"))
+	if got, _ := filepath.EvalSymlinks(strings.TrimSpace(string(pwd))); got != mustReal(t, r.cfg.Dir) {
+		t.Errorf("claude ran in %s, want %s", got, r.cfg.Dir)
+	}
+}
+
+func mustReal(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestCheckArgsRefusesSkippedPermissions(t *testing.T) {
+	ok := Args(Meta{Session: "s"}, "/x/mcp.json")
+	if err := checkArgs(ok); err != nil {
+		t.Fatalf("checkArgs(Args) = %v", err)
+	}
+	for _, bad := range [][]string{
+		append(slices.Clone(ok), "--dangerously-skip-permissions"),
+		append(slices.Clone(ok), "--permission-mode", "bypassPermissions"),
+		append(slices.Clone(ok), "--allow-dangerously-skip-permissions"),
+		{"-p", "--input-format", "stream-json"},
+	} {
+		if checkArgs(bad) == nil {
+			t.Errorf("checkArgs(%v) passed", bad)
+		}
+	}
+}
+
+func TestChatEnvironmentCarriesNoKeys(t *testing.T) {
+	r := newRig(t, "ANTHROPIC_API_KEY=sk-ant-test", "ANTHROPIC_AUTH_TOKEN=tok", "CLAUDE_CODE_OAUTH_TOKEN=oauth", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=desk")
+	meta, _ := r.m.Start("hi", nil)
+	r.waitState(meta.ID, StateYours)
+	envs := r.envs()
+	if len(envs) != 1 {
+		t.Fatalf("%d env records, want 1", len(envs))
+	}
+	for _, line := range strings.Split(envs[0], "\n") {
+		name, _, _ := strings.Cut(line, "=")
+		if strings.HasPrefix(name, "ANTHROPIC_") || strings.HasPrefix(name, "CLAUDE") {
+			t.Errorf("Drover's claude got %s", name)
+		}
+	}
+	if !strings.Contains(envs[0], "FAKE_OUT=") {
+		t.Error("the rest of the environment didn't reach claude")
+	}
+}
+
+func TestPermitCardAllowOnce(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("permit please", nil)
+	r.waitState(meta.ID, StatePermit)
+	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
+	if card.Tool != "Bash" || !strings.Contains(string(card.Input), `"command":"touch probe"`) {
+		t.Errorf("card = %+v, want Bash with the exact input", card)
+	}
+	if err := r.m.Decide(meta.ID, card.ID, Allow); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	evs, _ := r.store.Events(meta.ID)
+	want := []Kind{KindYou, KindTool, KindPermit, KindDecided, KindResult, KindDrover, KindEnd}
+	if got := kinds(evs); !slices.Equal(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+	if evs[len(evs)-2].Text != "allowed" {
+		t.Errorf("Claude heard %q, want allowed", evs[len(evs)-2].Text)
+	}
+	if err := r.m.Decide(meta.ID, card.ID, Deny); err != ErrGone {
+		t.Errorf("answering a card twice = %v, want ErrGone", err)
+	}
+}
+
+func TestPermitCardDeny(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("permit please", nil)
+	r.waitState(meta.ID, StatePermit)
+	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
+	if err := r.m.Decide(meta.ID, card.ID, Deny); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindDrover && ev.Text == "denied" })
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindDecided && ev.Decision == Deny })
+}
+
+func TestPermitToolRefusesAnUnknownToken(t *testing.T) {
+	r := newRig(t)
+	for _, auth := range []string{"", "Bearer nope"} {
+		req, _ := http.NewRequest(http.MethodPost, r.srv.URL+"/drover/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("permit tool with %q = %d, want 401", auth, res.StatusCode)
+		}
+	}
+}
+
+func TestStopInterruptsTheTurnAndKeepsTheProcess(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("slow one", nil)
+	r.waitState(meta.ID, StateWorking)
+	deadline := time.Now().Add(5 * time.Second)
+	for r.m.Draft(meta.ID) == "" && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := r.m.Draft(meta.ID); got != "Oxen walk " {
+		t.Errorf("draft while writing = %q, want the streamed text", got)
+	}
+	if blocks := View(mustEvents(t, r.store, meta.ID), StateWorking, r.m.Draft(meta.ID)); !strings.Contains(lastTurnText(blocks), "Oxen walk") {
+		t.Errorf("the running turn doesn't show the text so far: %+v", blocks)
+	}
+	if err := r.m.Stop(meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindEnd && ev.Text == "stopped" })
+	evs, _ := r.store.Events(meta.ID)
+	for _, ev := range evs {
+		if ev.Kind == KindError {
+			t.Errorf("a stopped turn showed an error: %+v", ev)
+		}
+	}
+	if !r.m.Live(meta.ID) {
+		t.Error("Stop ended the process; Claude's interrupt keeps it")
+	}
+	if err := r.m.Send(meta.ID, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	if n := len(r.spawns()); n != 1 {
+		t.Errorf("%d processes, want the one that was interrupted", n)
+	}
+}
+
+func TestStopEndsAProcessThatIgnoresTheInterrupt(t *testing.T) {
+	old := stopGrace
+	stopGrace = 200 * time.Millisecond
+	t.Cleanup(func() { stopGrace = old })
+	r := newRig(t)
+	meta, _ := r.m.Start("stuck", nil)
+	r.waitState(meta.ID, StateWorking)
+	time.Sleep(100 * time.Millisecond)
+	if err := r.m.Stop(meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindEnd && ev.Text == "stopped" })
+	if r.m.Live(meta.ID) {
+		t.Error("the process that ignored the interrupt is still up")
+	}
+}
+
+func TestStopWithdrawsAnOpenCard(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("permit please", nil)
+	r.waitState(meta.ID, StatePermit)
+	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
+	if err := r.m.Stop(meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindDecided && ev.ID == card.ID && ev.Decision == Ended })
+	r.waitState(meta.ID, StateYours)
+}
+
+func TestIdleProcessCloses(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("hi", nil)
+	r.waitState(meta.ID, StateYours)
+	r.m.Sweep(time.Now())
+	if !r.m.Live(meta.ID) {
+		t.Fatal("Sweep closed a process that just answered")
+	}
+	r.m.Sweep(time.Now().Add(IdleAfter + time.Second))
+	deadline := time.Now().Add(5 * time.Second)
+	for r.m.Live(meta.ID) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r.m.Live(meta.ID) {
+		t.Fatal("a process idle past IdleAfter is still up")
+	}
+	if got := r.waitState(meta.ID, StateYours); got.State != StateYours {
+		t.Fatalf("an idle close changed the chat to %s", got.State)
+	}
+	if err := r.m.Send(meta.ID, "hi again"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	spawns := r.spawns()
+	if len(spawns) != 2 {
+		t.Fatalf("%d starts, want a second after the idle close", len(spawns))
+	}
+	var resumed bool
+	for _, a := range spawns {
+		resumed = resumed || flagValue(a, "--resume") == meta.Session
+	}
+	if !resumed {
+		t.Errorf("the next message after an idle close didn't resume the session: %v", spawns)
+	}
+}
+
+func TestSweepLeavesAWaitingCard(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("permit please", nil)
+	r.waitState(meta.ID, StatePermit)
+	r.m.Sweep(time.Now().Add(IdleAfter + time.Hour))
+	time.Sleep(100 * time.Millisecond)
+	if !r.m.Live(meta.ID) {
+		t.Fatal("Sweep closed a chat whose card waits on him")
+	}
+}
+
+func TestRestartMidTurnEndsTheTurnAndItsCard(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("permit please", nil)
+	r.waitState(meta.ID, StatePermit)
+	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
+
+	r.restart()
+	got := r.waitState(meta.ID, StateYours)
+	if got.State != StateYours {
+		t.Fatalf("state after restart = %s", got.State)
+	}
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindDecided && ev.ID == card.ID && ev.Decision == Ended })
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindEnd && ev.Text == "restarted" })
+	blocks := Blocks(mustEvents(t, r.store, meta.ID), StateYours)
+	last := blocks[len(blocks)-1].Turn
+	if last == nil || last.Parts[len(last.Parts)-1].End != "restarted" || !last.Parts[len(last.Parts)-1].Latest {
+		t.Errorf("the chat doesn't end on the restart note with its Continue button: %+v", last)
+	}
+}
+
+func TestSignedOutOffersSignIn(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("authfail", nil)
+	r.waitState(meta.ID, StateYours)
+	ev := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindError })
+	if ev.Fix != FixSignIn || !strings.Contains(ev.Text, "OAuth session expired") {
+		t.Errorf("error = %+v, want the sign-in fix", ev)
+	}
+	sum := Summarize(mustMeta(t, r.store, meta.ID), mustEvents(t, r.store, meta.ID))
+	if !sum.Failed {
+		t.Error("home doesn't see the chat's turn failed")
+	}
+}
+
+func TestMissingClaudeOffersInstall(t *testing.T) {
+	r := newRig(t)
+	r.m.cfg.Bin = filepath.Join(t.TempDir(), "no-claude-here")
+	meta, _ := r.m.Start("hi", nil)
+	r.waitState(meta.ID, StateYours)
+	ev := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindError })
+	if ev.Fix != FixInstall {
+		t.Errorf("error = %+v, want the install fix", ev)
+	}
+	r.m.cfg.Bin = r.cfg.Bin
+	if err := r.m.Retry(meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindDrover && ev.Text == "ok" })
+	evs, _ := r.store.Events(meta.ID)
+	if n := len(slices.DeleteFunc(slices.Clone(evs), func(ev Event) bool { return ev.Kind != KindYou })); n != 1 {
+		t.Errorf("Try again added a message: %d of his messages", n)
+	}
+}
+
+func TestLostSessionStartsFresh(t *testing.T) {
+	r := newRig(t, "FAKE_LOST=1")
+	meta, _ := r.m.Start("hi", nil)
+	meta = r.waitState(meta.ID, StateYours)
+	r.restart()
+	if err := r.m.Send(meta.ID, "hi again"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	ev := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindError })
+	if !strings.Contains(ev.Text, "fresh one") {
+		t.Errorf("error = %q", ev.Text)
+	}
+	after := mustMeta(t, r.store, meta.ID)
+	if after.Started || after.Session == meta.Session {
+		t.Errorf("after a lost session the chat still points at it: %+v", after)
+	}
+}
+
+func TestAskChatSendsTheAskOnce(t *testing.T) {
+	r := newRig(t)
+	meta, err := r.m.Open(Ask{ID: "review:backend#7090", Kind: "Review", Text: "Stop lead capture skipping windows", Where: "backend", Facts: []string{"Waiting 5 days"}}, "Help me with this.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Draft != "Help me with this." || meta.Title != "Stop lead capture skipping windows" {
+		t.Errorf("ask chat = %+v", meta)
+	}
+	if err := r.m.Send(meta.ID, "Help me with this."); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	if err := r.m.Send(meta.ID, "and then?"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	var withAsk int
+	for _, ev := range mustEvents(t, r.store, meta.ID) {
+		if ev.Kind == KindYou && strings.Contains(ev.Context, "- Ask: Stop lead capture skipping windows") {
+			withAsk++
+		}
+	}
+	if withAsk != 1 {
+		t.Errorf("%d messages carried the ask, want the first only", withAsk)
+	}
+	if got := mustMeta(t, r.store, meta.ID).Draft; got != "" {
+		t.Errorf("draft after sending = %q", got)
+	}
+}
+
+func TestBackgroundTurnShowsAsWorking(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("wake", nil)
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindDrover && ev.Text == "the background task finished" })
+	r.waitState(meta.ID, StateYours)
+	ends := 0
+	for _, ev := range mustEvents(t, r.store, meta.ID) {
+		if ev.Kind == KindEnd {
+			ends++
+		}
+	}
+	if ends != 2 {
+		t.Errorf("%d turn ends, want Claude's own second turn logged too", ends)
+	}
+}
+
+func TestBusyChatRefusesASecondMessage(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("slow", nil)
+	r.waitState(meta.ID, StateWorking)
+	if err := r.m.Send(meta.ID, "and another"); err != ErrBusy {
+		t.Errorf("Send while working = %v, want ErrBusy", err)
+	}
+	_ = r.m.Stop(meta.ID)
+	r.waitState(meta.ID, StateYours)
+}
+
+func TestCloseAndReopen(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("hi", nil)
+	r.waitState(meta.ID, StateYours)
+	if err := r.m.Close(meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	closed := mustMeta(t, r.store, meta.ID)
+	if closed.State != StateClosed || closed.Closed.IsZero() {
+		t.Fatalf("after Close: %+v", closed)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for r.m.Live(meta.ID) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r.m.Live(meta.ID) {
+		t.Error("a closed chat's process is still up")
+	}
+	if got := mustMeta(t, r.store, meta.ID).State; got != StateClosed {
+		t.Errorf("the process closing reopened the chat: %s", got)
+	}
+	if err := r.m.Reopen(meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustMeta(t, r.store, meta.ID); got.State != StateYours || !got.Closed.IsZero() {
+		t.Errorf("after Reopen: %+v", got)
+	}
+}
+
+func mustEvents(t *testing.T, s *Store, id string) []Event {
+	t.Helper()
+	evs, err := s.Events(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs
+}
+
+func mustMeta(t *testing.T, s *Store, id string) Meta {
+	t.Helper()
+	m, err := s.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func lastTurnText(blocks []Block) string {
+	if len(blocks) == 0 || blocks[len(blocks)-1].Turn == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range blocks[len(blocks)-1].Turn.Parts {
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}

@@ -1,0 +1,713 @@
+package drover
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/ashvinbhat/ox/internal/crew"
+)
+
+// IdleAfter is how long a chat's process stays up with nothing to do.
+const IdleAfter = 15 * time.Minute
+
+// stopGrace is how long Stop waits for Claude to end the turn on its own
+// before it ends the process.
+var stopGrace = 10 * time.Second
+
+// Errors the web layer maps to answers.
+var (
+	ErrBusy = errors.New("Drover is still on the last message")
+	ErrGone = errors.New("that card was already answered")
+)
+
+// Config is what a Manager runs chats with.
+type Config struct {
+	Store     *Store
+	Bin       string   // claude; empty means claude on PATH
+	Dir       string   // where Drover works: the ox checkout
+	Env       []string // already cleaned of keys and secrets
+	PermitURL string   // ox serve's MCP endpoint for the permit tool
+	Idle      time.Duration
+	Now       func() time.Time
+	OnChange  func() // a chat's state changed, so home did too
+}
+
+// Manager runs each open chat's claude process and the permission cards
+// between them and the page.
+type Manager struct {
+	cfg Config
+
+	mu      sync.Mutex
+	live    map[string]*proc   // chat id → its running claude
+	tokens  map[string]string  // permit token → chat id
+	permits map[string]*permit // card id → the call waiting on it
+	subs    map[string]map[chan struct{}]struct{}
+	closing bool
+
+	sendMu sync.Mutex // one message at a time: the busy check and the send
+}
+
+type proc struct {
+	chat     string
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	token    string
+	exited   chan struct{}
+	spawned  time.Time
+	ready    bool // Claude said init
+	busy     bool // a turn is running
+	stopping bool // Stop asked it to end the turn
+	quitting bool // closing on purpose: idle, Close, or shutdown
+	last     time.Time
+	errTail  *tail
+	draft    string // Drover's text so far, until the whole message is logged
+}
+
+type permit struct {
+	chat   string
+	answer chan string
+}
+
+// NewManager is a Manager over cfg.
+func NewManager(cfg Config) *Manager {
+	if cfg.Bin == "" {
+		cfg.Bin = "claude"
+	}
+	if cfg.Idle == 0 {
+		cfg.Idle = IdleAfter
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Manager{cfg: cfg, live: map[string]*proc{}, tokens: map[string]string{}, permits: map[string]*permit{}, subs: map[string]map[chan struct{}]struct{}{}}
+}
+
+// Store is the chats' store.
+func (m *Manager) Store() *Store { return m.cfg.Store }
+
+// Start makes a chat and sends its first message.
+func (m *Manager) Start(text string, ask *Ask) (Meta, error) {
+	title := clipRunes(firstLine(text), 70)
+	if ask != nil {
+		title = clipRunes(firstLine(ask.Text), 70)
+	}
+	meta, err := m.cfg.Store.Create(title, ask, "", m.cfg.Now())
+	if err != nil {
+		return Meta{}, err
+	}
+	if strings.TrimSpace(text) == "" {
+		return meta, nil
+	}
+	return meta, m.Send(meta.ID, text)
+}
+
+// Open makes a chat about an ask without sending anything: the input box
+// starts with draft, and his first message carries the ask.
+func (m *Manager) Open(ask Ask, draft string) (Meta, error) {
+	meta, err := m.cfg.Store.Create(clipRunes(firstLine(ask.Text), 70), &ask, draft, m.cfg.Now())
+	if err == nil {
+		m.changed(meta.ID)
+	}
+	return meta, err
+}
+
+// Send writes his message to the chat's claude, starting it if it isn't up.
+// The chat's first message carries the ask it was opened from.
+func (m *Manager) Send(id, text string) error {
+	m.sendMu.Lock()
+	defer m.sendMu.Unlock()
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("the message is empty")
+	}
+	meta, err := m.cfg.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	if meta.State == StateWorking || meta.State == StatePermit {
+		return ErrBusy
+	}
+	you := Event{Time: m.cfg.Now(), Kind: KindYou, Text: text}
+	if meta.Ask != nil && !meta.Started && !m.sent(id) {
+		you.Context = AskContext(*meta.Ask)
+	}
+	if _, err := m.cfg.Store.Append(id, you); err != nil {
+		return err
+	}
+	return m.deliver(id, content(you))
+}
+
+// Retry sends his last message again, after a turn that failed.
+func (m *Manager) Retry(id string) error {
+	m.sendMu.Lock()
+	defer m.sendMu.Unlock()
+	meta, err := m.cfg.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	if meta.State == StateWorking || meta.State == StatePermit {
+		return ErrBusy
+	}
+	evs, err := m.cfg.Store.Events(id)
+	if err != nil {
+		return err
+	}
+	for i := len(evs) - 1; i >= 0; i-- {
+		if evs[i].Kind == KindYou {
+			return m.deliver(id, content(evs[i]))
+		}
+	}
+	return errors.New("there's no message to send again")
+}
+
+// content is what a message of his sends Claude: his words, then the ask
+// it carries.
+func content(you Event) string {
+	if you.Context == "" {
+		return you.Text
+	}
+	return you.Text + "\n\n" + you.Context
+}
+
+// deliver starts a turn: the chat is working, its claude is up, and the
+// message is on its way.
+func (m *Manager) deliver(id, text string) error {
+	meta, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) {
+		c.State, c.Draft, c.Closed = StateWorking, "", time.Time{}
+	})
+	if err != nil {
+		return err
+	}
+	m.changed(id)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, err := m.ensure(meta)
+	if err != nil {
+		m.failLocked(id, "Drover couldn't start: "+err.Error(), fixFor(err))
+		return nil
+	}
+	line, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}})
+	if _, err := p.stdin.Write(append(line, '\n')); err != nil {
+		p.quitting = true
+		killGroup(p)
+		m.failLocked(id, "Drover's process closed before it took the message", "")
+		return nil
+	}
+	p.busy, p.last = true, m.cfg.Now()
+	return nil
+}
+
+// sent reports a chat that already has one of his messages.
+func (m *Manager) sent(id string) bool {
+	evs, _ := m.cfg.Store.Events(id)
+	for _, ev := range evs {
+		if ev.Kind == KindYou {
+			return true
+		}
+	}
+	return false
+}
+
+// ensure returns the chat's running claude, starting one. Holds m.mu.
+func (m *Manager) ensure(meta Meta) (*proc, error) {
+	if p := m.live[meta.ID]; p != nil {
+		return p, nil
+	}
+	if m.closing {
+		return nil, errors.New("ox serve is shutting down")
+	}
+	token := randHex(16)
+	cfgJSON, err := mcpConfig(m.cfg.PermitURL, token)
+	if err != nil {
+		return nil, err
+	}
+	cfgPath := m.cfg.Store.Path(meta.ID, "mcp.json")
+	if err := os.WriteFile(cfgPath, cfgJSON, 0o600); err != nil {
+		return nil, err
+	}
+	args := Args(meta, cfgPath)
+	if err := checkArgs(args); err != nil {
+		return nil, err
+	}
+	stderr, err := os.OpenFile(m.cfg.Store.Path(meta.ID, "stderr.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	p := &proc{chat: meta.ID, token: token, exited: make(chan struct{}), spawned: m.cfg.Now(), errTail: &tail{max: 2048}}
+	cmd := exec.Command(m.cfg.Bin, args...)
+	cmd.Dir = m.cfg.Dir
+	// No Anthropic key or token, and none of a desktop thread's Claude
+	// variables: Drover runs on the CLI's own login only.
+	cmd.Env = crew.CleanEnv(m.cfg.Env, nil)
+	cmd.Stderr = io.MultiWriter(stderr, p.errTail)
+	// Its own process group: Ctrl-C in ox serve's terminal doesn't reach
+	// it, and ending it reaches every command it ran.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		stderr.Close()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		stderr.Close()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		stderr.Close()
+		return nil, err
+	}
+	p.cmd, p.stdin = cmd, stdin
+	m.live[meta.ID] = p
+	m.tokens[token] = meta.ID
+	go m.read(p, stdout, stderr)
+	return p, nil
+}
+
+// read turns the process's stream into the chat's events until it ends.
+func (m *Manager) read(p *proc, stdout io.Reader, stderr io.Closer) {
+	rd := bufio.NewReaderSize(stdout, 1<<16)
+	for {
+		b, err := rd.ReadBytes('\n')
+		if line := bytes.TrimSpace(b); len(line) > 0 {
+			m.take(p, parse(line))
+		}
+		if err != nil {
+			break
+		}
+	}
+	_ = p.cmd.Wait()
+	stderr.Close()
+	close(p.exited)
+	m.exited(p)
+}
+
+// take applies one parsed line to the chat. Once ox serve is shutting
+// down, nothing more is logged: Recover ends the turn at the next start.
+func (m *Manager) take(p *proc, got parsed) {
+	m.mu.Lock()
+	closing := m.closing
+	m.mu.Unlock()
+	if closing {
+		return
+	}
+	now := m.cfg.Now()
+	if got.init {
+		m.mu.Lock()
+		first := !p.ready
+		p.ready = true
+		m.mu.Unlock()
+		if first {
+			m.log(p.chat, Event{Kind: KindProc, Text: fmt.Sprintf("ready in %.1fs", now.Sub(p.spawned).Seconds())})
+		}
+		if got.session != "" {
+			_, _ = m.cfg.Store.Update(p.chat, now, func(c *Meta) { c.Started, c.Session = true, got.session })
+		}
+	}
+	m.mu.Lock()
+	if got.reset {
+		p.draft = ""
+	}
+	p.draft += got.delta
+	if got.turnEnd {
+		p.draft = ""
+	}
+	m.mu.Unlock()
+	if got.delta != "" {
+		m.notify(p.chat)
+	}
+	m.mu.Lock()
+	stopping := p.stopping
+	// Claude can start a turn of its own, when a background task it
+	// started finishes: the chat is working until that turn ends.
+	woke := !p.busy && !got.turnEnd && len(got.events) > 0
+	if woke {
+		p.busy = true
+	}
+	m.mu.Unlock()
+	if woke {
+		m.settle(p.chat)
+	}
+	for _, ev := range got.events {
+		if got.turnEnd && stopping {
+			// The turn ended because he stopped it: say so, not the error.
+			ev = Event{Kind: KindEnd, Text: "stopped"}
+		}
+		ev.Time = now
+		m.log(p.chat, ev)
+	}
+	if !got.turnEnd {
+		return
+	}
+	m.mu.Lock()
+	p.busy, p.stopping, p.last = false, false, now
+	m.endPermitsLocked(p.chat)
+	m.mu.Unlock()
+	m.settle(p.chat)
+}
+
+// exited cleans up after a process ends. A turn it left running ends with
+// an error, unless it was stopped or ox is shutting down.
+func (m *Manager) exited(p *proc) {
+	m.mu.Lock()
+	if m.live[p.chat] == p {
+		delete(m.live, p.chat)
+	}
+	delete(m.tokens, p.token)
+	m.endPermitsLocked(p.chat)
+	busy, stopping, quitting, ready, closing := p.busy, p.stopping, p.quitting, p.ready, m.closing
+	m.mu.Unlock()
+	if closing {
+		return
+	}
+	now := m.cfg.Now()
+	m.log(p.chat, Event{Time: now, Kind: KindProc, Text: "closed"})
+	switch {
+	case busy && stopping:
+		m.log(p.chat, Event{Time: now, Kind: KindEnd, Text: "stopped"})
+	case busy:
+		why := p.errTail.String()
+		if strings.Contains(why, "No conversation found") {
+			// Claude lost the session: the next message starts a new one.
+			_, _ = m.cfg.Store.Update(p.chat, now, func(c *Meta) { c.Started, c.Session = false, uuid.NewString() })
+			m.log(p.chat, Event{Time: now, Kind: KindError, Text: "Claude no longer has this chat's session, so Drover starts a fresh one when you try again."})
+			break
+		}
+		text := "Drover's process ended before it answered"
+		if line := firstLine(why); line != "" {
+			text += ": " + line
+		}
+		fix := ""
+		if signedOut(why) {
+			fix = FixSignIn
+		}
+		if !ready && why == "" {
+			text = "Drover's process ended before it started"
+		}
+		m.log(p.chat, Event{Time: now, Kind: KindError, Text: text, Fix: fix})
+	case !quitting:
+		// It closed between turns on its own; the next message reopens it.
+	}
+	m.settle(p.chat)
+}
+
+// settle sets the chat's state from its process: working while a turn runs,
+// permit while a card waits, his move otherwise. A closed chat stays closed.
+func (m *Manager) settle(id string) {
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return
+	}
+	state := StateYours
+	if p := m.live[id]; p != nil && p.busy {
+		state = StateWorking
+	}
+	for _, pm := range m.permits {
+		if pm.chat == id {
+			state = StatePermit
+		}
+	}
+	m.mu.Unlock()
+	_, _ = m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) {
+		if c.State != StateClosed || state != StateYours {
+			c.State = state
+		}
+	})
+	m.changed(id)
+}
+
+// failLocked ends a turn that never reached Claude. Holds m.mu.
+func (m *Manager) failLocked(id, text, fix string) {
+	now := m.cfg.Now()
+	go func() {
+		m.log(id, Event{Time: now, Kind: KindError, Text: text, Fix: fix})
+		m.settle(id)
+	}()
+}
+
+func fixFor(err error) string {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return FixInstall
+	}
+	return ""
+}
+
+// Stop ends the running turn: any card waiting is withdrawn and Claude is
+// asked to interrupt. If it hasn't ended the turn in stopGrace, its process
+// is ended; the next message resumes the session.
+func (m *Manager) Stop(id string) error {
+	m.mu.Lock()
+	p := m.live[id]
+	if p == nil || !p.busy {
+		m.mu.Unlock()
+		m.settle(id)
+		return nil
+	}
+	p.stopping = true
+	m.endPermitsLocked(id)
+	req, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": "stop-" + randHex(4), "request": map[string]any{"subtype": "interrupt"}})
+	_, werr := p.stdin.Write(append(req, '\n'))
+	m.mu.Unlock()
+	if werr != nil {
+		killGroup(p)
+		return nil
+	}
+	grace := stopGrace
+	go func() {
+		select {
+		case <-p.exited:
+		case <-time.After(grace):
+			m.mu.Lock()
+			still := p.busy
+			if still {
+				p.quitting = true
+			}
+			m.mu.Unlock()
+			if still {
+				killGroup(p)
+			}
+		}
+	}()
+	return nil
+}
+
+// Close ends a chat: its process closes and it moves to Done today.
+func (m *Manager) Close(id string) error {
+	if _, err := m.cfg.Store.Get(id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	p := m.live[id]
+	m.endPermitsLocked(id)
+	m.mu.Unlock()
+	if p != nil {
+		m.quit(p)
+	}
+	_, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) { c.State, c.Closed = StateClosed, m.cfg.Now() })
+	m.changed(id)
+	return err
+}
+
+// Reopen brings a closed chat back: his move.
+func (m *Manager) Reopen(id string) error {
+	_, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) {
+		if c.State == StateClosed {
+			c.State, c.Closed = StateYours, time.Time{}
+		}
+	})
+	m.changed(id)
+	return err
+}
+
+// quit closes a process on purpose: stdin closes so Claude exits on its
+// own, and after stopGrace the process group is ended.
+func (m *Manager) quit(p *proc) {
+	m.mu.Lock()
+	p.quitting = true
+	m.mu.Unlock()
+	_ = p.stdin.Close()
+	grace := stopGrace
+	go func() {
+		select {
+		case <-p.exited:
+		case <-time.After(grace):
+			killGroup(p)
+		}
+	}()
+}
+
+// Sweep closes processes that have had nothing to do for the idle time.
+func (m *Manager) Sweep(now time.Time) {
+	m.mu.Lock()
+	var idle []*proc
+	for id, p := range m.live {
+		if p.busy || p.quitting || m.hasPermitLocked(id) {
+			continue
+		}
+		if now.Sub(p.last) >= m.cfg.Idle {
+			idle = append(idle, p)
+		}
+	}
+	m.mu.Unlock()
+	for _, p := range idle {
+		m.quit(p)
+	}
+}
+
+// Draft is the text Drover is writing in the chat right now, before the
+// whole message is in the log.
+func (m *Manager) Draft(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p := m.live[id]; p != nil && p.busy {
+		return p.draft
+	}
+	return ""
+}
+
+// Live reports whether a chat's process is up.
+func (m *Manager) Live(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.live[id] != nil
+}
+
+// Recover runs when ox serve starts. A chat that was mid-turn lost its
+// process with the old server: its cards end and its turn ends, saying so.
+func (m *Manager) Recover() {
+	chats, _ := m.cfg.Store.List()
+	now := m.cfg.Now()
+	for _, c := range chats {
+		if c.State != StateWorking && c.State != StatePermit {
+			continue
+		}
+		evs, _ := m.cfg.Store.Events(c.ID)
+		var out []Event
+		for _, id := range openCards(evs) {
+			out = append(out, Event{Time: now, Kind: KindDecided, ID: id, Decision: Ended})
+		}
+		out = append(out, Event{Time: now, Kind: KindEnd, Text: "restarted"})
+		_, _ = m.cfg.Store.Append(c.ID, out...)
+		_, _ = m.cfg.Store.Update(c.ID, now, func(c *Meta) { c.State = StateYours })
+	}
+}
+
+// Shutdown closes every process: a quiet one by closing its input, one
+// mid-turn by ending it. Chats left mid-turn keep their state, and Recover
+// ends their turn at the next start.
+func (m *Manager) Shutdown(wait time.Duration) {
+	m.mu.Lock()
+	m.closing = true
+	var ps []*proc
+	for _, p := range m.live {
+		p.quitting = true
+		ps = append(ps, p)
+		if p.busy {
+			_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
+		}
+	}
+	for id, pm := range m.permits {
+		delete(m.permits, id)
+		pm.answer <- Ended
+	}
+	m.mu.Unlock()
+	for _, p := range ps {
+		_ = p.stdin.Close()
+	}
+	deadline := time.After(wait)
+	for _, p := range ps {
+		select {
+		case <-p.exited:
+		case <-deadline:
+			killGroup(p)
+		}
+	}
+}
+
+// openCards are the cards in a log nobody answered.
+func openCards(evs []Event) []string {
+	open := map[string]bool{}
+	var order []string
+	for _, ev := range evs {
+		switch ev.Kind {
+		case KindPermit:
+			open[ev.ID] = true
+			order = append(order, ev.ID)
+		case KindDecided:
+			delete(open, ev.ID)
+		}
+	}
+	var out []string
+	for _, id := range order {
+		if open[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (m *Manager) log(id string, ev Event) {
+	if ev.Time.IsZero() {
+		ev.Time = m.cfg.Now()
+	}
+	_, _ = m.cfg.Store.Append(id, ev)
+	m.notify(id)
+}
+
+// Subscribe returns a channel that gets a value whenever the chat changes.
+func (m *Manager) Subscribe(id string) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	m.mu.Lock()
+	if m.subs[id] == nil {
+		m.subs[id] = map[chan struct{}]struct{}{}
+	}
+	m.subs[id][ch] = struct{}{}
+	m.mu.Unlock()
+	return ch, func() {
+		m.mu.Lock()
+		delete(m.subs[id], ch)
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) notify(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for ch := range m.subs[id] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// changed tells the chat's page and home.
+func (m *Manager) changed(id string) {
+	m.notify(id)
+	if m.cfg.OnChange != nil {
+		m.cfg.OnChange()
+	}
+}
+
+func killGroup(p *proc) {
+	if p.cmd != nil && p.cmd.Process != nil {
+		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
+
+// tail keeps the last max bytes written to it.
+type tail struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func (t *tail) Write(b []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, b...)
+	if len(t.buf) > t.max {
+		t.buf = t.buf[len(t.buf)-t.max:]
+	}
+	return len(b), nil
+}
+
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.TrimSpace(string(t.buf))
+}

@@ -10,6 +10,27 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- Drover chats in `ox serve`: talk to Drover in the browser instead of the
+  desktop app. New chat, the box under the queue, and Talk to Drover on each
+  ask (a chat seeded with the ask's text, kind and thread) start one. Each
+  chat is one `claude -p` stream-json process on your own Claude login and
+  settings (CLAUDE.md, memory, skills, MCP servers, hooks), in the folder
+  `ox serve` starts in (`OX_DROVER_DIR` changes it). Drover's text streams in
+  as it's written; tool calls fold into one quiet line ("Ran ox asks · read 2
+  files") that opens on click. Anything your settings don't allow comes back
+  through `--permission-prompt-tool` to ox's permit tool and shows as a card
+  with the exact input, Allow once and Deny; a card nobody answers keeps the
+  turn waiting. Stop interrupts the turn; Close chat moves it to Done today.
+  A chat's process closes after 15 quiet minutes, and the next message
+  resumes the same Claude session, across `ox serve` restarts too. Home shows
+  chats by whose move it is: a waiting card on top, a chat at work under
+  "Drover is on it", one waiting on your reply under "Also needs you", each
+  with Open chat as its first action; Talk to Drover comes last on each ask.
+  Signed out or no `claude` on PATH shows the step that fixes it, then Try
+  again. Chats live in `~/.ox/chats/<id>/` (meta.json, events.jsonl). Never
+  `--dangerously-skip-permissions` or bypass mode, and no `ANTHROPIC_*`,
+  `CLAUDE*` or `secrets.env` name reaches Drover. Every request that changes
+  something needs the page's token and ox serve's own Origin.
 - `ox crew run|list|show`: the next ox's first engine piece. One crew member
   (claude, gemini or opencode, headless) works from a typed JSON brief in its
   own worktree (`~/.ox/runs/<id>/worktree`, branch `crew/<id>`), streams

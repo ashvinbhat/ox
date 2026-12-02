@@ -67,6 +67,7 @@
 {{define "acts" -}}
 {{range $i, $a := .}}
 {{- if $a.URL}}<a class="btn act{{if eq $i 0}} main{{end}}" href="{{href $a.URL}}"{{if $a.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{$a.Label}}{{if $a.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>
+{{- else if $a.Talk}}<button type="button" class="btn act{{if eq $i 0}} main{{end}}" data-talk="{{$a.Talk}}">{{$a.Label}}</button>
 {{- else}}<button type="button" class="btn act{{if eq $i 0}} main{{end}}" data-act="{{$a.Do}}"{{if $a.Why}} data-why=""{{end}}>{{$a.Label}}</button>{{end}}
 {{- end}}
 {{- end}}

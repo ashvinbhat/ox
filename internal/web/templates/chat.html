@@ -1,0 +1,99 @@
+{{define "chat" -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ox-token" content="{{.Token}}">
+<title>{{if .Title}}{{.Title}}{{else}}New chat{{end}} · ox</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/chat.css">
+<script src="/static/chat.js" defer></script>
+</head>
+<body class="chat-page" data-chat="{{.ID}}" data-state="{{.State}}">
+<div class="page chat-shell">
+<header class="top">
+<a class="logo" href="/" aria-label="Back to home">{{template "mark"}}</a>
+<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Home</a><span class="slash" aria-hidden="true">/</span><b id="chat-title">{{if .Title}}{{.Title}}{{else}}New chat{{end}}</b></nav>
+<span class="chip grey">chat</span>
+<span class="head-actions">
+<a class="btn soft sm" href="/">Back to home</a>
+<button type="button" class="btn soft sm when-open" data-action="close">Close chat</button>
+</span>
+</header>
+<main class="card chat" id="chat">
+{{- with .Ask}}
+<section class="about" aria-label="The ask this chat is about">
+<span class="chip {{$.AskTone}}">{{.Kind}}</span><span class="about-text">{{.Text}}</span>{{with .Where}}<span class="where">{{.}}</span>{{end}}
+</section>
+{{- end}}
+<div id="thread" class="thread" aria-live="polite">
+{{- range .Blocks}}{{template "block" .}}{{end}}
+</div>
+<p class="hello when-empty">Ask Drover anything. It works in the ox checkout with your settings, memory and skills, and asks here before anything your settings don't allow.</p>
+<div class="closed when-closed"><span>This chat is closed.</span><button type="button" class="btn soft sm" data-action="reopen">Reopen</button><a class="btn soft sm" href="/">Back to home</a></div>
+<p class="say-error" id="say-error" role="alert" hidden></p>
+<form id="say" class="say" autocomplete="off">
+<label for="say-box" class="sr">Talk to Drover</label>
+<textarea id="say-box" rows="1" placeholder="Ask anything">{{.Draft}}</textarea>
+<button type="button" class="stop when-busy" data-action="stop">Stop</button>
+<button type="submit" class="send" aria-label="Send"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 L9 4"/><path d="M4.5 8.5 L9 4 L13.5 8.5"/></svg></button>
+</form>
+</main>
+</div>
+</body>
+</html>
+{{- end}}
+
+{{define "mark"}}<svg class="a1" viewBox="0 0 120 120" aria-hidden="true"><rect width="120" height="120" rx="30" fill="#232e6b"/><path d="M30 34 Q60 72 90 34" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round"/><circle cx="60" cy="78" r="18" fill="none" stroke="#fff" stroke-width="11"/><path d="M60 16 Q61.92 26.08 72 28 Q61.92 29.92 60 40 Q58.08 29.92 48 28 Q58.08 26.08 60 16 Z" fill="#ffc27a"/></svg>{{end}}
+
+{{define "block" -}}
+{{if .You -}}
+<div class="msg you" id="{{.ID}}">{{with .You.Ask}}<span class="you-about">About: {{.}}</span>{{end}}<p class="bubble">{{.You.Text}}</p></div>
+{{- else -}}
+<div class="msg drover" id="{{.ID}}"><span class="avatar" aria-label="Drover">{{template "mark"}}</span><div class="turn">
+{{- range .Turn.Parts}}{{template "part" .}}{{end}}
+{{- if .Turn.Working}}<p class="working"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Drover is working</p>{{end -}}
+</div></div>
+{{- end}}
+{{- end}}
+
+{{define "part" -}}
+{{if .Card}}{{template "card" .Card}}
+{{- else if .Tools}}
+<details class="tools" data-key="{{(index .Tools.Calls 0).Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Tools.Summary}}</span>{{if .Tools.Running}}<span class="spin" aria-label="running"></span>{{end}}</summary>
+<ul class="calls">
+{{- range .Tools.Calls}}
+<li class="call{{if .IsError}} bad{{end}}"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}</div>{{with .Output}}<pre class="out">{{.}}</pre>{{end}}</li>
+{{- end}}
+</ul>
+</details>
+{{- else if .Error}}
+<div class="problem"><b>{{.Text}}</b>
+{{- if eq .Fix "signin"}}<p>Drover isn't signed in to Claude. In a terminal, run <code>claude auth login</code> and sign in with your Team account, then press Try again.</p>
+{{- else if eq .Fix "install"}}<p>ox serve can't run <code>claude</code>. Check that <code>claude --version</code> works in the terminal you start ox serve from, restart ox serve, then press Try again.</p>{{end}}
+{{- if .Latest}}<div class="actions when-yours"><button type="button" class="btn primary sm" data-action="retry">Try again</button></div>{{end}}</div>
+{{- else if eq .End "stopped"}}<p class="end">You stopped this turn.</p>
+{{- else if eq .End "restarted"}}<p class="end">ox restarted before Drover finished.{{if .Latest}} <button type="button" class="btn soft sm when-yours" data-action="continue">Continue</button>{{end}}</p>
+{{- else}}<div class="md">{{md .Text}}</div>
+{{- end}}
+{{- end}}
+
+{{define "card" -}}
+{{if .Decision -}}
+<p class="permit-done" id="card-{{.ID}}"><span class="mark-{{.Decision}}">{{if eq .Decision "allow"}}Allowed once{{else if eq .Decision "deny"}}Denied{{else}}Not answered, the turn ended{{end}}</span> · {{.Tool}}{{with .Show}} <code>{{.}}</code>{{end}}</p>
+{{- else -}}
+<section class="permit" id="card-{{.ID}}" aria-label="Drover asks to use {{.Tool}}">
+<div class="permit-head"><span class="chip peach">Allow</span><b>{{.Question}}</b><span class="where">{{.Tool}}</span></div>
+{{- with .Why}}<p class="permit-why">{{.}}</p>{{end}}
+{{- if .Show}}<pre class="permit-show">{{.Show}}</pre>
+<details class="permit-input"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>Exact input</summary><pre>{{.Input}}</pre></details>
+{{- else}}<pre class="permit-show">{{.Input}}</pre>{{end}}
+<div class="actions"><button type="button" class="btn primary" data-action="allow" data-card="{{.ID}}">Allow once</button><button type="button" class="btn soft" data-action="deny" data-card="{{.ID}}">Deny</button></div>
+</section>
+{{- end}}
+{{- end}}

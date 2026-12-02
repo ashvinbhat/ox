@@ -1,0 +1,177 @@
+/* A Drover chat: his messages on the right, Drover's turns on the left with
+   tool calls folded into one quiet line, permission cards inline. */
+
+.chat-shell { gap: 20px; }
+.logo { display: flex; border-radius: 11px; }
+.a1 { width: 34px; height: 34px; display: block; }
+.crumbs { display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 14px; }
+.crumbs a { color: var(--ink2); text-decoration: none; }
+.crumbs a:hover { color: var(--ink); }
+.crumbs .slash { color: #9aa0b8; }
+.crumbs b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
+.head-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+
+.chat {
+  width: 100%; max-width: 900px; margin: 0 auto;
+  border-radius: 28px; padding: 24px;
+  display: flex; flex-direction: column; gap: 18px;
+}
+@media (max-width: 520px) {
+  .chat { padding: 16px 14px; border-radius: 22px; }
+  .head-actions { margin-left: 0; flex-basis: 100%; }
+  .crumbs b { max-width: 26ch; }
+}
+
+.about {
+  display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+  background: var(--soft); border-radius: 18px; padding: 12px 16px;
+  font-size: 14px; line-height: 21px;
+}
+.about-text { min-width: 0; flex: 1 1 240px; overflow-wrap: anywhere; }
+
+.thread { display: flex; flex-direction: column; gap: 18px; }
+.hello { margin: 0; color: var(--ink2); font-size: 14px; line-height: 21px; }
+
+/* His messages */
+.msg.you { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.bubble {
+  margin: 0; max-width: min(520px, 88%);
+  background: #e4e8fa; border-radius: 20px 20px 6px 20px; padding: 12px 16px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.you-about { font-size: 12px; line-height: 16px; color: var(--ink2); max-width: min(520px, 88%); text-align: right; overflow-wrap: anywhere; }
+
+/* Drover's turns */
+.msg.drover { display: flex; gap: 12px; align-items: flex-start; }
+.avatar { flex: none; width: 30px; height: 30px; }
+.avatar svg { width: 30px; height: 30px; display: block; }
+.turn { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding-top: 3px; }
+
+.md { overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md blockquote { margin: 0 0 10px; }
+.md ul, .md ol { padding-left: 22px; }
+.md li + li { margin-top: 3px; }
+.md code, .call code, .permit-done code, .problem code {
+  font-family: var(--mono); font-size: 12.5px;
+  background: #eef0f6; border-radius: 6px; padding: 1px 5px;
+}
+.md-code {
+  margin: 0 0 10px; background: var(--soft); border-radius: 14px; padding: 12px 14px;
+  font-family: var(--mono); font-size: 12.5px; line-height: 19px;
+  overflow-x: auto; white-space: pre;
+}
+.md-code code { background: none; padding: 0; }
+.md blockquote { border-left: 3px solid var(--line); padding-left: 12px; color: #3b4163; }
+.md-table { overflow-x: auto; margin: 0 0 10px; }
+.md table { border-collapse: collapse; font-size: 14px; line-height: 20px; }
+.md th, .md td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+
+/* Tool calls: one quiet line */
+.tools { font-size: 13px; line-height: 19px; color: var(--ink2); }
+.tools summary {
+  list-style: none; cursor: pointer;
+  display: inline-flex; gap: 8px; align-items: center;
+  min-height: 32px; border-radius: 10px; padding: 0 6px; margin-left: -6px;
+}
+.tools summary::-webkit-details-marker { display: none; }
+.tools summary:hover { background: var(--soft); color: var(--ink); }
+.tools[open] .chev { transform: rotate(90deg); }
+.tools-sum { overflow-wrap: anywhere; }
+.calls { list-style: none; margin: 4px 0 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 8px; }
+.call-head { overflow-wrap: anywhere; color: var(--ink); }
+.call-head b { font-weight: 600; }
+.call-state { color: #8a4a0f; }
+.call.bad .call-state { color: #a3243a; }
+.out {
+  margin: 4px 0 0; max-height: 220px; overflow: auto;
+  background: var(--soft); border-radius: 10px; padding: 8px 10px;
+  font-family: var(--mono); font-size: 12px; line-height: 17px; color: #3b4163;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.spin {
+  width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid #c3c8d8; border-top-color: var(--primary);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.working { margin: 0; display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--ink2); min-height: 24px; }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 6px; height: 6px; border-radius: 50%; background: #9aa0b8; animation: blink 1.2s infinite ease-in-out; }
+.dots i:nth-child(2) { animation-delay: 0.2s; }
+.dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: 0.3; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .spin, .dots i { animation: none; }
+}
+
+/* Permission cards */
+.permit {
+  border-radius: 18px; background: #fff6ec; padding: 14px 18px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.permit-head { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; font-size: 15px; }
+.permit-why { margin: 0; font-size: 14px; line-height: 21px; color: #3b4163; }
+.permit-show, .permit-input pre {
+  margin: 0; background: #ffffff; border-radius: 12px; padding: 10px 12px;
+  font-family: var(--mono); font-size: 12.5px; line-height: 19px;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto;
+}
+.permit-input summary { list-style: none; cursor: pointer; font-size: 13px; color: var(--ink2); min-height: 32px; display: flex; gap: 8px; align-items: center; }
+.permit-input summary::-webkit-details-marker { display: none; }
+.permit-input[open] .chev { transform: rotate(90deg); }
+.permit-input pre { margin-top: 4px; }
+.permit-done { margin: 0; font-size: 13px; line-height: 19px; color: var(--ink2); overflow-wrap: anywhere; }
+.mark-allow { color: #1b6b3e; font-weight: 600; }
+.mark-deny { color: #a3243a; font-weight: 600; }
+.mark-ended { font-weight: 600; }
+
+.problem {
+  border-radius: 18px; background: #fde6e8; padding: 14px 18px;
+  display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 21px;
+  overflow-wrap: anywhere;
+}
+.problem p { margin: 0; }
+.end { margin: 0; font-size: 13px; color: var(--ink2); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* Closed */
+.closed { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 14px; color: var(--ink2); }
+
+/* Input */
+.say {
+  position: sticky; bottom: 12px;
+  display: flex; gap: 8px; align-items: flex-end;
+  background: var(--soft); border-radius: 20px; padding: 8px 8px 8px 18px;
+  box-shadow: 0 0 0 6px var(--card);
+}
+.say:focus-within { box-shadow: 0 0 0 6px var(--card), 0 0 0 8px var(--primary); }
+.say textarea {
+  flex: 1; min-width: 0; border: 0; outline: none; resize: none; background: transparent;
+  font: inherit; font-size: 15px; line-height: 22px; padding: 11px 0; color: var(--ink);
+  max-height: 40vh;
+}
+.send {
+  flex: none; width: 44px; height: 44px; border: 0; border-radius: 14px;
+  background: var(--primary); display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.send:hover { background: var(--primary-hover); }
+.send:disabled { opacity: 0.4; cursor: default; }
+.stop {
+  flex: none; height: 44px; border: 0; border-radius: 14px; padding: 0 16px;
+  align-items: center; justify-content: center;
+  background: #ffffff; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.stop:hover { background: #fde6e8; color: #a3243a; }
+.say-error { margin: 0; font-size: 13px; color: #a3243a; }
+
+/* What shows in which state */
+.when-busy, .when-closed, .when-empty { display: none; }
+body[data-state="working"] .when-busy, body[data-state="permit"] .when-busy { display: inline-flex; }
+body[data-state="working"] .send, body[data-state="permit"] .send { opacity: 0.4; }
+body[data-state="closed"] .when-closed { display: flex; }
+body[data-state="closed"] .when-open, body[data-state="closed"] .say { display: none; }
+body:not([data-state="yours"]) .when-yours { display: none; }
+body.empty .when-empty { display: block; }

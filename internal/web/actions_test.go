@@ -51,13 +51,13 @@ func element(body string, start int, tag string) string {
 
 var (
 	navTag = regexp.MustCompile(`<(article|li) [^>]*class="[^"]*\bnav\b[^"]*"[^>]*>`)
-	action = regexp.MustCompile(`<(a|button)\b[^>]*class="btn act main"[^>]*(href="(https://|claude://code/continue\?session=local_)[^"]+"|data-act="(snooze|drop)")`)
+	action = regexp.MustCompile(`<(a|button)\b[^>]*class="btn act main"[^>]*(href="(https://|claude://code/continue\?session=local_|/chats/[a-z0-9-])[^"]+"|data-act="(snooze|drop)")`)
 )
 
 // No dead ends: every card and row on home has an action, the main one
 // first, and it does something: a link out or an action the server takes.
 func TestEveryItemHasAnAction(t *testing.T) {
-	in := withResolved()
+	in := withChats(withResolved())
 	h := BuildHome(in, now)
 	count := 0
 	if h.Top != nil {

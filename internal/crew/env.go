@@ -32,6 +32,13 @@ func childEnv(parent []string, secrets map[string]string, keys []string) []strin
 	return withoutClaude(env)
 }
 
+// CleanEnv is parent without any secrets.env name and without any Anthropic
+// or Claude variable: the environment for a Claude that runs on the CLI's
+// own login and holds no secret. Drover chats run with it.
+func CleanEnv(parent []string, secrets map[string]string) []string {
+	return childEnv(parent, secrets, nil)
+}
+
 // withoutClaude drops every ANTHROPIC_* variable (API keys and auth tokens:
 // ox runs Claude only on the CLI's own login, never on a key) and every
 // CLAUDE* one but CLAUDE_CONFIG_DIR (a desktop thread's session ids, proxy
