@@ -306,3 +306,23 @@
   file: internal/cli/threadrole.go
   from: "if p := s.Parent(); p != \"\" && !s.Archived {"
   to: "if p := s.Parent(); p != \"\" {"
+
+- why: ox serve refuses a non-loopback address without --allow-remote
+  file: internal/web/addr.go
+  from: "if allowRemote || loopback(host) {"
+  to: "if _ = host; true {"
+
+- why: ox serve refuses a request for another host name (DNS rebinding)
+  file: internal/web/server.go
+  from: "!s.AllowRemote && !loopbackHost(r.Host)"
+  to: "false"
+
+- why: a minute passing alone doesn't refresh open pages
+  file: internal/web/home.go
+  from: "Waited string `json:\"-\"`"
+  to: "Waited string `json:\"waited\"`"
+
+- why: home links only to https pages
+  file: internal/web/home.go
+  from: "func isWeb(u string) bool { return strings.HasPrefix(u, \"https://\") }"
+  to: "func isWeb(u string) bool { return u != \"\" }"
