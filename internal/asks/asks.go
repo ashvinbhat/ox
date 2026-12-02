@@ -49,15 +49,19 @@ type Ask struct {
 	// Settled names what happened elsewhere since a question was asked, such
 	// as "ox#35 merged since". The question may be moot; tidy checks.
 	Settled string `json:"settled,omitempty"`
+	// Resolved names what settled it for good: every PR the ask names merged
+	// or closed ("api-automation#960 merged"). It no longer waits on Ashvin.
+	Resolved string `json:"resolved,omitempty"`
 }
 
 // Queue is the ranked list for Ashvin and the fixes left to threads.
 type Queue struct {
-	Waiting []Ask     `json:"waiting"`
-	Fixes   []Ask     `json:"fixes"`
-	Dropped int       `json:"dropped,omitempty"`
-	Snoozed []Ask     `json:"snoozed,omitempty"`
-	PRsAt   time.Time `json:"prsAt,omitzero"` // when PR state was fetched
+	Waiting  []Ask     `json:"waiting"`
+	Fixes    []Ask     `json:"fixes"`
+	Resolved []Ask     `json:"resolved,omitempty"` // settled by a PR they name
+	Dropped  int       `json:"dropped,omitempty"`
+	Snoozed  []Ask     `json:"snoozed,omitempty"`
+	PRsAt    time.Time `json:"prsAt,omitzero"` // when PR state was fetched
 }
 
 // Thread is a desktop thread as the queue sees it.
@@ -85,6 +89,7 @@ type Inputs struct {
 	PRs               []PR
 	PRsAt             time.Time
 	Merged            map[string]time.Time // short ref → when it merged
+	Named             map[string]PRStatus  // short ref → state of a PR an ask names
 	Snoozed           map[string]time.Time // ask id → when Ashvin snoozed it
 	MemorySuggestions int
 	MemoryAt          time.Time
@@ -100,16 +105,24 @@ func Build(in Inputs, dropped map[string]time.Time, now time.Time) Queue {
 		if t.Ask == "" || t.Archived {
 			continue
 		}
+		// A question naming PRs that all merged or closed after it was asked is
+		// settled, whatever the thread's last words say.
 		all = append(all, Ask{ID: "question:" + t.ID, Kind: KindQuestion, What: t.Ask, Where: t.Title, Link: t.ID,
 			Thread: t.ID, Track: t.Track, Since: t.Since, Minutes: 2, Stale: now.Sub(t.Since) > StaleAfter,
-			Settled: mergedSince(t, in.Merged)})
+			Settled: mergedSince(t, in.Merged), Resolved: resolvedBy(NamedPRs(t.Ask), in, t.Since)})
 	}
 	for _, r := range in.Reviews {
 		what := fmt.Sprintf("Review %s for %s", r.Ref, firstName(r.From))
 		if r.ReReview {
 			what = fmt.Sprintf("Re-review %s (%s)", r.Ref, r.Why)
 		}
-		all = append(all, Ask{ID: "review:" + r.Ref, Kind: KindReview, What: what, Link: r.URL, Track: r.Track, Since: r.Since, Minutes: 30})
+		// A review of a PR that merged or closed has nothing left to review.
+		refs := NamedPRs(r.URL)
+		if len(refs) == 0 {
+			refs = NamedPRs(r.Ref)
+		}
+		all = append(all, Ask{ID: "review:" + r.Ref, Kind: KindReview, What: what, Link: r.URL, Track: r.Track, Since: r.Since, Minutes: 30,
+			Resolved: resolvedBy(refs, in, time.Time{})})
 	}
 	owners := prThreads(in.Threads)
 	for _, p := range in.PRs {
@@ -132,6 +145,10 @@ func Build(in Inputs, dropped map[string]time.Time, now time.Time) Queue {
 			q.Dropped++
 			continue
 		}
+		if a.Resolved != "" {
+			q.Resolved = append(q.Resolved, a)
+			continue
+		}
 		if at, ok := in.Snoozed[a.ID]; ok && !a.Since.After(at) && now.Sub(at) < SnoozeFor {
 			q.Snoozed = append(q.Snoozed, a)
 			continue
@@ -150,6 +167,7 @@ func Build(in Inputs, dropped map[string]time.Time, now time.Time) Queue {
 		return a.Since.Before(b.Since)
 	})
 	sort.SliceStable(q.Fixes, func(i, j int) bool { return q.Fixes[i].Since.Before(q.Fixes[j].Since) })
+	sort.SliceStable(q.Resolved, func(i, j int) bool { return q.Resolved[i].Since.After(q.Resolved[j].Since) })
 	return q
 }
 

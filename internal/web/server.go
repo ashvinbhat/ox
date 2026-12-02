@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -12,11 +14,15 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ashvinbhat/ox/internal/asks"
 )
 
 //go:embed templates/*.html
@@ -25,7 +31,17 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href}).ParseFS(templateFS, "templates/*.html"))
+
+// href lets a link through to the page only when home makes links like it:
+// https pages and threads' deep links. html/template would blank the
+// claude:// scheme otherwise.
+func href(u string) template.URL {
+	if !isLink(u) {
+		return "#"
+	}
+	return template.URL(u)
+}
 
 // Every is how often the server reloads the data and tells open pages when
 // it changed.
@@ -42,17 +58,23 @@ const csp = "default-src 'self'; script-src 'self'; style-src 'self' https://fon
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Server serves home. Load is called for every page and every check for
-// changes; Refresh, when set, starts the PR state refresh if it's due.
+// changes; Refresh, when set, starts the PR state refresh if it's due; Act,
+// when set, snoozes or drops an ask, or undoes either.
 type Server struct {
 	Load        func(now time.Time) Inputs
 	Refresh     func(now time.Time)
+	Act         func(do, id, reason string, now time.Time) error
 	Now         func() time.Time
 	Every       time.Duration
 	AllowRemote bool
 
 	mu   sync.Mutex
 	ver  string
+	last *Home // the home view last built, for checking an action
 	subs map[chan string]struct{}
+
+	tokenOnce sync.Once
+	token     string
 }
 
 // New returns a server over load, checking for changes every Every.
@@ -66,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /home", s.fragment)
 	mux.HandleFunc("GET /events", s.events)
+	mux.HandleFunc("POST /act", s.act)
 	files := http.FileServerFS(staticFS)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") {
@@ -146,15 +169,137 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
-// pageData is what the templates render.
+// pageData is what the templates render. Token goes in the page's head for
+// the script to send with each action.
 type pageData struct {
-	Home Home
-	Ver  string
+	Home  Home
+	Ver   string
+	Token string
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	h, ver := s.view(s.Now())
-	s.render(w, "page", pageData{Home: h, Ver: ver})
+	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.csrf()})
+}
+
+// csrf is this server's action token: random, made once per start, and
+// readable only by a page this server served.
+func (s *Server) csrf() string {
+	s.tokenOnce.Do(func() {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			panic(fmt.Sprintf("ox serve: no randomness for the action token: %v", err))
+		}
+		s.token = hex.EncodeToString(b)
+	})
+	return s.token
+}
+
+// TokenHeader carries the action token.
+const TokenHeader = "X-Ox-Token"
+
+// actMax bounds an action's body.
+const actMax = 4 << 10
+
+type actRequest struct {
+	ID     string `json:"id"`
+	Do     string `json:"do"`
+	Reason string `json:"reason"`
+}
+
+// act snoozes or drops an ask shown on home, or undoes that. A request must
+// come from home itself: same origin, on loopback unless --allow-remote, with
+// the token from the page, as JSON. A snooze or drop must be one the item
+// offers.
+func (s *Server) act(w http.ResponseWriter, r *http.Request) {
+	if s.Act == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !s.sameOrigin(r) {
+		http.Error(w, "actions come from the home page only", http.StatusForbidden)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.csrf())) != 1 {
+		http.Error(w, "missing or stale token: reload the page", http.StatusForbidden)
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		http.Error(w, "send JSON", http.StatusUnsupportedMediaType)
+		return
+	}
+	var req actRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, actMax)).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if !asks.ValidID(req.ID) {
+		http.Error(w, "unknown ask", http.StatusBadRequest)
+		return
+	}
+	now := s.Now()
+	switch req.Do {
+	case asks.DoSnooze, asks.DoDrop:
+		if !offers(s.shown(now), req.ID, req.Do) {
+			http.Error(w, "that ask isn't on home any more", http.StatusConflict)
+			return
+		}
+	case asks.DoUnsnooze, asks.DoUndrop:
+	default:
+		http.Error(w, "unknown action", http.StatusBadRequest)
+		return
+	}
+	if err := s.Act(req.Do, req.ID, req.Reason, now); err != nil {
+		log.Printf("ox serve: %s %s: %v", req.Do, req.ID, err)
+		http.Error(w, "couldn't save that", http.StatusInternalServerError)
+		return
+	}
+	_, ver := s.view(now)
+	s.publish(ver)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]string{"ver": ver})
+}
+
+// sameOrigin says whether a request comes from a page this server served:
+// its Origin is this host over http, on loopback unless remote is allowed,
+// and the browser, when it says, calls it same-origin.
+func (s *Server) sameOrigin(r *http.Request) bool {
+	o := r.Header.Get("Origin")
+	u, err := url.Parse(o)
+	if o == "" || err != nil || u.Scheme != "http" || u.Host != r.Host || (u.Path != "" && u.Path != "/") {
+		return false
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	return s.AllowRemote || loopbackHost(u.Host)
+}
+
+// offers says whether an item on home offers the action.
+func offers(h Home, id, do string) bool {
+	has := func(acts []Action) bool {
+		for _, a := range acts {
+			if a.Do == do {
+				return true
+			}
+		}
+		return false
+	}
+	if h.Top != nil && h.Top.ID == id && has(h.Top.Actions) {
+		return true
+	}
+	for _, it := range h.Also {
+		if it.ID == id && has(it.Actions) {
+			return true
+		}
+	}
+	for _, d := range h.Done {
+		if d.ID == id && has(d.Actions) {
+			return true
+		}
+	}
+	return false
 }
 
 // fragment is the part of the page that changes, for the script to swap in.
@@ -181,7 +326,23 @@ func (s *Server) view(now time.Time) (Home, string) {
 	h := BuildHome(s.Load(now), now)
 	b, _ := json.Marshal(h)
 	sum := sha256.Sum256(b)
+	s.mu.Lock()
+	s.last = &h
+	s.mu.Unlock()
 	return h, hex.EncodeToString(sum[:8])
+}
+
+// shown is the home view last built, which the page acting on it came from.
+// Building one reads every thread file, so an action checks this one.
+func (s *Server) shown(now time.Time) Home {
+	s.mu.Lock()
+	last := s.last
+	s.mu.Unlock()
+	if last != nil {
+		return *last
+	}
+	h, _ := s.view(now)
+	return h
 }
 
 // events streams the version of home: once on connect, then on each change.

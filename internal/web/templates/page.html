@@ -4,6 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ox-token" content="{{.Token}}">
 <title>ox · Home</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,7 +16,7 @@
 <body>
 <div class="page">
 <header class="top">
-<div class="mark" aria-hidden="true">ox</div>
+<svg class="mark" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><rect width="120" height="120" rx="30" fill="#232e6b"/><path d="M30 34 Q60 72 90 34" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round"/><circle cx="60" cy="78" r="18" fill="none" stroke="#fff" stroke-width="11"/><path d="M60 16 Q61.92 26.08 72 28 Q61.92 29.92 60 40 Q58.08 29.92 48 28 Q58.08 26.08 60 16 Z" fill="#ffc27a"/></svg>
 <b class="title">Home</b>
 <div class="find" role="search">
 <label for="find" class="sr">Jump to a chat, task or memory</label>
@@ -24,9 +25,10 @@
 </div>
 </header>
 <main id="home">{{template "main" .}}</main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden><span class="toast-text"></span><button type="button" class="toast-undo">Undo</button></div>
 <details class="shortcuts">
 <summary>Shortcuts</summary>
-<div class="keys"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">Enter</span> open</span><span><span class="kbd">Space</span> peek</span><span><span class="kbd">Esc</span> back</span></div>
+<div class="keys"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">Enter</span> first action</span><span><span class="kbd">Space</span> peek</span><span><span class="kbd">Esc</span> back</span></div>
 </details>
 </div>
 </body>

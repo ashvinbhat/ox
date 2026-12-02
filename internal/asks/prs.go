@@ -216,6 +216,7 @@ type prCache struct {
 	PRs          []PR                 `json:"prs"`
 	Merged       map[string]time.Time `json:"merged,omitempty"`       // short ref → when it merged
 	MergedTitles map[string]string    `json:"mergedTitles,omitempty"` // short ref → title
+	Named        map[string]PRStatus  `json:"named,omitempty"`        // short ref → a PR an ask names
 }
 
 // LoadPRs reads the cached PR state and when it was fetched.
@@ -246,8 +247,17 @@ func LoadTitles(oxHome string) map[string]string {
 	return titles
 }
 
-func SavePRs(oxHome string, prs []PR, merged Merged, at time.Time) error {
-	return writeJSON(filepath.Join(Dir(oxHome), "prs.json"), prCache{At: at, PRs: prs, Merged: merged.At, MergedTitles: merged.Titles})
+// LoadNamed reads the state of the PRs asks name, by short ref.
+func LoadNamed(oxHome string) map[string]PRStatus {
+	var c prCache
+	_ = readJSON(filepath.Join(Dir(oxHome), "prs.json"), &c)
+	return c.Named
+}
+
+// SavePRs writes the cache. named holds the PRs asks name; one already seen
+// merged or closed is final, so the caller carries it over.
+func SavePRs(oxHome string, prs []PR, merged Merged, named map[string]PRStatus, at time.Time) error {
+	return writeJSON(filepath.Join(Dir(oxHome), "prs.json"), prCache{At: at, PRs: prs, Merged: merged.At, MergedTitles: merged.Titles, Named: named})
 }
 
 // LoadDropped reads the asks Ashvin dropped, by id, with when.

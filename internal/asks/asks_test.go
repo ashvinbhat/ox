@@ -152,7 +152,7 @@ func TestMergedPRsRoundTripTheCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SavePRs(home, nil, merged, time.Now()); err != nil {
+	if err := SavePRs(home, nil, merged, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	at := LoadMerged(home)["ox#35"]

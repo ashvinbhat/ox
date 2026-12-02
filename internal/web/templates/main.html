@@ -3,14 +3,15 @@
 <section class="sec" aria-labelledby="move-h">
 <h2 id="move-h" class="eyebrow">YOUR MOVE</h2>
 {{- with .Home.Top}}
-<article class="card hero nav" data-id="{{.ID}}"{{with .Link}} data-href="{{.}}"{{end}} tabindex="-1">
+<article class="card hero nav" data-id="{{.ID}}" tabindex="-1">
 <div class="hero-meta"><span class="chip {{.Tone}}">{{.Kind}}</span>{{with .Where}}<span class="sub">from {{.}}</span>{{end}}</div>
 <h1 class="hero-q">{{.Text}}</h1>
 {{- with .Quote}}
 <blockquote class="quote">{{.}}</blockquote>
 {{- end}}
 <div class="actions">
-{{- with .Link}}<a class="btn soft" href="{{.}}" target="_blank" rel="noopener noreferrer">GitHub ↗<span class="sr"> (opens in a new tab)</span></a>{{end -}}
+{{- if .Stale}}<span class="still">Still needed?</span>{{end}}
+{{- template "acts" .Actions -}}
 <button type="button" class="btn soft peek-toggle" aria-expanded="false" aria-controls="peek-top">Details</button>
 </div>
 <div class="peek" id="peek-top" hidden>{{template "peek" .}}</div>
@@ -24,9 +25,14 @@
 <h2 id="also-h" class="eyebrow">ALSO NEEDS YOU</h2>
 <ul class="card list">
 {{- range $i, $it := .}}
-<li class="nav" data-id="{{.ID}}"{{with .Link}} data-href="{{.}}"{{end}} tabindex="-1">
+<li class="nav" data-id="{{.ID}}" tabindex="-1">
 <button type="button" class="row peek-toggle" aria-expanded="false" aria-controls="peek-{{$i}}"><span class="chip {{.Tone}}">{{.Kind}}</span><span class="row-text">{{.Text}}</span>{{with .Where}}<span class="where">{{.}}</span>{{end}}</button>
-<div class="peek" id="peek-{{$i}}" hidden>{{template "peek" .}}</div>
+<div class="peek" id="peek-{{$i}}" hidden>
+<div class="actions small">
+{{- if .Stale}}<span class="still">Still needed?</span>{{end}}
+{{- template "acts" .Actions -}}
+</div>
+{{template "peek" .}}</div>
 </li>
 {{- end}}
 </ul>
@@ -37,7 +43,7 @@
 <h2 id="run-h" class="eyebrow">DROVER IS ON IT</h2>
 <ul class="card list">
 {{- range .}}
-<li class="run"><span class="dot{{if .Quiet}} quiet{{end}}" aria-hidden="true"></span><span class="run-body"><b class="run-title">{{.Title}}</b> <span class="run-status">{{.Status}}</span></span></li>
+<li class="nav run" data-id="run:{{.ID}}" tabindex="-1"><span class="dot{{if .Quiet}} quiet{{end}}" aria-hidden="true"></span><span class="run-body"><b class="run-title">{{.Title}}</b> <span class="run-status">{{.Status}}</span></span><span class="actions small">{{template "acts" .Actions}}</span></li>
 {{- end}}
 </ul>
 </section>
@@ -47,7 +53,7 @@
 <summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><b>Done today</b><span class="done-names">{{$.Home.DoneNames}}</span></summary>
 <ul class="done-list">
 {{- range .}}
-<li><b>{{.Title}}</b>{{with .Status}} <span class="muted">{{.}}</span>{{end}}</li>
+<li class="nav done-row" data-id="{{.ID}}" tabindex="-1"><span class="done-body"><b>{{.Title}}</b>{{with .Status}} <span class="muted">{{.}}</span>{{end}}</span><span class="actions small">{{template "acts" .Actions}}</span></li>
 {{- end}}
 </ul>
 </details>
@@ -58,10 +64,16 @@
 </div>
 {{- end}}
 
+{{define "acts" -}}
+{{range $i, $a := .}}
+{{- if $a.URL}}<a class="btn act{{if eq $i 0}} main{{end}}" href="{{href $a.URL}}"{{if $a.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{$a.Label}}{{if $a.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>
+{{- else}}<button type="button" class="btn act{{if eq $i 0}} main{{end}}" data-act="{{$a.Do}}"{{if $a.Why}} data-why=""{{end}}>{{$a.Label}}</button>{{end}}
+{{- end}}
+{{- end}}
+
 {{define "peek" -}}
 <ul class="peek-list">
 <li>{{.Waited}}</li>
-{{- if .Stale}}<li>Still needed?</li>{{end}}
 {{- range .Peek}}
 <li>{{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Text}} ↗<span class="sr"> (opens in a new tab)</span></a>{{else}}{{.Text}}{{end}}</li>
 {{- end}}

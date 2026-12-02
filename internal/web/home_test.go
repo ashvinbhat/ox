@@ -159,13 +159,20 @@ func TestBuildHomeRunningAndDoneToday(t *testing.T) {
 		t.Fatalf("running = %+v, want %+v", h.Running, want)
 	}
 	for i := range want {
-		if h.Running[i] != want[i] {
-			t.Errorf("running[%d] = %+v, want %+v", i, h.Running[i], want[i])
+		got := h.Running[i]
+		if got.ID != want[i].ID || got.Title != want[i].Title || got.Status != want[i].Status || got.Quiet != want[i].Quiet {
+			t.Errorf("running[%d] = %+v, want %+v", i, got, want[i])
 		}
 	}
-	wantDone := []Done{{Title: "Docker research", Status: "in review"}, {Title: "Durable agents flag", Status: "flag on in QA"}}
-	if len(h.Done) != 2 || h.Done[0] != wantDone[0] || h.Done[1] != wantDone[1] {
-		t.Errorf("done today = %+v, want %+v (yesterday's left out)", h.Done, wantDone)
+	wantDone := []Done{{ID: "done:local_review", Title: "Docker research", Status: "in review"}, {ID: "done:local_done", Title: "Durable agents flag", Status: "flag on in QA"}}
+	if len(h.Done) != 2 {
+		t.Fatalf("done today = %+v, want %+v (yesterday's left out)", h.Done, wantDone)
+	}
+	for i := range wantDone {
+		got := h.Done[i]
+		if got.ID != wantDone[i].ID || got.Title != wantDone[i].Title || got.Status != wantDone[i].Status {
+			t.Errorf("done[%d] = %+v, want %+v", i, got, wantDone[i])
+		}
 	}
 	if h.DoneNames != "Docker research, Durable agents flag" {
 		t.Errorf("done names = %q", h.DoneNames)
