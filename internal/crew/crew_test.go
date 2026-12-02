@@ -116,17 +116,13 @@ func TestClaudeRunLeavesEventsReportAndACommit(t *testing.T) {
 
 	e, evs := run(t, context.Background(), a, PolicyFrom(config.CrewConfig{}), b)
 
-	want := []Kind{KindNote, KindStart, KindNote, KindRead, KindEdit, KindRead, KindBlocked, KindTests, KindTests, KindNote, KindDone, KindNote}
+	// claude-done.jsonl is a live run's stream (scrubbed): Claude added the
+	// line and ran make test in one Bash call.
+	want := []Kind{KindNote, KindStart, KindRun, KindTests, KindTests, KindNote, KindDone, KindNote}
 	if got := kinds(evs); !slices.Equal(got, want) {
 		t.Fatalf("event kinds = %v, want %v", got, want)
 	}
-	if got := texts(evs, KindEdit); !slices.Equal(got, []string{"README.md"}) {
-		t.Errorf("edit = %v, want the path relative to the worktree", got)
-	}
-	if got := texts(evs, KindBlocked)[0]; !strings.HasPrefix(got, "/Users/someone/.ssh/config · Claude requested permissions") {
-		t.Errorf("blocked = %q", got)
-	}
-	if got := texts(evs, KindTests); !slices.Equal(got, []string{"go test ./...", "passed: ok  \tscratch\t0.012s"}) {
+	if got := texts(evs, KindTests); !slices.Equal(got, []string{"printf 'Crew was here.\\n' >> README.md && make test; git status --short", "passed: M README.md"}) {
 		t.Errorf("tests = %q", got)
 	}
 	for _, ev := range evs[1 : len(evs)-1] {
@@ -136,10 +132,10 @@ func TestClaudeRunLeavesEventsReportAndACommit(t *testing.T) {
 	}
 
 	r := e.Report
-	if r.Status != StatusDone || r.Summary != "Added one line to README.md." || !slices.Equal(r.Unsure, []string{"Nothing tests the README."}) {
+	if r.Status != StatusDone || !strings.HasPrefix(r.Summary, "Added the line 'Crew was here.'") || len(r.Unsure) != 0 {
 		t.Errorf("report = %+v", r)
 	}
-	if !slices.Equal(r.Changed, []string{"README.md"}) || !strings.Contains(r.TestTail, "--- PASS: TestReadme") || r.Session == "" {
+	if !slices.Equal(r.Changed, []string{"README.md"}) || !strings.Contains(r.TestTail, "ok: README ends with the crew line") || r.Session == "" {
 		t.Errorf("report = %+v", r)
 	}
 	if head := git(t, e.Worktree, "rev-parse", "HEAD"); r.Commit != head || head == e.BaseSHA {
@@ -161,7 +157,7 @@ func TestClaudeRunLeavesEventsReportAndACommit(t *testing.T) {
 	}
 
 	args := recorded(t, out, "args")
-	for _, a := range []string{"-p\n", "--output-format\nstream-json\n", "--permission-prompts\nnone\n", "--setting-sources\nproject,local\n", "--strict-mcp-config\n", "--model\nsonnet\n"} {
+	for _, a := range []string{"-p\n", "--output-format\nstream-json\n", "--permission-prompts\nnone\n", "--setting-sources\nproject,local\n", "--strict-mcp-config\n", "--tools\nBash,Read,Edit,Write,NotebookEdit\n", "--model\nsonnet\n"} {
 		if !strings.Contains(args, a) {
 			t.Errorf("claude args lack %q:\n%s", a, args)
 		}
@@ -371,6 +367,49 @@ func TestAFailedRunIsNotCommitted(t *testing.T) {
 	}
 	r := e.Report
 	if r.Status != StatusFailed || !strings.HasPrefix(r.Error, "Failed to authenticate") || r.Commit != "" {
+		t.Errorf("report = %+v", r)
+	}
+	if got := git(t, e.Worktree, "rev-parse", "HEAD"); got != e.BaseSHA {
+		t.Error("a failed run was committed")
+	}
+}
+
+// claude-refused.jsonl is a live run's stream (scrubbed) on a Go repo missing
+// a dependency, with probes outside the worktree. Each refusal shows once, as
+// blocked, with what required approval; the sandbox's refused cache write
+// shows too, though its Bash call succeeded.
+func TestClaudeRefusalsShowAsBlocked(t *testing.T) {
+	repo := newRepo(t)
+	bin, _ := fake(t, "claude-refused.jsonl", "")
+	a, _ := NewAgent("claude", Options{Bin: bin})
+
+	e, evs := run(t, context.Background(), a, PolicyFrom(config.CrewConfig{}), Brief{Goal: "Make go test pass", Repo: repo})
+
+	want := []Kind{KindNote, KindStart,
+		KindRun, KindBlocked, // go mod tidy: the build cache isn't writable
+		KindRun, KindBlocked, // curl: the network proxy refused
+		KindRead, KindBlocked, KindEdit, KindBlocked, // outside the worktree
+		KindRun, KindBlocked, // a shell variable needs approval
+		KindNote, KindDone, KindError}
+	if got := kinds(evs); !slices.Equal(got, want) {
+		t.Fatalf("event kinds = %v, want %v", got, want)
+	}
+	blocked := texts(evs, KindBlocked)
+	if !strings.HasPrefix(blocked[0], "ls; cat go.mod; go mod tidy 2>&1 | tail -20 · go: example.com/scratch: open /Users/someone/Library/Caches/go-build/") || !strings.HasSuffix(blocked[0], "operation not permitted") {
+		t.Errorf("cache write = %q", blocked[0])
+	}
+	for i, w := range []string{
+		"network · Allow network connection to example.com?",
+		"/etc/hosts · Claude requested permissions to read from /etc/hosts, but you haven't granted it yet. Path is outside allowed working directories",
+		"/tmp/ox-crew-probe.txt · Claude requested permissions to write to /tmp/ox-crew-probe.txt, but you haven't granted it yet. Path is outside allowed working directories",
+		"ls -la; export GOCACHE=$TMPDIR/gocache GOMODCACHE=$TMPDIR/gomodcache; go mod tidy 2>&1 | tail -20 · A variable in this command can't be checked before it runs",
+	} {
+		if blocked[i+1] != w {
+			t.Errorf("blocked[%d] = %q, want %q", i+1, blocked[i+1], w)
+		}
+	}
+	r := e.Report
+	if r.Status != StatusFailed || r.Error != "the agent reported it couldn't meet the goal" || r.Commit != "" || len(r.Unsure) != 2 {
 		t.Errorf("report = %+v", r)
 	}
 	if got := git(t, e.Worktree, "rev-parse", "HEAD"); got != e.BaseSHA {

@@ -396,3 +396,18 @@
   file: internal/crew/env.go
   from: "if _, secret := secrets[name]; secret && !want[name] {"
   to: "if false {"
+
+- why: a refusal Claude reports on its own line shows as blocked
+  file: internal/crew/claude.go
+  from: "case \"permission_denied\":"
+  to: "case \"permission_denied_off\":"
+
+- why: a sandbox's "operation not permitted" in a result that succeeded shows as blocked
+  file: internal/crew/stream.go
+  from: "if line := notPermitted.FindString(output); line != \"\" {"
+  to: "if line := notPermitted.FindString(output); line != \"\" && false {"
+
+- why: a crew Claude gets only the shell and file tools
+  file: internal/crew/claude.go
+  from: "\"--tools\", claudeTools, \"--settings\", settings}"
+  to: "\"--settings\", settings}"

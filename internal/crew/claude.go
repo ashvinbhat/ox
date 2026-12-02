@@ -26,6 +26,12 @@ var claudeSettings = map[string]any{
 	"permissions": map[string]any{"defaultMode": "acceptEdits"},
 }
 
+// claudeTools are the only tools a crew Claude gets: the shell and files. By
+// default `claude -p` also has SendMessage and ListAgents (which reach his
+// other Claude sessions), RemoteTrigger, CronCreate, PushNotification,
+// Workflow and WebSearch (a search the sandbox doesn't cover).
+const claudeTools = "Bash,Read,Edit,Write,NotebookEdit"
+
 // Start runs `claude -p` in the worktree on the CLI's own login. User
 // settings and MCP servers stay out (his hooks are for his desktop threads);
 // the repo's project settings and the run's settings file apply.
@@ -38,7 +44,7 @@ func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 	args := []string{"-p", "--output-format", "stream-json", "--verbose",
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none",
 		"--setting-sources", "project,local", "--strict-mcp-config",
-		"--settings", settings}
+		"--tools", claudeTools, "--settings", settings}
 	if a.Model != "" {
 		args = append(args, "--model", a.Model)
 	}
@@ -57,9 +63,13 @@ func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 //	system/init                     → start
 //	assistant text                  → note
 //	assistant tool_use              → read, run, tests, edit or note by tool
+//	system/permission_denied        → blocked, with what required approval
 //	user tool_result (test command) → tests, with the tail kept for the report
-//	user tool_result (refused)      → blocked
+//	user tool_result (refused)      → blocked, unless permission_denied said so
 //	result                          → done, or error when is_error
+//
+// permission_denied comes before its call's result. A network refusal
+// (tool SandboxNetworkAccess) names no call of the agent's.
 type claudeParser struct{ tracker }
 
 type claudeLine struct {
@@ -67,13 +77,15 @@ type claudeLine struct {
 	Subtype    string  `json:"subtype"`
 	Session    string  `json:"session_id"`
 	Model      string  `json:"model"`
+	ToolName   string  `json:"tool_name"`
+	ToolUseID  string  `json:"tool_use_id"`
 	IsError    bool    `json:"is_error"`
 	Result     string  `json:"result"`
 	NumTurns   int     `json:"num_turns"`
 	DurationMS float64 `json:"duration_ms"`
-	Message    struct {
-		Content json.RawMessage `json:"content"`
-	} `json:"message"`
+	// Message is an object with the content blocks on assistant and user
+	// lines, and the refusal text on a permission_denied line.
+	Message json.RawMessage `json:"message"`
 }
 
 type claudeBlock struct {
@@ -92,14 +104,28 @@ func (p *claudeParser) line(raw []byte) []Event {
 	if json.Unmarshal(raw, &l) != nil {
 		return nil
 	}
+	var msg struct {
+		Content json.RawMessage `json:"content"`
+	}
 	var blocks []claudeBlock
-	_ = json.Unmarshal(l.Message.Content, &blocks)
+	if json.Unmarshal(l.Message, &msg) == nil {
+		_ = json.Unmarshal(msg.Content, &blocks)
+	}
 	var evs []Event
 	switch l.Type {
 	case "system":
-		if l.Subtype == "init" {
+		switch l.Subtype {
+		case "init":
 			p.out.session = l.Session
 			evs = append(evs, p.event(raw, KindStart, strings.TrimSpace("claude "+l.Model)))
+		case "permission_denied":
+			tool := l.ToolName
+			if tool == "SandboxNetworkAccess" {
+				tool = "network"
+			}
+			var text string
+			_ = json.Unmarshal(l.Message, &text)
+			evs = append(evs, p.refused(raw, l.ToolUseID, tool, text)...)
 		}
 	case "assistant":
 		for _, b := range blocks {

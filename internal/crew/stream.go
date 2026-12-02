@@ -53,8 +53,9 @@ type tracker struct {
 }
 
 type call struct {
-	kind Kind
-	text string
+	kind    Kind
+	text    string
+	refused bool // its refusal already showed as blocked
 }
 
 func newTracker(workdir string) tracker {
@@ -87,18 +88,61 @@ func (t *tracker) use(raw []byte, id, tool string, input map[string]any) []Event
 func (t *tracker) result(raw []byte, id, output string, isErr bool) []Event {
 	c := t.calls[id]
 	delete(t.calls, id)
+	if c.refused {
+		return nil // it never ran
+	}
+	var evs []Event
 	if c.kind == KindTests {
 		t.out.testTail = tail(output, 40)
 		verdict := "passed"
 		if isErr || failedText.MatchString(output) {
 			verdict = "failed"
 		}
-		return []Event{t.event(raw, KindTests, strings.TrimSpace(verdict+": "+lastLine(output)))}
+		evs = append(evs, t.event(raw, KindTests, strings.TrimSpace(verdict+": "+lastLine(output))))
 	}
+	if why := denied(output, isErr); why != "" {
+		evs = append(evs, t.event(raw, KindBlocked, strings.TrimSpace(c.text+" · "+t.rel(why))))
+	}
+	return evs
+}
+
+// refused is a refusal the CLI reports on a line of its own (Claude's
+// permission_denied): blocked, naming the call when there is one, so its
+// result doesn't show it again.
+func (t *tracker) refused(raw []byte, id, tool, message string) []Event {
+	what := tool
+	if c, ok := t.calls[id]; ok {
+		if c.text != "" {
+			what = c.text
+		}
+		c.refused = true
+		t.calls[id] = c
+	}
+	return []Event{t.event(raw, KindBlocked, strings.TrimSpace(what+" · "+t.rel(approvalReason(message))))}
+}
+
+// notPermitted is the line a sandbox leaves when it refuses a file write
+// (EPERM), often in a result that otherwise succeeded.
+var notPermitted = regexp.MustCompile(`(?m)^.*\boperation not permitted\b.*$`)
+
+// denied is why a call was refused, read from its result, or "".
+func denied(output string, isErr bool) string {
 	if isErr && blockedText.MatchString(output) {
-		return []Event{t.event(raw, KindBlocked, strings.TrimSpace(c.text+" · "+firstLine(output)))}
+		return approvalReason(output)
 	}
-	return nil
+	if line := notPermitted.FindString(output); line != "" {
+		return firstLine(line)
+	}
+	return ""
+}
+
+// approvalReason is the part of a refusal that names what was refused.
+// Claude's refusal is a paragraph that ends "What required approval: …".
+func approvalReason(msg string) string {
+	if _, why, ok := strings.Cut(msg, "What required approval: "); ok {
+		msg = why
+	}
+	return firstLine(msg)
 }
 
 // say is a message from the agent; the last one is its final message.
