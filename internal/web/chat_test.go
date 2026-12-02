@@ -65,7 +65,7 @@ func (c *chatServer) post(path string, body any) *http.Response {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", c.url)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	req.Header.Set(TokenHeader, c.s.token)
+	req.Header.Set(TokenHeader, c.s.csrf())
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		c.t.Fatal(err)
@@ -240,9 +240,9 @@ func TestChangesNeedTheirOwnPageAndToken(t *testing.T) {
 	}{
 		{"no token", map[string]string{"Origin": c.url, "Sec-Fetch-Site": "same-origin"}},
 		{"wrong token", map[string]string{"Origin": c.url, "Sec-Fetch-Site": "same-origin", TokenHeader: "nope"}},
-		{"another site", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site", TokenHeader: c.s.token}},
-		{"no origin", map[string]string{TokenHeader: c.s.token}},
-		{"another origin, same token", map[string]string{"Origin": "http://localhost:9999", TokenHeader: c.s.token}},
+		{"another site", map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site", TokenHeader: c.s.csrf()}},
+		{"no origin", map[string]string{TokenHeader: c.s.csrf()}},
+		{"another origin, same token", map[string]string{"Origin": "http://localhost:9999", TokenHeader: c.s.csrf()}},
 	}
 	for _, tc := range cases {
 		req, _ := http.NewRequest(http.MethodPost, c.url+"/chats", strings.NewReader(body))
@@ -264,7 +264,7 @@ func TestChangesNeedTheirOwnPageAndToken(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, c.url+"/chats", strings.NewReader(body))
 	req.Host = "evil.example"
 	req.Header.Set("Origin", "http://evil.example")
-	req.Header.Set(TokenHeader, c.s.token)
+	req.Header.Set(TokenHeader, c.s.csrf())
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -278,7 +278,7 @@ func TestChangesNeedTheirOwnPageAndToken(t *testing.T) {
 func TestTalkToDroverOpensAChatAboutTheAsk(t *testing.T) {
 	c := newChatServer(t, fixture())
 	home := get(t, c.s.Handler(), "/").Body.String()
-	for _, want := range []string{`href="/chats/new">New chat</a>`, `data-talk="question:local_send">Talk to Drover</button>`, `data-talk="review:backend#7155"`, `id="drover-box"`, `<meta name="ox-token" content="` + c.s.token + `">`} {
+	for _, want := range []string{`href="/chats/new">New chat</a>`, `data-talk="question:local_send">Talk to Drover</button>`, `data-talk="review:backend#7155"`, `id="drover-box"`, `<meta name="ox-token" content="` + c.s.csrf() + `">`} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home is missing %q", want)
 		}

@@ -41,7 +41,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 }
 
 func (s *Server) newChat(w http.ResponseWriter, r *http.Request) {
-	s.renderChat(w, chatData{Token: s.token, State: drover.StateYours})
+	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours})
 }
 
 func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +52,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evs, _ := s.Chats.Store().Events(id)
-	d := chatData{Token: s.token, ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State)}
+	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State)}
 	if meta.Ask != nil {
 		d.AskTone = tones[meta.Ask.Kind]
 		if d.AskTone == "" {

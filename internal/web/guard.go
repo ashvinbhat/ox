@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 )
 
@@ -11,12 +12,17 @@ import (
 // something.
 const TokenHeader = "X-Ox-Token"
 
-// newToken is the per-start secret the pages carry in <meta name="ox-token">.
-// A page on another site can't read it, so it can't send it.
-func newToken() string {
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+// csrf is this server's token: random, made once per start, and readable
+// only by a page this server served (the page's <meta name="ox-token">).
+func (s *Server) csrf() string {
+	s.tokenOnce.Do(func() {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			panic(fmt.Sprintf("ox serve: no randomness for the page token: %v", err))
+		}
+		s.token = hex.EncodeToString(b)
+	})
+	return s.token
 }
 
 // mutating guards a handler that changes something: POST only, sent by one
@@ -35,7 +41,7 @@ func (s *Server) mutating(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		got := r.Header.Get(TokenHeader)
-		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
+		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.csrf())) != 1 {
 			http.Error(w, "this page is out of date: reload it", http.StatusForbidden)
 			return
 		}

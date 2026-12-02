@@ -474,8 +474,8 @@
 
 - why: a change to ox serve needs the page's token
   file: internal/web/guard.go
-  from: "if got == \"\" || subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {"
-  to: "if got == \"\" && subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {"
+  from: "if got == \"\" || subtle.ConstantTimeCompare([]byte(got), []byte(s.csrf())) != 1 {"
+  to: "if got == \"\" && subtle.ConstantTimeCompare([]byte(got), []byte(s.csrf())) != 1 {"
 
 - why: a change to ox serve must come from ox serve's own origin
   file: internal/web/guard.go

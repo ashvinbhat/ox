@@ -55,17 +55,18 @@ type Server struct {
 	AllowRemote bool
 	Chats       *drover.Manager
 
-	token string // the pages' secret for requests that change something
-
 	mu    sync.Mutex
 	ver   string
 	subs  map[chan string]struct{}
 	nudge *time.Timer
+
+	tokenOnce sync.Once
+	token     string
 }
 
 // New returns a server over load, checking for changes every Every.
 func New(load func(now time.Time) Inputs) *Server {
-	return &Server{Load: load, Now: time.Now, Every: Every, token: newToken()}
+	return &Server{Load: load, Now: time.Now, Every: Every}
 }
 
 // Handler routes the page, its fragment, the event stream and the assets.
@@ -185,13 +186,13 @@ type pageData struct {
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	h, ver := s.view(s.Now())
-	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.token, Chats: s.Chats != nil})
+	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.csrf(), Chats: s.Chats != nil})
 }
 
 // fragment is the part of the page that changes, for the script to swap in.
 func (s *Server) fragment(w http.ResponseWriter, r *http.Request) {
 	h, ver := s.view(s.Now())
-	s.render(w, "main", pageData{Home: h, Ver: ver, Token: s.token, Chats: s.Chats != nil})
+	s.render(w, "main", pageData{Home: h, Ver: ver, Token: s.csrf(), Chats: s.Chats != nil})
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
