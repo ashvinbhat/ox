@@ -116,9 +116,10 @@ It sits here so threads that aren't about ox don't load it.
   lock with stale takeover, a time limit; `Failing` feeds "ox problem:".
 - `internal/web` — `ox serve`: the home view built from `Inputs` (asks queue,
   threads, cached PRs), each item with its actions, `html/template` pages and
-  embedded assets, the loopback and Host guards, `POST /act` (per-start
-  token, same-origin loopback Origin, only an action the item offers), and
-  the SSE version stream. `internal/cli/serve.go` fills `Inputs` from `~/.ox`
+  embedded assets, the loopback and Host guards, `mutating` in `guard.go`
+  (every POST: per-start token from the page's `<meta name="ox-token">` in
+  `X-Ox-Token`, same-origin loopback Origin, JSON), `POST /act` (only an
+  action the item offers), and the SSE version stream. `internal/cli/serve.go` fills `Inputs` from `~/.ox`
   and the desktop app, read-only; actions go through `asks.Act`. A thread
   opens in the desktop app at `claude://code/continue?session=<local_id>`
   (archived threads don't open).

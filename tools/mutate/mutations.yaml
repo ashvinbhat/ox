@@ -453,12 +453,12 @@
   to: "if u := threadURL(t.ID); false && u != \"\" {"
 
 - why: home's actions refuse a request from another origin
-  file: internal/web/server.go
+  file: internal/web/guard.go
   from: "if !s.sameOrigin(r) {"
   to: "if false {"
 
 - why: home's actions need the token the page carries
-  file: internal/web/server.go
+  file: internal/web/guard.go
   from: "if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.csrf())) != 1 {"
   to: "if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.csrf())) != 1 && false {"
 

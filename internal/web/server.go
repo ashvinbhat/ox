@@ -3,9 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -14,10 +12,8 @@ import (
 	"html/template"
 	"io"
 	"log"
-	"mime"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -88,7 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /home", s.fragment)
 	mux.HandleFunc("GET /events", s.events)
-	mux.HandleFunc("POST /act", s.act)
+	mux.HandleFunc("POST /act", s.mutating(s.act))
 	files := http.FileServerFS(staticFS)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") {
@@ -182,22 +178,6 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.csrf()})
 }
 
-// csrf is this server's action token: random, made once per start, and
-// readable only by a page this server served.
-func (s *Server) csrf() string {
-	s.tokenOnce.Do(func() {
-		b := make([]byte, 32)
-		if _, err := rand.Read(b); err != nil {
-			panic(fmt.Sprintf("ox serve: no randomness for the action token: %v", err))
-		}
-		s.token = hex.EncodeToString(b)
-	})
-	return s.token
-}
-
-// TokenHeader carries the action token.
-const TokenHeader = "X-Ox-Token"
-
 // actMax bounds an action's body.
 const actMax = 4 << 10
 
@@ -207,25 +187,12 @@ type actRequest struct {
 	Reason string `json:"reason"`
 }
 
-// act snoozes or drops an ask shown on home, or undoes that. A request must
-// come from home itself: same origin, on loopback unless --allow-remote, with
-// the token from the page, as JSON. A snooze or drop must be one the item
+// act snoozes or drops an ask shown on home, or undoes that; mutating has
+// checked the request came from home. A snooze or drop must be one the item
 // offers.
 func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 	if s.Act == nil {
 		http.NotFound(w, r)
-		return
-	}
-	if !s.sameOrigin(r) {
-		http.Error(w, "actions come from the home page only", http.StatusForbidden)
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.csrf())) != 1 {
-		http.Error(w, "missing or stale token: reload the page", http.StatusForbidden)
-		return
-	}
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		http.Error(w, "send JSON", http.StatusUnsupportedMediaType)
 		return
 	}
 	var req actRequest
@@ -259,21 +226,6 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]string{"ver": ver})
-}
-
-// sameOrigin says whether a request comes from a page this server served:
-// its Origin is this host over http, on loopback unless remote is allowed,
-// and the browser, when it says, calls it same-origin.
-func (s *Server) sameOrigin(r *http.Request) bool {
-	o := r.Header.Get("Origin")
-	u, err := url.Parse(o)
-	if o == "" || err != nil || u.Scheme != "http" || u.Host != r.Host || (u.Path != "" && u.Path != "/") {
-		return false
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-		return false
-	}
-	return s.AllowRemote || loopbackHost(u.Host)
 }
 
 // offers says whether an item on home offers the action.
