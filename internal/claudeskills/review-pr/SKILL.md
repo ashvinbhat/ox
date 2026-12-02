@@ -77,7 +77,12 @@ function, type, field, enum value, config key, endpoint or event:
    email vs ads, sync vs async). Did they need the same change? When the change
    hooks into one place traffic passes through (a client factory, a filter, a
    base class), find every other way the same traffic leaves: a second client,
-   a server action, a direct call. Each one bypasses the hook.
+   a server action, a direct call. Each one bypasses the hook. Then find the
+   repo's own dev and test tools that answer, replay or classify the changed
+   thing by name (a local runner, an eval harness, a trace collector). One
+   that doesn't know a new tool, event or type stops there or labels it
+   wrong, and a prefix match like `startsWith("x-")` can catch a new name by
+   accident.
 3. **Consumers outside this repo.** Check the FE generated client, the
    api-automation generated client, python-backend, Temporal workflow and
    activity signatures (replay safety), stored Mongo documents (is a migration
