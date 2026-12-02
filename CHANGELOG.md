@@ -10,6 +10,15 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- `ox crew run|list|show`: the next ox's first engine piece. One crew member
+  (claude, gemini or opencode, headless) works from a typed JSON brief in its
+  own worktree (`~/.ox/runs/<id>/worktree`, branch `crew/<id>`), streams
+  normalized events to `events.jsonl` and ends with a typed `report.json`;
+  ox commits its changes once it reports done. Claude runs with its sandbox
+  on and permission prompts refused. Gemini runs only on repos whose every
+  remote is under `crew.gemini_orgs` (default CBX1); opencode once
+  `crew.opencode.model` is set. Agents never get `ANTHROPIC_*` or `CLAUDE*`
+  variables, nor a `secrets.env` key but their own.
 - `ox now`: every desktop thread by state (needs you, in review, working,
   stuck, done) and track, plus yoke tasks and open PRs that no thread owns.
   `--brief` for thread start, `--json` for agents, `--track` to filter,

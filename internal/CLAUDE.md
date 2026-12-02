@@ -60,6 +60,10 @@ It sits here so threads that aren't about ox don't load it.
 - `ox opencode [dir]` — opencode with ox provider keys wired in
 - `ox serve [--allow-remote]` — home in a browser, the your-move queue,
   read-only, on 127.0.0.1:7400 (`OX_ADDR`); pages update over SSE
+- `ox crew run --agent claude|gemini|opencode --repo <path> --brief <file>`,
+  `ox crew list`, `ox crew show <id> [--events]` — the next ox's first
+  engine piece: one headless crew member works from a JSON brief in its own
+  worktree and ends with a report (`--json` on list and show)
 - Frozen mission harness: `ox go`, `ox watch`, `ox missions`, `ox where`,
   `ox inbox`, `ox retro`, `ox plan`, `ox mcp`
 
@@ -110,6 +114,14 @@ It sits here so threads that aren't about ox don't load it.
   threads, cached PRs), `html/template` pages and embedded assets, the
   loopback and Host guards, and the SSE version stream. `internal/cli/serve.go`
   fills `Inputs` from `~/.ox` and the desktop app, read-only.
+- `internal/crew` — crew runs: `Brief`, `Event`, `Report`; one adapter per
+  CLI (claude, gemini, opencode) mapping its stream onto the event kinds;
+  `Policy` (gemini only on `crew.gemini_orgs` repos, opencode once a model
+  is set); `Execute` checks policy, cuts the worktree, runs the agent, and
+  commits its changes (hooks off) once it reports done. `childEnv` strips
+  every `ANTHROPIC_*`/`CLAUDE*` variable and every `secrets.env` name but
+  the agent's own key. Tests replay recorded streams through
+  `testdata/fakeagent`.
 - Frozen harness: `internal/{harness,mission,watcher,job,mcpserver}`. A mission
   is `~/.ox/missions/m<seq>-<slug>/` (mission.yaml, plan.md, events.jsonl,
   ledger.jsonl, agents.json, jobs.json); files are truth, every process is
@@ -131,6 +143,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── memory.db        # Memory archive from before 1.0
 ├── memory/repos/    # Per-repo knowledge docs
 ├── hooks/           # Claude Code hook scripts
+├── runs/            # Crew runs: brief, events, report, worktree/ per run
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees
 ```
