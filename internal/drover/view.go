@@ -1,0 +1,470 @@
+package drover
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Block is one piece of the chat page: his message, or Drover's turn after
+// it. Its ID stays the same as the turn grows, so the page swaps it in place.
+type Block struct {
+	ID   string
+	You  *You
+	Turn *Turn
+}
+
+// You is his message. Ask is the ask the message carried, if any.
+type You struct {
+	Text string
+	Ask  string
+}
+
+// Turn is Drover's reply to one message: text, folded tool lines and cards
+// in the order they came. Working is set while it runs and nothing waits
+// on him.
+type Turn struct {
+	Parts   []Part
+	Working bool
+}
+
+// Part is one piece of a turn.
+type Part struct {
+	Text   string // Drover's words (markdown), or an end or error's text
+	Tools  *Tools
+	Card   *Card
+	End    string // "stopped" or "restarted"
+	Error  bool
+	Fix    string
+	Latest bool // the chat's last part, so its buttons work
+}
+
+// Tools is a run of tool calls folded into one quiet line.
+type Tools struct {
+	Summary string
+	Calls   []*Call
+	Running bool
+}
+
+// Call is one tool call in the fold.
+type Call struct {
+	id      string
+	Tool    string
+	Detail  string
+	Output  string
+	IsError bool
+	Done    bool
+	Waiting bool // a card for it waits on him
+	Denied  bool
+}
+
+// Card is a permission card.
+type Card struct {
+	ID       string
+	Tool     string
+	Question string // "Run this command?"
+	Why      string // Claude's own description of the call, when it gave one
+	Show     string // what the call does, in full: the command, the file, the URL
+	Input    string // the exact input, pretty JSON
+	Decision string // "" while it waits, else allow, deny or ended
+}
+
+// Blocks lays out a chat's log. state is the chat's state now: a turn
+// running shows as working, even before Claude's first line.
+func Blocks(evs []Event, state State) []Block { return View(evs, state, "") }
+
+// View is Blocks with the text Drover is writing right now at the end of
+// the running turn.
+func View(evs []Event, state State, draft string) []Block {
+	var out []Block
+	var turn *Turn
+	calls := map[string]*Call{}
+	cards := map[string]*Card{}
+	lastYou := 0
+	open := func() *Turn {
+		if turn == nil {
+			turn = &Turn{}
+			out = append(out, Block{ID: fmt.Sprintf("t%d", lastYou), Turn: turn})
+		}
+		return turn
+	}
+	for _, ev := range evs {
+		switch ev.Kind {
+		case KindYou:
+			turn = nil
+			lastYou = ev.Seq
+			y := &You{Text: ev.Text}
+			if ev.Context != "" {
+				y.Ask = askLine(ev.Context)
+			}
+			out = append(out, Block{ID: fmt.Sprintf("y%d", ev.Seq), You: y})
+		case KindDrover:
+			t := open()
+			t.Parts = append(t.Parts, Part{Text: ev.Text})
+		case KindTool:
+			if skipTool(ev.Tool) {
+				continue
+			}
+			t := open()
+			var g *Tools
+			if n := len(t.Parts); n > 0 && t.Parts[n-1].Tools != nil {
+				g = t.Parts[n-1].Tools
+			} else {
+				g = &Tools{}
+				t.Parts = append(t.Parts, Part{Tools: g})
+			}
+			c := &Call{id: ev.ID, Tool: toolName(ev.Tool), Detail: detail(ev.Input)}
+			calls[ev.ID] = c
+			g.Calls = append(g.Calls, c)
+		case KindResult:
+			if c := calls[ev.ID]; c != nil {
+				c.Done, c.Output, c.IsError, c.Waiting = true, ev.Text, ev.IsError, false
+			}
+		case KindPermit:
+			t := open()
+			card := newCard(ev)
+			cards[ev.ID] = card
+			t.Parts = append(t.Parts, Part{Card: card})
+			if c := calls[ev.Text]; c != nil {
+				c.Waiting = true
+			}
+		case KindDecided:
+			if card := cards[ev.ID]; card != nil {
+				card.Decision = ev.Decision
+				if ev.Decision != Allow {
+					for _, c := range calls {
+						if c.Waiting {
+							c.Waiting, c.Denied = false, true
+						}
+					}
+				}
+			}
+		case KindEnd:
+			if ev.Text == "stopped" || ev.Text == "restarted" {
+				t := open()
+				t.Parts = append(t.Parts, Part{End: ev.Text})
+			}
+		case KindError:
+			t := open()
+			t.Parts = append(t.Parts, Part{Text: ev.Text, Error: true, Fix: ev.Fix})
+		}
+	}
+	// A turn that hasn't said anything yet still shows, working.
+	running := state == StateWorking || state == StatePermit
+	if running && turn == nil && lastYou > 0 {
+		turn = &Turn{}
+		out = append(out, Block{ID: fmt.Sprintf("t%d", lastYou), Turn: turn})
+	}
+	for _, b := range out {
+		if b.Turn == nil {
+			continue
+		}
+		for _, p := range b.Turn.Parts {
+			if p.Tools != nil {
+				p.Tools.Summary = summarize(p.Tools.Calls)
+				for _, c := range p.Tools.Calls {
+					if !c.Done && !c.Denied {
+						p.Tools.Running = running && b.Turn == turn
+					}
+				}
+			}
+		}
+	}
+	if turn != nil && running {
+		turn.Working = !waiting(turn)
+		if strings.TrimSpace(draft) != "" {
+			turn.Parts = append(turn.Parts, Part{Text: draft})
+		}
+	}
+	if n := len(out); n > 0 && out[n-1].Turn != nil {
+		if parts := out[n-1].Turn.Parts; len(parts) > 0 {
+			parts[len(parts)-1].Latest = true
+		}
+	}
+	return out
+}
+
+func waiting(t *Turn) bool {
+	for _, p := range t.Parts {
+		if p.Card != nil && p.Card.Decision == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// askLine is the ask's own text out of a message's context, for the line
+// above his message.
+func askLine(context string) string {
+	for _, l := range strings.Split(context, "\n") {
+		if rest, ok := strings.CutPrefix(l, "- Ask: "); ok {
+			return rest
+		}
+	}
+	return ""
+}
+
+func newCard(ev Event) *Card {
+	var in map[string]any
+	_ = json.Unmarshal(ev.Input, &in)
+	pretty, _ := json.MarshalIndent(in, "", "  ")
+	c := &Card{ID: ev.ID, Tool: toolName(ev.Tool), Input: string(pretty)}
+	str := func(k string) string { s, _ := in[k].(string); return strings.TrimSpace(s) }
+	switch strings.ToLower(ev.Tool) {
+	case "bash":
+		c.Question, c.Show, c.Why = "Run this command?", str("command"), str("description")
+	case "edit", "multiedit":
+		c.Question, c.Show = "Edit "+filepath.Base(str("file_path"))+"?", str("file_path")
+	case "write":
+		c.Question, c.Show = "Write "+filepath.Base(str("file_path"))+"?", str("file_path")
+	case "notebookedit":
+		c.Question, c.Show = "Edit "+filepath.Base(str("notebook_path"))+"?", str("notebook_path")
+	case "webfetch":
+		c.Question, c.Show = "Fetch this page?", str("url")
+	case "websearch":
+		c.Question, c.Show = "Search the web?", str("query")
+	default:
+		c.Question = "Use " + c.Tool + "?"
+	}
+	return c
+}
+
+// skipTool leaves out calls that are bookkeeping, not work.
+func skipTool(tool string) bool {
+	switch strings.ToLower(tool) {
+	case "todowrite", "todoread", "toolsearch":
+		return true
+	}
+	return false
+}
+
+// toolName is a tool as he'd say it: "Slack · send message" for an MCP
+// tool, the name itself otherwise.
+func toolName(tool string) string {
+	if server, name, ok := mcpTool(tool); ok {
+		return server + " · " + strings.ReplaceAll(name, "_", " ")
+	}
+	return tool
+}
+
+// mcpTool splits mcp__claude_ai_Slack__slack_send_message into "Slack" and
+// "slack_send_message".
+func mcpTool(tool string) (server, name string, ok bool) {
+	rest, ok := strings.CutPrefix(tool, "mcp__")
+	if !ok {
+		return "", "", false
+	}
+	server, name, ok = strings.Cut(rest, "__")
+	if !ok {
+		return "", "", false
+	}
+	server = strings.TrimPrefix(server, "claude_ai_")
+	server = strings.ReplaceAll(server, "_", " ")
+	return server, name, true
+}
+
+// detailKeys are the input fields that say what a call does, first match
+// wins.
+var detailKeys = []string{"command", "file_path", "notebook_path", "pattern", "path", "url", "query", "skill", "description", "prompt"}
+
+func detail(raw json.RawMessage) string {
+	var in map[string]any
+	_ = json.Unmarshal(raw, &in)
+	for _, k := range detailKeys {
+		if s, ok := in[k].(string); ok && strings.TrimSpace(s) != "" {
+			return clipRunes(strings.Join(strings.Fields(s), " "), 200)
+		}
+	}
+	return ""
+}
+
+// summarize folds calls into one line: "Ran ox asks · read 2 files".
+func summarize(calls []*Call) string {
+	type group struct {
+		n     int
+		first string
+	}
+	groups := map[string]*group{}
+	var order []string
+	add := func(key, first string) {
+		g := groups[key]
+		if g == nil {
+			g = &group{first: first}
+			groups[key] = g
+			order = append(order, key)
+		}
+		g.n++
+	}
+	var pending []string
+	for _, c := range calls {
+		raw := c.Tool
+		what := strings.TrimSpace(c.Tool + " " + clipRunes(c.Detail, 48))
+		if raw == "Bash" {
+			what = clipRunes(c.Detail, 48)
+		}
+		switch {
+		case c.Waiting:
+			pending = append(pending, "waiting on you to allow "+what)
+			continue
+		case c.Denied:
+			pending = append(pending, "didn't run "+what)
+			continue
+		case !c.Done:
+			pending = append(pending, "running "+what)
+			continue
+		}
+		switch {
+		case raw == "Bash":
+			add("run", c.Detail)
+		case raw == "Read" || raw == "NotebookRead":
+			add("read", "")
+		case raw == "Grep" || raw == "Glob" || raw == "LS":
+			add("search", "")
+		case raw == "Edit" || raw == "Write" || raw == "MultiEdit" || raw == "NotebookEdit":
+			add("edit", "")
+		case raw == "WebFetch" || raw == "WebSearch":
+			add("web", "")
+		case raw == "Task" || raw == "Agent":
+			add("agent", "")
+		case raw == "Skill":
+			add("skill:"+c.Detail, "")
+		case strings.Contains(raw, " · "):
+			server, _, _ := strings.Cut(raw, " · ")
+			add("mcp:"+server, "")
+		default:
+			add("tool:"+raw, "")
+		}
+	}
+	var parts []string
+	for _, key := range order {
+		g := groups[key]
+		switch {
+		case key == "run" && g.n == 1:
+			parts = append(parts, "ran "+clipRunes(g.first, 48))
+		case key == "run":
+			parts = append(parts, fmt.Sprintf("ran %d commands", g.n))
+		case key == "read":
+			parts = append(parts, "read "+plural(g.n, "file"))
+		case key == "search":
+			parts = append(parts, "searched "+times(g.n))
+		case key == "edit":
+			parts = append(parts, "edited "+plural(g.n, "file"))
+		case key == "web":
+			parts = append(parts, "looked up "+plural(g.n, "page"))
+		case key == "agent":
+			parts = append(parts, "started "+plural(g.n, "helper"))
+		case strings.HasPrefix(key, "skill:"):
+			parts = append(parts, "used the "+strings.TrimPrefix(key, "skill:")+" skill")
+		case strings.HasPrefix(key, "mcp:"):
+			parts = append(parts, "used "+strings.TrimPrefix(key, "mcp:"))
+		default:
+			parts = append(parts, "used "+strings.TrimPrefix(key, "tool:"))
+		}
+	}
+	return capitalize(strings.Join(append(parts, pending...), " · "))
+}
+
+func plural(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
+}
+
+func times(n int) string {
+	switch n {
+	case 1:
+		return "once"
+	case 2:
+		return "twice"
+	}
+	return fmt.Sprintf("%d times", n)
+}
+
+func capitalize(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+// Summary is a chat as home shows it.
+type Summary struct {
+	Meta
+	Status string // what it's doing, or what it last said
+	Card   string // the open card's question and what it does
+	Failed bool   // its last turn ended in an error
+}
+
+// Summarize reads what home needs from a chat's log.
+func Summarize(m Meta, evs []Event) Summary {
+	s := Summary{Meta: m}
+	blocks := Blocks(evs, m.State)
+	for i := len(blocks) - 1; i >= 0 && s.Status == ""; i-- {
+		t := blocks[i].Turn
+		if t == nil {
+			if blocks[i].You != nil && m.State == StateYours {
+				s.Status = "Not answered yet"
+			}
+			continue
+		}
+		for j := len(t.Parts) - 1; j >= 0 && s.Status == ""; j-- {
+			p := t.Parts[j]
+			switch {
+			case p.Card != nil && p.Card.Decision == "":
+				s.Card = strings.TrimSuffix(p.Card.Question, "?")
+				if p.Card.Show != "" {
+					s.Card += ": " + clipRunes(strings.Join(strings.Fields(p.Card.Show), " "), 80)
+				}
+				s.Status = s.Card
+			case p.Error:
+				s.Failed, s.Status = true, p.Text
+			case p.End == "stopped":
+				s.Status = "You stopped it"
+			case p.End == "restarted":
+				s.Status = "ox restarted before Drover finished"
+			case p.Tools != nil:
+				s.Status = p.Tools.Summary
+			case p.Text != "":
+				s.Status = plainLine(p.Text)
+			}
+		}
+		if s.Status == "" && t.Working {
+			s.Status = "Thinking"
+		}
+	}
+	if s.Status == "" {
+		if m.Ask != nil {
+			s.Status = "Not started"
+		} else {
+			s.Status = "New chat"
+		}
+	}
+	s.Status = clipRunes(s.Status, 140)
+	return s
+}
+
+// plainLine is markdown's first line without its marks.
+func plainLine(md string) string {
+	for _, l := range strings.Split(md, "\n") {
+		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "#>-*0123456789. "))
+		if l == "" || strings.HasPrefix(l, "```") || strings.HasPrefix(l, "|") {
+			continue
+		}
+		return strings.NewReplacer("**", "", "`", "", "__", "").Replace(l)
+	}
+	return ""
+}
+
+// SortRecent orders chats by when they last changed, newest first.
+func SortRecent(s []Summary) {
+	sort.SliceStable(s, func(i, j int) bool { return s[i].Updated.After(s[j].Updated) })
+}
+
+// Key names the call, for the page to keep its fold open across updates.
+func (c *Call) Key() string { return c.id }

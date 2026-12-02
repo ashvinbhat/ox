@@ -17,6 +17,7 @@ import (
 
 	"github.com/ashvinbhat/ox/internal/asks"
 	"github.com/ashvinbhat/ox/internal/desktop"
+	"github.com/ashvinbhat/ox/internal/drover"
 	"github.com/ashvinbhat/ox/internal/stops"
 )
 
@@ -29,6 +30,7 @@ type Inputs struct {
 	Reviews  []Review  // the PRs behind review asks
 	Stops    []stops.Stop
 	Problems []string // ox's background jobs that keep failing
+	Chats    []drover.Summary
 }
 
 // Thread is a desktop thread as home sees it.
@@ -70,8 +72,12 @@ type Item struct {
 	Quote string `json:"quote,omitempty"`
 	Where string `json:"where,omitempty"`
 	Link  string `json:"link,omitempty"` // GitHub, opened by Enter
+	Chat  string `json:"chat,omitempty"` // a Drover chat's page: the row opens it
 	Stale bool   `json:"stale,omitempty"`
-	Peek  []Line `json:"peek,omitempty"`
+	// Thread is the desktop thread a question comes from, for Talk to
+	// Drover.
+	Thread string `json:"-"`
+	Peek   []Line `json:"peek,omitempty"`
 	// Waited is the age in words. It's left out of the page's version, so
 	// a minute passing doesn't push a refresh.
 	Waited string `json:"-"`
@@ -83,18 +89,20 @@ type Line struct {
 	URL  string `json:"url,omitempty"`
 }
 
-// Running is a thread at work.
+// Running is a thread or chat at work. Href opens a chat.
 type Running struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Status string `json:"status"`
 	Quiet  bool   `json:"quiet,omitempty"` // its turn went silent
+	Href   string `json:"href,omitempty"`
 }
 
-// Done is a thread that finished today.
+// Done is a thread that finished today, or a chat closed today.
 type Done struct {
 	Title  string `json:"title"`
 	Status string `json:"status,omitempty"`
+	Href   string `json:"href,omitempty"`
 }
 
 // Chip colours, as CSS classes.
@@ -117,19 +125,43 @@ const statusMax = 120
 
 // BuildHome lays out the queue: the top ask alone, the rest one line each,
 // running threads, and what finished today.
+//
+// Chats sit in the same sections by whose move it is: a permission card
+// first of all (Drover's turn waits on it), a chat waiting on his reply
+// after the asks, a chat at work with the running threads, and a closed one
+// in Done today.
 func BuildHome(in Inputs, now time.Time) Home {
 	ix := index(in)
 	var h Home
-	for i, a := range in.Queue.Waiting {
-		it := ix.item(a, now)
+	var cards, replies []Item
+	var working []Running
+	var closed []Done
+	for _, c := range in.Chats {
+		switch c.State {
+		case drover.StatePermit:
+			cards = append(cards, chatItem(c, now))
+		case drover.StateYours:
+			replies = append(replies, chatItem(c, now))
+		case drover.StateWorking:
+			working = append(working, Running{ID: "chat:" + c.ID, Title: c.Title, Status: clip(c.Status, statusMax), Href: chatHref(c.ID)})
+		case drover.StateClosed:
+			closed = append(closed, Done{Title: c.Title, Status: "chat closed", Href: chatHref(c.ID)})
+		}
+	}
+	items := cards
+	for _, a := range in.Queue.Waiting {
+		items = append(items, ix.item(a, now))
+	}
+	items = append(items, replies...)
+	for i, it := range items {
 		if i == 0 {
 			h.Top = &it
 			continue
 		}
 		h.Also = append(h.Also, it)
 	}
-	h.Running = running(in.Threads)
-	h.Done = doneToday(in.Threads, now)
+	h.Running = append(working, running(in.Threads)...)
+	h.Done = append(closed, doneToday(in.Threads, now)...)
 	var names []string
 	for _, d := range h.Done {
 		names = append(names, d.Title)
@@ -160,8 +192,29 @@ func index(in Inputs) lookup {
 	return ix
 }
 
+// chatItem is a chat waiting on him: a permission card, or his reply.
+func chatItem(c drover.Summary, now time.Time) Item {
+	it := Item{ID: "chat:" + c.ID, Chat: chatHref(c.ID), Waited: waited(now.Sub(c.Updated))}
+	switch {
+	case c.State == drover.StatePermit:
+		it.Kind, it.Tone, it.Text, it.Where = "Allow", tonePeach, sentence(c.Card), c.Title
+	case c.Failed:
+		it.Kind, it.Tone, it.Text, it.Where = "Chat", toneLavender, c.Title, "Drover hit a problem"
+	case c.Status == "Not started" || c.Status == "New chat":
+		it.Kind, it.Tone, it.Text, it.Where = "Chat", toneLavender, c.Title, "not started"
+	default:
+		it.Kind, it.Tone, it.Text, it.Where = "Chat", toneLavender, c.Title, "Drover answered"
+	}
+	if c.State != drover.StatePermit && c.Status != "" {
+		it.Peek = append(it.Peek, Line{Text: c.Status})
+	}
+	return it
+}
+
+func chatHref(id string) string { return "/chats/" + id }
+
 func (ix lookup) item(a asks.Ask, now time.Time) Item {
-	it := Item{ID: a.ID, Where: a.Where, Stale: a.Stale, Waited: waited(now.Sub(a.Since))}
+	it := Item{ID: a.ID, Where: a.Where, Stale: a.Stale, Waited: waited(now.Sub(a.Since)), Thread: a.Thread}
 	if isWeb(a.Link) {
 		it.Link = a.Link
 	}

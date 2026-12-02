@@ -1,0 +1,183 @@
+package drover
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// permitIn is what Claude Code sends the permission prompt tool: the tool
+// it wants to run and that tool's exact input.
+type permitIn struct {
+	ToolName  string         `json:"tool_name" jsonschema:"the tool Claude wants to use"`
+	Input     map[string]any `json:"input" jsonschema:"the tool's input"`
+	ToolUseID string         `json:"tool_use_id,omitempty" jsonschema:"the tool call's id"`
+}
+
+// PermitHandler serves the "ox" MCP server Claude reaches through the chat's
+// --mcp-config. Its one tool, permit, shows the call as a card and answers
+// once Ashvin does. A request without the token of a running chat's process
+// is refused; Claude Code hides the tool from the model itself.
+func (m *Manager) PermitHandler() http.Handler {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "ox", Version: "1"}, nil)
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "permit",
+		Description: "Ox's permission prompt: shows the tool call to Ashvin in the chat and returns his answer.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in permitIn) (*mcp.CallToolResult, any, error) {
+		var hdr http.Header
+		if req.Extra != nil {
+			hdr = req.Extra.Header
+		}
+		chat, ok := m.chatFor(hdr)
+		if !ok {
+			return answer(Deny, nil), nil, nil
+		}
+		input, _ := json.Marshal(in.Input)
+		decision := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input)
+		return answer(decision, in.Input), nil, nil
+	})
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := m.chatFor(r.Header); !ok {
+			http.Error(w, "unknown chat", http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// answer is the permit tool's reply in the shape Claude Code reads: allow
+// with the input unchanged, or deny with why.
+func answer(decision string, input map[string]any) *mcp.CallToolResult {
+	var out map[string]any
+	switch decision {
+	case Allow:
+		if input == nil {
+			input = map[string]any{}
+		}
+		out = map[string]any{"behavior": "allow", "updatedInput": input}
+	case Ended:
+		out = map[string]any{"behavior": "deny", "message": "Ashvin stopped this turn before answering. Don't retry it."}
+	default:
+		out = map[string]any{"behavior": "deny", "message": "Ashvin denied this in the ox chat. Don't retry it; say what you'd do instead, or ask him."}
+	}
+	b, _ := json.Marshal(out)
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+}
+
+// chatFor finds the chat whose process holds the request's bearer token.
+func (m *Manager) chatFor(h http.Header) (string, bool) {
+	token, ok := strings.CutPrefix(h.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for t, chat := range m.tokens {
+		if subtle.ConstantTimeCompare([]byte(t), []byte(token)) == 1 {
+			return chat, true
+		}
+	}
+	return "", false
+}
+
+// ask puts a card in the chat and waits for his answer, the turn ending,
+// or Claude giving up on the call.
+func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input json.RawMessage) string {
+	card := randHex(8)
+	pm := &permit{chat: chat, answer: make(chan string, 1)}
+	m.mu.Lock()
+	if m.closing {
+		m.mu.Unlock()
+		return Ended
+	}
+	m.permits[card] = pm
+	m.mu.Unlock()
+	m.log(chat, Event{Kind: KindPermit, ID: card, Tool: tool, Input: input, Text: toolUseID})
+	m.settle(chat)
+
+	var decision string
+	select {
+	case decision = <-pm.answer:
+	case <-ctx.Done():
+		m.mu.Lock()
+		delete(m.permits, card)
+		m.mu.Unlock()
+		decision = Ended
+	}
+	m.mu.Lock()
+	closing := m.closing
+	m.mu.Unlock()
+	if closing {
+		return Ended
+	}
+	if decision == Ended {
+		m.log(chat, Event{Kind: KindDecided, ID: card, Decision: Ended})
+	}
+	m.settle(chat)
+	return decision
+}
+
+// Decide answers a card: Allow once or Deny.
+func (m *Manager) Decide(chat, card, decision string) error {
+	if decision != Allow && decision != Deny {
+		return ErrGone
+	}
+	m.mu.Lock()
+	pm := m.permits[card]
+	if pm == nil || pm.chat != chat {
+		m.mu.Unlock()
+		return ErrGone
+	}
+	delete(m.permits, card)
+	m.mu.Unlock()
+	m.log(chat, Event{Time: m.cfg.Now(), Kind: KindDecided, ID: card, Decision: decision})
+	pm.answer <- decision
+	return nil
+}
+
+// endPermitsLocked withdraws a chat's open cards. Holds m.mu.
+func (m *Manager) endPermitsLocked(chat string) {
+	for id, pm := range m.permits {
+		if pm.chat == chat {
+			delete(m.permits, id)
+			pm.answer <- Ended
+		}
+	}
+}
+
+func (m *Manager) hasPermitLocked(chat string) bool {
+	for _, pm := range m.permits {
+		if pm.chat == chat {
+			return true
+		}
+	}
+	return false
+}
+
+// AskContext is what a chat opened from an ask sends Claude after his
+// first message: the ask as home shows it.
+func AskContext(a Ask) string {
+	var b strings.Builder
+	b.WriteString("This chat is about an ask on my ox home.\n")
+	b.WriteString("- Kind: " + a.Kind + "\n")
+	b.WriteString("- Ask: " + a.Text + "\n")
+	if a.Where != "" {
+		b.WriteString("- From: " + a.Where + "\n")
+	}
+	if a.Thread != "" {
+		b.WriteString("- Desktop thread: " + a.Thread + "\n")
+	}
+	for _, f := range a.Facts {
+		b.WriteString("- " + f + "\n")
+	}
+	if a.Link != "" {
+		b.WriteString("- Link: " + a.Link + "\n")
+	}
+	b.WriteString("- Ask id in `ox asks`: " + a.ID)
+	return b.String()
+}

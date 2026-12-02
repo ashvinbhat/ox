@@ -1,0 +1,297 @@
+// Package drover runs Drover chats: one Claude Code session per chat, on the
+// standalone `claude` CLI under Ashvin's own login, with his user settings,
+// in the ox checkout. A chat's process stays up while he talks and closes
+// after a quiet spell; the next message reopens the same Claude session.
+// Anything his settings don't already allow comes back to ox as a
+// permission card that he answers in the chat.
+//
+// A chat lives in ~/.ox/chats/<id>/: meta.json (title, Claude session id,
+// state) and events.jsonl, the append-only log the chat page is drawn from.
+package drover
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// State is whose move a chat is.
+type State string
+
+const (
+	StateWorking State = "working" // a turn is running
+	StatePermit  State = "permit"  // a permission card waits on him
+	StateYours   State = "yours"   // the turn ended: his move
+	StateClosed  State = "closed"  // he closed it
+)
+
+// Ask is the home ask a chat was opened from.
+type Ask struct {
+	ID     string   `json:"id"`
+	Kind   string   `json:"kind"`
+	Text   string   `json:"text"`
+	Where  string   `json:"where,omitempty"`
+	Thread string   `json:"thread,omitempty"` // the desktop thread's id, for a thread's question
+	Facts  []string `json:"facts,omitempty"`
+	Link   string   `json:"link,omitempty"`
+}
+
+// Meta is a chat's record.
+type Meta struct {
+	ID      string    `json:"id"`
+	Title   string    `json:"title"`
+	Session string    `json:"session"` // the Claude session id, chosen when the chat is made
+	Started bool      `json:"started"` // Claude has the session, so it can be resumed
+	State   State     `json:"state"`
+	Ask     *Ask      `json:"ask,omitempty"`
+	Draft   string    `json:"draft,omitempty"` // what the input box starts with
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+	Closed  time.Time `json:"closed,omitzero"`
+}
+
+// Kind is what an event in a chat's log is.
+type Kind string
+
+const (
+	KindYou     Kind = "you"     // his message
+	KindDrover  Kind = "drover"  // Drover's text
+	KindTool    Kind = "tool"    // a tool call
+	KindResult  Kind = "result"  // a tool call's result
+	KindPermit  Kind = "permit"  // a permission card
+	KindDecided Kind = "decided" // his answer to a card, or the card ending unanswered
+	KindEnd     Kind = "end"     // a turn ended
+	KindError   Kind = "error"   // a turn failed; Fix says what he can do
+	KindProc    Kind = "proc"    // the process started or closed; not drawn
+)
+
+// Fixes an error can offer, beyond Try again.
+const (
+	FixSignIn  = "signin"  // claude is signed out
+	FixInstall = "install" // there's no claude to run
+)
+
+// Decisions on a permission card.
+const (
+	Allow = "allow"
+	Deny  = "deny"
+	Ended = "ended" // the turn ended first: stopped, or ox restarted
+)
+
+// Event is one line of a chat's log.
+type Event struct {
+	Seq      int             `json:"seq"`
+	Time     time.Time       `json:"time"`
+	Kind     Kind            `json:"kind"`
+	Text     string          `json:"text,omitempty"`
+	Context  string          `json:"context,omitempty"` // you: what went to Claude after his words
+	Tool     string          `json:"tool,omitempty"`
+	ID       string          `json:"id,omitempty"` // tool_use id, or a card's id
+	Input    json.RawMessage `json:"input,omitempty"`
+	IsError  bool            `json:"is_error,omitempty"`
+	Decision string          `json:"decision,omitempty"`
+	Fix      string          `json:"fix,omitempty"`
+}
+
+// Store keeps chats under Dir (~/.ox/chats).
+type Store struct {
+	Dir string
+
+	mu  sync.Mutex     // one writer per process; chats aren't shared between servers
+	seq map[string]int // each chat's last event number, once read
+}
+
+// NewStore is the chat store under oxHome.
+func NewStore(oxHome string) *Store { return &Store{Dir: filepath.Join(oxHome, "chats")} }
+
+// Create makes a chat. Its id sorts by time.
+func (s *Store) Create(title string, ask *Ask, draft string, now time.Time) (Meta, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := Meta{
+		ID:      now.UTC().Format("20060102-150405") + "-" + randHex(3),
+		Title:   title,
+		Session: uuid.NewString(),
+		State:   StateYours,
+		Ask:     ask,
+		Draft:   draft,
+		Created: now,
+		Updated: now,
+	}
+	if err := os.MkdirAll(s.dir(m.ID), 0o700); err != nil {
+		return Meta{}, err
+	}
+	return m, s.writeMeta(m)
+}
+
+// Get reads a chat's record.
+func (s *Store) Get(id string) (Meta, error) {
+	if !validID(id) {
+		return Meta{}, os.ErrNotExist
+	}
+	b, err := os.ReadFile(filepath.Join(s.dir(id), "meta.json"))
+	if err != nil {
+		return Meta{}, err
+	}
+	var m Meta
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Meta{}, fmt.Errorf("chat %s: %w", id, err)
+	}
+	return m, nil
+}
+
+// Update changes a chat's record under the store's lock.
+func (s *Store) Update(id string, now time.Time, change func(*Meta)) (Meta, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.Get(id)
+	if err != nil {
+		return Meta{}, err
+	}
+	change(&m)
+	m.Updated = now
+	return m, s.writeMeta(m)
+}
+
+// List is every chat, newest first. Unreadable ones are skipped.
+func (s *Store) List() ([]Meta, error) {
+	ents, err := os.ReadDir(s.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Meta
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		if m, err := s.Get(e.Name()); err == nil {
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
+	return out, nil
+}
+
+// Append adds events to a chat's log, numbering them after the last one.
+func (s *Store) Append(id string, evs ...Event) ([]Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last, err := s.lastSeq(id)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(s.dir(id), "events.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var buf bytes.Buffer
+	for i := range evs {
+		last++
+		evs[i].Seq = last
+		b, err := json.Marshal(evs[i])
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(b)
+		buf.WriteByte('\n')
+	}
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		return nil, err
+	}
+	s.seq[id] = last
+	return evs, nil
+}
+
+// Events reads a chat's log. A line that doesn't parse is skipped.
+func (s *Store) Events(id string) ([]Event, error) {
+	if !validID(id) {
+		return nil, os.ErrNotExist
+	}
+	f, err := os.Open(filepath.Join(s.dir(id), "events.jsonl"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []Event
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<16), 16<<20)
+	for sc.Scan() {
+		var ev Event
+		if json.Unmarshal(sc.Bytes(), &ev) == nil {
+			out = append(out, ev)
+		}
+	}
+	return out, sc.Err()
+}
+
+// Path is a file in a chat's folder.
+func (s *Store) Path(id, name string) string { return filepath.Join(s.dir(id), name) }
+
+func (s *Store) lastSeq(id string) (int, error) {
+	if s.seq == nil {
+		s.seq = map[string]int{}
+	}
+	if n, ok := s.seq[id]; ok {
+		return n, nil
+	}
+	evs, err := s.Events(id)
+	if err != nil {
+		return 0, err
+	}
+	if len(evs) == 0 {
+		return 0, nil
+	}
+	return evs[len(evs)-1].Seq, nil
+}
+
+func (s *Store) dir(id string) string { return filepath.Join(s.Dir, id) }
+
+func (s *Store) writeMeta(m Meta) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(s.dir(m.ID), "meta.json.tmp")
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(s.dir(m.ID), "meta.json"))
+}
+
+// validID keeps an id from a URL to one folder name under the store.
+func validID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r == '-') {
+			return false
+		}
+	}
+	return !strings.HasPrefix(id, "-")
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

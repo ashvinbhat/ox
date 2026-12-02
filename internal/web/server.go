@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ashvinbhat/ox/internal/drover"
 )
 
 //go:embed templates/*.html
@@ -25,7 +27,7 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"md": markdown}).ParseFS(templateFS, "templates/*.html"))
 
 // Every is how often the server reloads the data and tells open pages when
 // it changed.
@@ -43,21 +45,27 @@ const csp = "default-src 'self'; script-src 'self'; style-src 'self' https://fon
 
 // Server serves home. Load is called for every page and every check for
 // changes; Refresh, when set, starts the PR state refresh if it's due.
+// Chats, when set, runs Drover chats: their pages, home's New chat and
+// Drover box, and Talk to Drover on each ask.
 type Server struct {
 	Load        func(now time.Time) Inputs
 	Refresh     func(now time.Time)
 	Now         func() time.Time
 	Every       time.Duration
 	AllowRemote bool
+	Chats       *drover.Manager
 
-	mu   sync.Mutex
-	ver  string
-	subs map[chan string]struct{}
+	token string // the pages' secret for requests that change something
+
+	mu    sync.Mutex
+	ver   string
+	subs  map[chan string]struct{}
+	nudge *time.Timer
 }
 
 // New returns a server over load, checking for changes every Every.
 func New(load func(now time.Time) Inputs) *Server {
-	return &Server{Load: load, Now: time.Now, Every: Every}
+	return &Server{Load: load, Now: time.Now, Every: Every, token: newToken()}
 }
 
 // Handler routes the page, its fragment, the event stream and the assets.
@@ -66,6 +74,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /home", s.fragment)
 	mux.HandleFunc("GET /events", s.events)
+	if s.Chats != nil {
+		s.chatRoutes(mux)
+	}
 	files := http.FileServerFS(staticFS)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") {
@@ -119,6 +130,23 @@ func (s *Server) Watch(ctx context.Context) {
 	}
 }
 
+// Changed tells open home pages soon that a chat moved, without waiting for
+// the next round. Calls close together make one update.
+func (s *Server) Changed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nudge != nil {
+		return
+	}
+	s.nudge = time.AfterFunc(300*time.Millisecond, func() {
+		s.mu.Lock()
+		s.nudge = nil
+		s.mu.Unlock()
+		_, ver := s.view(s.Now())
+		s.publish(ver)
+	})
+}
+
 // Tick is one round of Watch.
 func (s *Server) Tick() {
 	now := s.Now()
@@ -146,21 +174,24 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
-// pageData is what the templates render.
+// pageData is what the templates render. Chats turns on New chat, the
+// Drover box and Talk to Drover.
 type pageData struct {
-	Home Home
-	Ver  string
+	Home  Home
+	Ver   string
+	Token string
+	Chats bool
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	h, ver := s.view(s.Now())
-	s.render(w, "page", pageData{Home: h, Ver: ver})
+	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.token, Chats: s.Chats != nil})
 }
 
 // fragment is the part of the page that changes, for the script to swap in.
 func (s *Server) fragment(w http.ResponseWriter, r *http.Request) {
 	h, ver := s.view(s.Now())
-	s.render(w, "main", pageData{Home: h, Ver: ver})
+	s.render(w, "main", pageData{Home: h, Ver: ver, Token: s.token, Chats: s.Chats != nil})
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
@@ -178,10 +209,19 @@ func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
 // view builds home and its version: a hash of what the page shows, ages
 // aside, so a page refreshes only when something on it changed.
 func (s *Server) view(now time.Time) (Home, string) {
-	h := BuildHome(s.Load(now), now)
+	h := BuildHome(s.inputs(now), now)
 	b, _ := json.Marshal(h)
 	sum := sha256.Sum256(b)
 	return h, hex.EncodeToString(sum[:8])
+}
+
+// inputs is what home is built from: the loaded data and the chats.
+func (s *Server) inputs(now time.Time) Inputs {
+	in := s.Load(now)
+	if s.Chats != nil {
+		in.Chats = chatSummaries(s.Chats, now)
+	}
+	return in
 }
 
 // events streams the version of home: once on connect, then on each change.

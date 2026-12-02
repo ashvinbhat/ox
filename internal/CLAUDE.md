@@ -59,7 +59,9 @@ It sits here so threads that aren't about ox don't load it.
   memory.db archive)
 - `ox opencode [dir]` — opencode with ox provider keys wired in
 - `ox serve [--allow-remote]` — home in a browser, the your-move queue,
-  read-only, on 127.0.0.1:7400 (`OX_ADDR`); pages update over SSE
+  on 127.0.0.1:7400 (`OX_ADDR`); pages update over SSE. Drover chats run
+  there: `/chats/new`, `/chats/<id>`, Talk to Drover on each ask, in
+  `OX_DROVER_DIR` or the folder ox serve starts in
 - `ox crew run --agent claude|gemini|opencode --repo <path> --brief <file>`,
   `ox crew list`, `ox crew show <id> [--events]` — the next ox's first
   engine piece: one headless crew member works from a JSON brief in its own
@@ -111,9 +113,21 @@ It sits here so threads that aren't about ox don't load it.
   clocks (last success sets the cadence, last attempt paces retries), a pid
   lock with stale takeover, a time limit; `Failing` feeds "ox problem:".
 - `internal/web` — `ox serve`: the home view built from `Inputs` (asks queue,
-  threads, cached PRs), `html/template` pages and embedded assets, the
-  loopback and Host guards, and the SSE version stream. `internal/cli/serve.go`
+  threads, cached PRs, chats), `html/template` pages and embedded assets, the
+  loopback and Host guards, the page token and Origin check on every POST
+  (`guard.go`), the SSE version stream, and the chat pages (`chat.go`: each
+  chat streams its blocks over SSE, swapped in by id). `internal/cli/serve.go`
   fills `Inputs` from `~/.ox` and the desktop app, read-only.
+- `internal/drover` — Drover chats: `Store` (`~/.ox/chats/<id>/` meta.json
+  and events.jsonl), `Manager` (one `claude -p` stream-json process per open
+  chat, with his user settings; `--session-id` then `--resume`; idle close
+  after 15 minutes; Stop is Claude's interrupt, then a kill), the permit
+  tool (`PermitHandler`, an MCP server at `/drover/mcp` that turns each
+  permission prompt into a card and waits for Allow once or Deny), and
+  `View`/`Summarize` (blocks for the chat page, a line for home). `Args`
+  and `checkArgs` keep the permit tool on and every skip-permissions flag
+  off. Tests drive `testdata/fakeclaude`, a shell fake that replays a
+  scrubbed live turn and calls the permit tool with curl.
 - `internal/crew` — crew runs: `Brief`, `Event`, `Report`; one adapter per
   CLI (claude, gemini, opencode) mapping its stream onto the event kinds;
   `Policy` (gemini only on `crew.gemini_orgs` repos, opencode once a model
@@ -147,6 +161,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── memory/repos/    # Per-repo knowledge docs
 ├── hooks/           # Claude Code hook scripts
 ├── runs/            # Crew runs: brief, events, report, worktree/ per run
+├── chats/           # Drover chats: meta.json, events.jsonl, mcp.json per chat
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees
 ```

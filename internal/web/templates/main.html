@@ -3,14 +3,16 @@
 <section class="sec" aria-labelledby="move-h">
 <h2 id="move-h" class="eyebrow">YOUR MOVE</h2>
 {{- with .Home.Top}}
-<article class="card hero nav" data-id="{{.ID}}"{{with .Link}} data-href="{{.}}"{{end}} tabindex="-1">
+<article class="card hero nav" data-id="{{.ID}}"{{with .Link}} data-href="{{.}}"{{end}}{{with .Chat}} data-chat="{{.}}"{{end}} tabindex="-1">
 <div class="hero-meta"><span class="chip {{.Tone}}">{{.Kind}}</span>{{with .Where}}<span class="sub">from {{.}}</span>{{end}}</div>
 <h1 class="hero-q">{{.Text}}</h1>
 {{- with .Quote}}
 <blockquote class="quote">{{.}}</blockquote>
 {{- end}}
 <div class="actions">
+{{- if .Chat}}<a class="btn primary" href="{{.Chat}}">Open chat</a>{{end -}}
 {{- with .Link}}<a class="btn soft" href="{{.}}" target="_blank" rel="noopener noreferrer">GitHub ↗<span class="sr"> (opens in a new tab)</span></a>{{end -}}
+{{- if and $.Chats (not .Chat)}}<button type="button" class="btn soft" data-talk="{{.ID}}">Talk to Drover</button>{{end -}}
 <button type="button" class="btn soft peek-toggle" aria-expanded="false" aria-controls="peek-top">Details</button>
 </div>
 <div class="peek" id="peek-top" hidden>{{template "peek" .}}</div>
@@ -24,9 +26,13 @@
 <h2 id="also-h" class="eyebrow">ALSO NEEDS YOU</h2>
 <ul class="card list">
 {{- range $i, $it := .}}
-<li class="nav" data-id="{{.ID}}"{{with .Link}} data-href="{{.}}"{{end}} tabindex="-1">
+<li class="nav" data-id="{{.ID}}"{{with .Link}} data-href="{{.}}"{{end}}{{with .Chat}} data-chat="{{.}}"{{end}} tabindex="-1">
+{{- if .Chat}}
+<a class="row" href="{{.Chat}}"><span class="chip {{.Tone}}">{{.Kind}}</span><span class="row-text">{{.Text}}</span>{{with .Where}}<span class="where">{{.}}</span>{{end}}</a>
+{{- else}}
 <button type="button" class="row peek-toggle" aria-expanded="false" aria-controls="peek-{{$i}}"><span class="chip {{.Tone}}">{{.Kind}}</span><span class="row-text">{{.Text}}</span>{{with .Where}}<span class="where">{{.}}</span>{{end}}</button>
-<div class="peek" id="peek-{{$i}}" hidden>{{template "peek" .}}</div>
+<div class="peek" id="peek-{{$i}}" hidden>{{template "peek" .}}{{if $.Chats}}<div class="peek-actions"><button type="button" class="btn soft sm" data-talk="{{.ID}}">Talk to Drover</button></div>{{end}}</div>
+{{- end}}
 </li>
 {{- end}}
 </ul>
@@ -37,7 +43,7 @@
 <h2 id="run-h" class="eyebrow">DROVER IS ON IT</h2>
 <ul class="card list">
 {{- range .}}
-<li class="run"><span class="dot{{if .Quiet}} quiet{{end}}" aria-hidden="true"></span><span class="run-body"><b class="run-title">{{.Title}}</b> <span class="run-status">{{.Status}}</span></span></li>
+<li class="run"><span class="dot{{if .Quiet}} quiet{{end}}" aria-hidden="true"></span><span class="run-body">{{if .Href}}<a class="run-title" href="{{.Href}}">{{.Title}}</a>{{else}}<b class="run-title">{{.Title}}</b>{{end}} <span class="run-status">{{.Status}}</span></span></li>
 {{- end}}
 </ul>
 </section>
@@ -47,7 +53,7 @@
 <summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><b>Done today</b><span class="done-names">{{$.Home.DoneNames}}</span></summary>
 <ul class="done-list">
 {{- range .}}
-<li><b>{{.Title}}</b>{{with .Status}} <span class="muted">{{.}}</span>{{end}}</li>
+<li>{{if .Href}}<a class="done-link" href="{{.Href}}">{{.Title}}</a>{{else}}<b>{{.Title}}</b>{{end}}{{with .Status}} <span class="muted">{{.}}</span>{{end}}</li>
 {{- end}}
 </ul>
 </details>

@@ -4,6 +4,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{{- if .Chats}}
+<meta name="ox-token" content="{{.Token}}">
+{{- end}}
 <title>ox · Home</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -11,6 +14,9 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
+{{- if .Chats}}
+<script src="/static/drover.js" defer></script>
+{{- end}}
 </head>
 <body>
 <div class="page">
@@ -22,8 +28,19 @@
 <input id="find" type="search" placeholder="Jump to a chat, task or memory" autocomplete="off">
 <span class="kbd" aria-hidden="true">⌘K</span>
 </div>
+{{- if .Chats}}
+<a class="btn primary" href="/chats/new">New chat</a>
+{{- end}}
 </header>
 <main id="home">{{template "main" .}}</main>
+{{- if .Chats}}
+<form class="card drover-box" id="drover-box" autocomplete="off">
+<label for="drover-say" class="sr">Talk to Drover</label>
+<input id="drover-say" type="text" placeholder="Talk to Drover. A new topic gets its own chat." enterkeyhint="send">
+<button type="submit" class="send" aria-label="Send"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 L9 4"/><path d="M4.5 8.5 L9 4 L13.5 8.5"/></svg></button>
+</form>
+<p class="say-error" id="drover-error" role="alert" hidden></p>
+{{- end}}
 <details class="shortcuts">
 <summary>Shortcuts</summary>
 <div class="keys"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">Enter</span> open</span><span><span class="kbd">Space</span> peek</span><span><span class="kbd">Esc</span> back</span></div>

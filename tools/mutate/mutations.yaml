@@ -431,3 +431,53 @@
   file: internal/crew/claude.go
   from: "\"GOMODCACHE=\" + filepath.Join(cache, \"mod\"),"
   to: ""
+
+- why: a Drover chat's claude gets no Anthropic key or Claude variable
+  file: internal/drover/manager.go
+  from: "cmd.Env = crew.CleanEnv(m.cfg.Env, nil)"
+  to: "cmd.Env = append(crew.CleanEnv(nil, nil), m.cfg.Env...)"
+
+- why: ox serve gives Drover no secrets.env name and no Anthropic key
+  file: internal/cli/serve.go
+  from: "Env:       crew.CleanEnv(os.Environ(), secrets),"
+  to: "Env:       append(os.Environ(), crew.CleanEnv(nil, secrets)...),"
+
+- why: a Drover chat never runs with bypassed permissions
+  file: internal/drover/args.go
+  from: "\"--permission-mode\", \"manual\","
+  to: "\"--permission-mode\", \"bypassPermissions\","
+
+- why: a Drover chat never gets --dangerously-skip-permissions
+  file: internal/drover/args.go
+  from: "\"--include-partial-messages\","
+  to: "\"--include-partial-messages\", \"--dangerously-skip-permissions\","
+
+- why: claude won't start for a chat with a flag that skips permissions
+  file: internal/drover/args.go
+  from: "if a == bad || strings.HasPrefix(a, bad+\"=\") {"
+  to: "if false && strings.HasPrefix(a, bad+\"=\") {"
+
+- why: every Drover chat sends permission prompts to ox's permit tool
+  file: internal/drover/args.go
+  from: "\"--permission-prompt-tool\", PermitTool,"
+  to: ""
+
+- why: claude won't start for a chat without the permit tool
+  file: internal/drover/args.go
+  from: "return fmt.Errorf(\"refusing to start claude without --permission-prompt-tool %s\", PermitTool)"
+  to: "return nil"
+
+- why: the permit tool answers only a running chat's own claude
+  file: internal/drover/permit.go
+  from: "if _, ok := m.chatFor(r.Header); !ok {"
+  to: "if false {"
+
+- why: a change to ox serve needs the page's token
+  file: internal/web/guard.go
+  from: "if got == \"\" || subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {"
+  to: "if got == \"\" && subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {"
+
+- why: a change to ox serve must come from ox serve's own origin
+  file: internal/web/guard.go
+  from: "if origin := r.Header.Get(\"Origin\"); origin != \"http://\"+r.Host && origin != \"https://\"+r.Host {"
+  to: "if false {"
