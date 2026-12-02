@@ -68,6 +68,14 @@ type MCPConfig struct {
 	Extra map[string]map[string]any `yaml:"extra,omitempty"`
 }
 
+// BackupConfig configures `ox backup`. Env overrides it: OX_BACKUP_REMOTE,
+// OX_BACKUP_KEEP_DAYS.
+type BackupConfig struct {
+	Remote    string   `yaml:"remote,omitempty"`    // rclone crypt remote, default ox-backup:
+	KeepDays  int      `yaml:"keep_days,omitempty"` // remote copies kept, default 30
+	Databases []string `yaml:"databases,omitempty"` // extra SQLite files to back up
+}
+
 // ModelsConfig routes roles to model tiers for the harness.
 type ModelsConfig struct {
 	Orchestrator   string            `yaml:"orchestrator,omitempty"`    // default opus
@@ -91,6 +99,7 @@ type Config struct {
 	Models           ModelsConfig           `yaml:"models,omitempty"`
 	Budgets          BudgetsConfig          `yaml:"budgets,omitempty"`
 	MCP              MCPConfig              `yaml:"mcp,omitempty"`
+	Backup           BackupConfig           `yaml:"backup,omitempty"`
 	Layout           string                 `yaml:"layout,omitempty"` // "sessions" (default) | "panes"
 	Home             string                 `yaml:"-"`                // resolved OX_HOME (not persisted)
 }

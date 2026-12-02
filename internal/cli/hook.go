@@ -68,6 +68,7 @@ func jobProblems(oxHome string, now time.Time) []string {
 		{jobMemory, "The memory audit"},
 		{jobTickets, "The ticket sync"},
 		{jobWork, "Keeping work in yoke"},
+		{jobBackup, "The backup"},
 	} {
 		s := jobs.Load(oxHome, j.name)
 		if !s.Failing() {
@@ -95,8 +96,8 @@ var hookSessionStartCmd = &cobra.Command{
 	Use:   "session-start",
 	Short: "The SessionStart hook: start the background jobs, print the brief",
 	Long: `Claude Code runs this at every thread start. It starts the worktree prune,
-the memory audit, the PR refresh and the work refresh in the background, each
-only when due, then prints ` + "`ox now --brief`" + ` as the thread's opening
+the memory audit, the PR refresh, the work refresh and the backup in the
+background, each only when due, then prints ` + "`ox now --brief`" + ` as the thread's opening
 context, with the thread's own key.
 
 A missing config, a panic or a slow brief prints nothing and exits 0, so ox
@@ -191,6 +192,7 @@ func startJobs() {
 		{"memory", "audit", "--if-due"},
 		{"asks", "refresh", "--if-due"},
 		{"work", "refresh", "--if-due"},
+		{"backup", "run", "--if-due"},
 	} {
 		c := exec.Command(self, argv...)
 		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
