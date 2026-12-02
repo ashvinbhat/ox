@@ -227,6 +227,15 @@ mission harness is frozen.
   starts when due, and open pages update over Server-Sent Events. Listens on
   127.0.0.1:7400 (`OX_ADDR` to change); a non-loopback address needs
   `--allow-remote`, and a request for another host name is refused.
+- `ox backup`: hourly encrypted backups of yoke.db, memory.db, learnings.db,
+  the journal, tracks.yaml and ox.yaml to your personal Google Drive, through
+  an rclone crypt remote (`ox-backup:`). Databases are snapshot in use with
+  `VACUUM INTO`; copies older than 30 days are deleted. Secret files never go
+  up, and ox.yaml's webhook and password go up blank. `run [--dry-run]`,
+  `status`, `restore --latest|--at <time> --to <dir> [--replace]` (keeps a
+  `.bak` of each live file it replaces), and `setup`, which checks rclone and
+  prints the one-time Google steps. The start hook runs it hourly; a failing
+  backup is an "ox problem:" line.
 
 ### Fixed
 - `ox work refresh` named a task by its hash. yoke reads an all-digit hash

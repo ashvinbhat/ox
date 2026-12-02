@@ -46,6 +46,12 @@ It sits here so threads that aren't about ox don't load it.
   ticket a PR names, started while a PR is
   open, done once its PRs merged (every 10 minutes; log in
   `~/.ox/logs/work.log`)
+- `ox backup run [--dry-run]`, `ox backup status|setup`, `ox backup restore
+  --latest|--at <time> --to <dir> [--replace]` — hourly snapshots of yoke.db,
+  memory.db, learnings.db, `backup.databases`, the journal, tracks.yaml and
+  ox.yaml, packed and sent with rclone to a crypt remote (`ox-backup:`) over
+  Ashvin's personal Drive; 30 days kept (the hook runs it hourly; log in
+  `~/.ox/logs/backup.log`)
 - `ox park --next "…"` — mark this thread parked; `/park` runs it after the
   resumption note. `ox now` shows it as parked with that step until the thread
   is active again; it's never an ask or archivable
@@ -93,6 +99,10 @@ It sits here so threads that aren't about ox don't load it.
 - `internal/hooks` — registers the start hook (`ox hook session-start`, in
   `internal/cli/hook.go`) and any custom scripts in `~/.ox/hooks/` in
   `~/.claude/settings.json`, and runs setup's check with rollback.
+- `internal/backup` — `ox backup`: the plan (which files, secrets left out,
+  YAML secret keys blanked), `VACUUM INTO` snapshots, tar.gz, rclone (crypt
+  remotes only), restore with `.bak`. Tests drive `testdata/rclone`, a fake;
+  one runs real rclone over a local crypt remote when it's installed.
 - `internal/jobs` — background job status and locks in `~/.ox/jobs/`: two
   clocks (last success sets the cadence, last attempt paces retries), a pid
   lock with stale takeover, a time limit; `Failing` feeds "ox problem:".
@@ -114,6 +124,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── journal/         # Decision journal, one file a day
 ├── asks/            # PR state cache, snoozed and dropped asks
 ├── jobs/            # Background job status and locks
+├── backups/         # Backup staging and the last upload (last.json)
 ├── parked/          # Threads left on purpose, with the next step
 ├── stops.md         # What a thread stops and asks Ashvin for
 ├── memory-check/    # Last memory audit and kept suggestions

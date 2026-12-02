@@ -326,3 +326,58 @@
   file: internal/web/home.go
   from: "func isWeb(u string) bool { return strings.HasPrefix(u, \"https://\") }"
   to: "func isWeb(u string) bool { return u != \"\" }"
+
+- why: a backup never carries a file named *secret*, *credential* or *token*
+  file: internal/backup/backup.go
+  from: "for _, w := range []string{\"secret\", \"credential\", \"token\"} {"
+  to: "for _, w := range []string{} {"
+
+- why: a backup never carries secrets.env or a .env file
+  file: internal/backup/backup.go
+  from: "if n == \".env\" || strings.HasPrefix(n, \".env.\") || strings.HasSuffix(n, \".env\") {"
+  to: "if false {"
+
+- why: a backup never carries an extra database with a secret name
+  file: internal/backup/backup.go
+  from: "if secretPath(homeRel(src, o.Home)) {"
+  to: "if false {"
+
+- why: YAML values under secret keys go up blank
+  file: internal/backup/yaml.go
+  from: "if !secretKey(k.Value) {"
+  to: "if true {"
+
+- why: a backup goes up only through a crypt remote
+  file: internal/backup/rclone.go
+  from: "\tcase \"crypt\":\n"
+  to: "\tcase \"crypt\", \"drive\":\n"
+
+- why: a live database is snapshot with VACUUM INTO, not copied
+  file: internal/backup/snapshot.go
+  from: "if _, err := db.Exec(\"VACUUM INTO ?\", dst); err != nil {"
+  to: "if err := copyFile(src, dst, 0o600); err != nil {"
+
+- why: a restore never writes into a folder that has files
+  file: internal/backup/restore.go
+  from: "if len(entries) > 0 {"
+  to: "if len(entries) > 0 && false {"
+
+- why: a restore keeps a .bak of each live file it replaces
+  file: internal/backup/restore.go
+  from: "return bak, os.Rename(p, bak)"
+  to: "return bak, os.Remove(p)"
+
+- why: an archive entry can't land outside the restore folder
+  file: internal/backup/snapshot.go
+  from: "if path.IsAbs(name) || name == \"..\" || strings.HasPrefix(name, \"../\") {"
+  to: "if false && strings.HasPrefix(name, \"../\") {"
+
+- why: a manifest path can't put a restored file outside its folder
+  file: internal/backup/restore.go
+  from: "if rel == \".\" || rel == \"..\" || filepath.IsAbs(rel) || strings.HasPrefix(rel, \"..\"+string(filepath.Separator)) {"
+  to: "if false {"
+
+- why: a failing backup shows as an ox problem
+  file: internal/cli/hook.go
+  from: "\t\t{jobBackup, \"The backup\"},\n"
+  to: ""

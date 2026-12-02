@@ -1,0 +1,80 @@
+#!/bin/sh
+# A stand-in for rclone in tests. A remote "name:path" is the folder
+# $FAKE_RCLONE_ROOT/name/path; $FAKE_RCLONE_REMOTES lists name=type pairs for
+# listremotes; $FAKE_RCLONE_FAIL names a command that fails. Every call is
+# appended to $FAKE_RCLONE_ROOT/calls.
+set -eu
+root="${FAKE_RCLONE_ROOT:?}"
+mkdir -p "$root"
+echo "$*" >>"$root/calls"
+
+local_path() {
+	case "$1" in
+	/*) printf '%s' "$1" ;;
+	*:*) printf '%s/%s/%s' "$root" "${1%%:*}" "${1#*:}" ;;
+	*) printf '%s' "$1" ;;
+	esac
+}
+
+cmd="$1"
+shift
+if [ "${FAKE_RCLONE_FAIL:-}" = "$cmd" ]; then
+	echo "2026/12/02 16:00:00 ERROR : Failed to $cmd: fake failure" >&2
+	exit 1
+fi
+
+include="*"
+min_age=""
+p1=""
+p2=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--include) include="$2"; shift 2 ;;
+	--min-age) min_age="$2"; shift 2 ;;
+	--max-depth) shift 2 ;;
+	--*) shift ;;
+	*) if [ -z "$p1" ]; then p1="$1"; else p2="$1"; fi; shift ;;
+	esac
+done
+
+case "$cmd" in
+version) echo "rclone v0.0.0-fake" ;;
+listremotes)
+	for r in ${FAKE_RCLONE_REMOTES:-}; do printf '%s: %s\n' "${r%%=*}" "${r#*=}"; done
+	;;
+mkdir) mkdir -p "$(local_path "$p1")" ;;
+copyto)
+	src="$(local_path "$p1")"
+	dst="$(local_path "$p2")"
+	if [ ! -f "$src" ]; then
+		echo "ERROR : $p1: object not found" >&2
+		exit 3
+	fi
+	mkdir -p "$(dirname "$dst")"
+	cp "$src" "$dst"
+	;;
+lsf)
+	dir="$(local_path "$p1")"
+	if [ ! -d "$dir" ]; then
+		echo "ERROR : $p1: directory not found" >&2
+		exit 3
+	fi
+	for f in "$dir"/*; do
+		[ -f "$f" ] || continue
+		name="${f##*/}"
+		case "$name" in $include) echo "$name" ;; esac
+	done
+	;;
+delete)
+	dir="$(local_path "$p1")"
+	days="${min_age%d}"
+	find "$dir" -type f -mmin +$((days * 1440)) | while read -r f; do
+		name="${f##*/}"
+		case "$name" in $include) rm "$f" ;; esac
+	done
+	;;
+*)
+	echo "fake rclone: no $cmd" >&2
+	exit 1
+	;;
+esac
