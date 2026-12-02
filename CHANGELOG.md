@@ -290,6 +290,10 @@ mission harness is frozen.
   outside name (a vendor's slug, a provider's error text, an external API
   field) against the vendor's docs or a real payload; a test on a made-up
   value of it proves nothing.
+- `/review-pr` also checks the repo's own dev and test tools that answer,
+  replay or classify the changed thing by name (local runners, eval harnesses,
+  trace collectors): a new name they don't know stops or gets the wrong label
+  there, and a prefix match can catch it by accident.
 - A thread's track comes from its title first, then its PRs' repos and
   branches, so an ox thread that opened a review-desk PR stays on ox.
 - `ox now` puts a thread in review only while a PR it opened is open. A
