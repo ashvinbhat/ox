@@ -381,3 +381,18 @@
   file: internal/cli/hook.go
   from: "\t\t{jobBackup, \"The backup\"},\n"
   to: ""
+
+- why: Gemini works only on repos whose every remote is in a configured org
+  file: internal/crew/policy.go
+  from: "if !p.geminiOrg(owner) {"
+  to: "if !p.geminiOrg(owner) && false {"
+
+- why: a crew agent's environment never carries an Anthropic key
+  file: internal/crew/env.go
+  from: "if strings.HasPrefix(name, \"ANTHROPIC_\") {"
+  to: "if false {"
+
+- why: a crew agent gets no secret from secrets.env but its own key
+  file: internal/crew/env.go
+  from: "if _, secret := secrets[name]; secret && !want[name] {"
+  to: "if false {"

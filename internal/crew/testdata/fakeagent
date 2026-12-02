@@ -1,0 +1,14 @@
+#!/bin/sh
+# A fake crew agent for tests. It records how it was called in $FAKE_OUT,
+# makes the edit a real agent would ($FAKE_EDIT, relative to its working
+# directory), then replays a recorded stream ($FAKE_STREAM) with @WORKDIR@
+# standing for that directory, and exits $FAKE_EXIT.
+out=${FAKE_OUT:?}
+printf '%s\n' "$@" > "$out/args"
+env > "$out/env"
+pwd > "$out/pwd"
+cat > "$out/stdin"
+if [ -n "$FAKE_EDIT" ]; then printf 'added by the crew\n' >> "$FAKE_EDIT"; fi
+if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
+sed "s|@WORKDIR@|$PWD|g" "$FAKE_STREAM"
+exit "${FAKE_EXIT:-0}"

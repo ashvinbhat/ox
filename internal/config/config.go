@@ -76,6 +76,22 @@ type BackupConfig struct {
 	Databases []string `yaml:"databases,omitempty"` // extra SQLite files to back up
 }
 
+// CrewConfig sets which agents crew runs may use (internal/crew).
+type CrewConfig struct {
+	// GeminiOrgs are the GitHub owners whose repos may go to Gemini. Empty
+	// means CBX1.
+	GeminiOrgs []string        `yaml:"gemini_orgs,omitempty"`
+	Claude     CrewAgentConfig `yaml:"claude,omitempty"`
+	Gemini     CrewAgentConfig `yaml:"gemini,omitempty"`
+	Opencode   CrewAgentConfig `yaml:"opencode,omitempty"`
+}
+
+// CrewAgentConfig configures one crew agent.
+type CrewAgentConfig struct {
+	Model  string `yaml:"model,omitempty"`   // for opencode, provider/model; setting it turns opencode on
+	KeyEnv string `yaml:"key_env,omitempty"` // the secrets.env name the agent may receive
+}
+
 // ModelsConfig routes roles to model tiers for the harness.
 type ModelsConfig struct {
 	Orchestrator   string            `yaml:"orchestrator,omitempty"`    // default opus
@@ -100,6 +116,7 @@ type Config struct {
 	Budgets          BudgetsConfig          `yaml:"budgets,omitempty"`
 	MCP              MCPConfig              `yaml:"mcp,omitempty"`
 	Backup           BackupConfig           `yaml:"backup,omitempty"`
+	Crew             CrewConfig             `yaml:"crew,omitempty"`
 	Layout           string                 `yaml:"layout,omitempty"` // "sessions" (default) | "panes"
 	Home             string                 `yaml:"-"`                // resolved OX_HOME (not persisted)
 }
