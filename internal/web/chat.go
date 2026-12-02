@@ -207,7 +207,7 @@ func (s *Server) findAsk(id string) (drover.Ask, bool) {
 	}
 	items = append(items, h.Also...)
 	for _, it := range items {
-		if it.ID != id || it.Chat != "" {
+		if it.ID != id || !talks(it) {
 			continue
 		}
 		a := drover.Ask{ID: it.ID, Kind: it.Kind, Text: it.Text, Where: it.Where, Thread: it.Thread, Link: it.Link}
@@ -221,6 +221,17 @@ func (s *Server) findAsk(id string) (drover.Ask, bool) {
 		return a, true
 	}
 	return drover.Ask{}, false
+}
+
+// talks says whether home offers Talk to Drover on an item: every ask does
+// while chats run, a chat itself doesn't.
+func talks(it Item) bool {
+	for _, a := range it.Actions {
+		if a.Talk == it.ID {
+			return true
+		}
+	}
+	return false
 }
 
 // chatAction is one of the chat's buttons: send, stop, close, reopen,

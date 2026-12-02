@@ -1,10 +1,10 @@
 // Home's ways into Drover: the box at the bottom starts a chat with what he
-// typed, Talk to Drover opens a chat about an ask, and Enter on a chat row
-// opens it.
+// typed, and Talk to Drover opens a chat about an ask. A chat row's Open
+// chat is a plain link, so app.js's Enter runs it like any main action.
 (() => {
   'use strict';
   const meta = document.querySelector('meta[name="ox-token"]');
-  if (!meta) return;
+  if (!meta || !document.getElementById('drover-box')) return;
   const token = meta.content;
   const err = document.getElementById('drover-error');
   const form = document.getElementById('drover-box');
@@ -45,14 +45,4 @@
     start({ text });
   });
 
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey) return;
-    const t = e.target;
-    if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-    if (t.closest && t.closest('button, a, summary')) return;
-    const el = document.querySelector('#home .nav.sel[data-chat]');
-    if (!el) return;
-    e.preventDefault();
-    location.href = el.dataset.chat;
-  });
 })();

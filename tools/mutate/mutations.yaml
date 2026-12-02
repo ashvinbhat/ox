@@ -472,12 +472,53 @@
   from: "if _, ok := m.chatFor(r.Header); !ok {"
   to: "if false {"
 
-- why: a change to ox serve needs the page's token
-  file: internal/web/guard.go
-  from: "if got == \"\" || subtle.ConstantTimeCompare([]byte(got), []byte(s.csrf())) != 1 {"
-  to: "if got == \"\" && subtle.ConstantTimeCompare([]byte(got), []byte(s.csrf())) != 1 {"
 
-- why: a change to ox serve must come from ox serve's own origin
+- why: a question whose named PRs all merged or closed since it was asked stops waiting on Ashvin
+  file: internal/asks/asks.go
+  from: "Resolved: resolvedBy(NamedPRs(t.Ask), in, t.Since)"
+  to: "Resolved: \"\""
+
+- why: a PR that merged before the question was asked doesn't settle it
+  file: internal/asks/named.go
+  from: "if !after.IsZero() && !at.After(after) {"
+  to: "if _ = at; false {"
+
+- why: a review of a PR that merged or closed stops waiting on Ashvin
+  file: internal/asks/asks.go
+  from: "Resolved: resolvedBy(refs, in, time.Time{})"
+  to: "Resolved: \"\""
+
+- why: no dead ends, every row on home has an action
+  file: internal/web/home.go
+  from: "if u := threadURL(t.ID); u != \"\" {"
+  to: "if u := threadURL(t.ID); false && u != \"\" {"
+
+- why: home's actions refuse a request from another origin
   file: internal/web/guard.go
-  from: "if origin := r.Header.Get(\"Origin\"); origin != \"http://\"+r.Host && origin != \"https://\"+r.Host {"
+  from: "if !s.sameOrigin(r) {"
+  to: "if false {"
+
+- why: home's actions need the token the page carries
+  file: internal/web/guard.go
+  from: "if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.csrf())) != 1 {"
+  to: "if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.csrf())) != 1 && false {"
+
+- why: a snooze or drop from home must be one the item offers
+  file: internal/web/server.go
+  from: "if !offers(s.shown(now), req.ID, req.Do) {"
+  to: "if false && !offers(s.shown(now), req.ID, req.Do) {"
+
+- why: home links into the desktop app only with a thread id
+  file: internal/web/home.go
+  from: "return ok && threadID.MatchString(id)"
+  to: "return ok && id != \"\""
+
+- why: no dead ends, every chat on home opens its chat
+  file: internal/web/home.go
+  from: "return []Action{{Label: labelChat, URL: \"/chats/\" + id}}"
+  to: "return nil"
+
+- why: every ask on home offers Talk to Drover while chats run
+  file: internal/web/home.go
+  from: "if in.Drover {"
   to: "if false {"

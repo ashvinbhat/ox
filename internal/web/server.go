@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ashvinbhat/ox/internal/asks"
 	"github.com/ashvinbhat/ox/internal/drover"
 )
 
@@ -27,7 +28,17 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{"md": markdown}).ParseFS(templateFS, "templates/*.html"))
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown}).ParseFS(templateFS, "templates/*.html"))
+
+// href lets a link through to the page only when home makes links like it:
+// https pages and threads' deep links. html/template would blank the
+// claude:// scheme otherwise.
+func href(u string) template.URL {
+	if !isLink(u) {
+		return "#"
+	}
+	return template.URL(u)
+}
 
 // Every is how often the server reloads the data and tells open pages when
 // it changed.
@@ -44,12 +55,14 @@ const csp = "default-src 'self'; script-src 'self'; style-src 'self' https://fon
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Server serves home. Load is called for every page and every check for
-// changes; Refresh, when set, starts the PR state refresh if it's due.
-// Chats, when set, runs Drover chats: their pages, home's New chat and
-// Drover box, and Talk to Drover on each ask.
+// changes; Refresh, when set, starts the PR state refresh if it's due; Act,
+// when set, snoozes or drops an ask, or undoes either. Chats, when set, runs
+// Drover chats: their pages, home's New chat and Drover box, and Talk to
+// Drover on each ask.
 type Server struct {
 	Load        func(now time.Time) Inputs
 	Refresh     func(now time.Time)
+	Act         func(do, id, reason string, now time.Time) error
 	Now         func() time.Time
 	Every       time.Duration
 	AllowRemote bool
@@ -57,6 +70,7 @@ type Server struct {
 
 	mu    sync.Mutex
 	ver   string
+	last  *Home // the home view last built, for checking an action
 	subs  map[chan string]struct{}
 	nudge *time.Timer
 
@@ -78,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Chats != nil {
 		s.chatRoutes(mux)
 	}
+	mux.HandleFunc("POST /act", s.mutating(s.act))
 	files := http.FileServerFS(staticFS)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") {
@@ -175,8 +190,9 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
-// pageData is what the templates render. Chats turns on New chat, the
-// Drover box and Talk to Drover.
+// pageData is what the templates render. Token goes in the page's head for
+// the script to send with each action. Chats turns on New chat, the Drover
+// box and Talk to Drover.
 type pageData struct {
 	Home  Home
 	Ver   string
@@ -187,6 +203,82 @@ type pageData struct {
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	h, ver := s.view(s.Now())
 	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.csrf(), Chats: s.Chats != nil})
+}
+
+// actMax bounds an action's body.
+const actMax = 4 << 10
+
+type actRequest struct {
+	ID     string `json:"id"`
+	Do     string `json:"do"`
+	Reason string `json:"reason"`
+}
+
+// act snoozes or drops an ask shown on home, or undoes that; mutating has
+// checked the request came from home. A snooze or drop must be one the item
+// offers.
+func (s *Server) act(w http.ResponseWriter, r *http.Request) {
+	if s.Act == nil {
+		http.NotFound(w, r)
+		return
+	}
+	var req actRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, actMax)).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if !asks.ValidID(req.ID) {
+		http.Error(w, "unknown ask", http.StatusBadRequest)
+		return
+	}
+	now := s.Now()
+	switch req.Do {
+	case asks.DoSnooze, asks.DoDrop:
+		if !offers(s.shown(now), req.ID, req.Do) {
+			http.Error(w, "that ask isn't on home any more", http.StatusConflict)
+			return
+		}
+	case asks.DoUnsnooze, asks.DoUndrop:
+	default:
+		http.Error(w, "unknown action", http.StatusBadRequest)
+		return
+	}
+	if err := s.Act(req.Do, req.ID, req.Reason, now); err != nil {
+		log.Printf("ox serve: %s %s: %v", req.Do, req.ID, err)
+		http.Error(w, "couldn't save that", http.StatusInternalServerError)
+		return
+	}
+	_, ver := s.view(now)
+	s.publish(ver)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]string{"ver": ver})
+}
+
+// offers says whether an item on home offers the action.
+func offers(h Home, id, do string) bool {
+	has := func(acts []Action) bool {
+		for _, a := range acts {
+			if a.Do == do {
+				return true
+			}
+		}
+		return false
+	}
+	if h.Top != nil && h.Top.ID == id && has(h.Top.Actions) {
+		return true
+	}
+	for _, it := range h.Also {
+		if it.ID == id && has(it.Actions) {
+			return true
+		}
+	}
+	for _, d := range h.Done {
+		if d.ID == id && has(d.Actions) {
+			return true
+		}
+	}
+	return false
 }
 
 // fragment is the part of the page that changes, for the script to swap in.
@@ -213,6 +305,9 @@ func (s *Server) view(now time.Time) (Home, string) {
 	h := BuildHome(s.inputs(now), now)
 	b, _ := json.Marshal(h)
 	sum := sha256.Sum256(b)
+	s.mu.Lock()
+	s.last = &h
+	s.mu.Unlock()
 	return h, hex.EncodeToString(sum[:8])
 }
 
@@ -221,8 +316,22 @@ func (s *Server) inputs(now time.Time) Inputs {
 	in := s.Load(now)
 	if s.Chats != nil {
 		in.Chats = chatSummaries(s.Chats, now)
+		in.Drover = true
 	}
 	return in
+}
+
+// shown is the home view last built, which the page acting on it came from.
+// Building one reads every thread file, so an action checks this one.
+func (s *Server) shown(now time.Time) Home {
+	s.mu.Lock()
+	last := s.last
+	s.mu.Unlock()
+	if last != nil {
+		return *last
+	}
+	h, _ := s.view(now)
+	return h
 }
 
 // events streams the version of home: once on connect, then on each change.

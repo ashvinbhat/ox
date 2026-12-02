@@ -310,8 +310,9 @@ func TestTalkToDroverOpensAChatAboutTheAsk(t *testing.T) {
 	}
 }
 
-func TestHomeShowsChatsByWhoseMoveItIs(t *testing.T) {
-	in := fixture()
+// withChats adds a chat in every state to in, with chats running.
+func withChats(in Inputs) Inputs {
+	in.Drover = true
 	in.Chats = []drover.Summary{
 		{Meta: drover.Meta{ID: "c-card", Title: "Clean the worktrees", State: drover.StatePermit, Updated: now.Add(-time.Minute)}, Card: "Run this command: ox worktrees prune", Status: "Run this command: ox worktrees prune"},
 		{Meta: drover.Meta{ID: "c-work", Title: "Why was QA slow", State: drover.StateWorking, Updated: now}, Status: "Ran ox asks"},
@@ -319,19 +320,34 @@ func TestHomeShowsChatsByWhoseMoveItIs(t *testing.T) {
 		{Meta: drover.Meta{ID: "c-bad", Title: "Sign-in check", State: drover.StateYours, Updated: now}, Status: "Failed to authenticate", Failed: true},
 		{Meta: drover.Meta{ID: "c-done", Title: "Docker notes", State: drover.StateClosed, Updated: now, Closed: now}},
 	}
-	h := BuildHome(in, now)
-	if h.Top == nil || h.Top.Chat != "/chats/c-card" || h.Top.Kind != "Allow" || h.Top.Text != "Run this command: ox worktrees prune" {
+	return in
+}
+
+func TestHomeShowsChatsByWhoseMoveItIs(t *testing.T) {
+	h := BuildHome(withChats(fixture()), now)
+	opens := func(acts []Action, id string) bool {
+		return len(acts) == 1 && acts[0] == Action{Label: "Open chat", URL: "/chats/" + id}
+	}
+	if h.Top == nil || h.Top.ID != "chat:c-card" || !opens(h.Top.Actions, "c-card") || h.Top.Kind != "Allow" || h.Top.Text != "Run this command: ox worktrees prune" {
 		t.Fatalf("top = %+v, want the waiting card", h.Top)
 	}
 	n := len(h.Also)
-	if h.Also[n-2].Chat != "/chats/c-yours" || h.Also[n-2].Where != "Drover answered" || h.Also[n-1].Where != "Drover hit a problem" {
+	if !opens(h.Also[n-2].Actions, "c-yours") || h.Also[n-2].Where != "Drover answered" || h.Also[n-1].Where != "Drover hit a problem" {
 		t.Errorf("chats waiting on his reply don't come last: %+v", h.Also[n-2:])
 	}
-	if h.Running[0].Href != "/chats/c-work" || h.Running[0].Status != "Ran ox asks" {
+	for _, it := range h.Also[:n-2] {
+		if last := it.Actions[len(it.Actions)-1]; last != (Action{Label: "Talk to Drover", Talk: it.ID}) || len(it.Actions) < 2 {
+			t.Errorf("%s actions = %+v, want its own first and Talk to Drover last", it.ID, it.Actions)
+		}
+	}
+	if h.Running[0].ID != "chat:c-work" || !opens(h.Running[0].Actions, "c-work") || h.Running[0].Status != "Ran ox asks" {
 		t.Errorf("running = %+v, want the chat at work first", h.Running[0])
 	}
-	if h.Done[0].Href != "/chats/c-done" {
+	if h.Done[0].ID != "chat:c-done" || !opens(h.Done[0].Actions, "c-done") {
 		t.Errorf("done today = %+v, want the closed chat", h.Done)
+	}
+	if plain := BuildHome(fixture(), now); plain.Top.Actions[len(plain.Top.Actions)-1].Talk != "" {
+		t.Errorf("Talk to Drover shows with no chats running: %+v", plain.Top.Actions)
 	}
 }
 

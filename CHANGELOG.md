@@ -24,7 +24,8 @@ mission harness is frozen.
   A chat's process closes after 15 quiet minutes, and the next message
   resumes the same Claude session, across `ox serve` restarts too. Home shows
   chats by whose move it is: a waiting card on top, a chat at work under
-  "Drover is on it", one waiting on your reply under "Also needs you".
+  "Drover is on it", one waiting on your reply under "Also needs you", each
+  with Open chat as its first action; Talk to Drover comes last on each ask.
   Signed out or no `claude` on PATH shows the step that fixes it, then Try
   again. Chats live in `~/.ox/chats/<id>/` (meta.json, events.jsonl). Never
   `--dangerously-skip-permissions` or bypass mode, and no `ANTHROPIC_*`,
@@ -248,14 +249,22 @@ mission harness is frozen.
     aren't running, waiting or parked.
   `ox now --thread <local_…>` prints the brief for that thread; it defaults
   to the thread ox runs in. `ox now --json` carries the `role`.
-- `ox serve`: home in a browser, the your-move queue, read-only. The top ask
-  sits alone with its kind chip (Send shows the text to post); every other
-  ask is one line in words, its age, PR state and GitHub link behind a peek;
-  then the threads at work and a "Done today" fold. Data is the asks queue
-  over the cached PR state, never a GitHub call per page; the PR refresh job
-  starts when due, and open pages update over Server-Sent Events. Listens on
-  127.0.0.1:7400 (`OX_ADDR` to change); a non-loopback address needs
-  `--allow-remote`, and a request for another host name is refused.
+- `ox serve`: home in a browser, the your-move queue. The top ask sits alone
+  with its kind chip (Send shows the text to post); every other ask is one
+  line in words, its age, PR state and actions behind a peek; then the
+  threads at work and a "Done today" fold. No dead ends: every card and row
+  has an action, the first one on Enter. A question opens its thread in the
+  desktop app (`claude://code/continue?session=<id>`); a review or merge
+  opens on GitHub; "Not needed" (with an optional reason, kept in
+  `~/.ox/logs/asks.jsonl`) and "Snooze for a day" put an ask away, with an
+  Undo toast; running and finished threads open their thread or PR. Actions
+  are POSTs that need the page's per-start token and a same-origin loopback
+  request. Data is the asks queue over the cached PR state, never a GitHub
+  call per page; the PR refresh job starts when due, and open pages update
+  over Server-Sent Events. Listens on 127.0.0.1:7400 (`OX_ADDR` to change);
+  a non-loopback address needs `--allow-remote`, and a request for another
+  host name is refused. The header and favicon carry the A1 mark.
+- `ox asks drop --reason "…"` keeps why an ask wasn't needed.
 - `ox backup`: hourly encrypted backups of yoke.db, memory.db, learnings.db,
   the journal, tracks.yaml and ox.yaml to your personal Google Drive, through
   an rclone crypt remote (`ox-backup:`). Databases are snapshot in use with
@@ -267,6 +276,16 @@ mission harness is frozen.
   backup is an "ox problem:" line.
 
 ### Fixed
+- An ask naming a PR stayed after the PR merged. "Should I merge
+  api-automation#960 now?" sat on top of home for 9 days: the PR was a bot's,
+  and ox only knew Ashvin's own merged PRs. The PR refresh now also fetches
+  each PR a question or review ask names (a link, `owner/repo#n`, or
+  `repo#n` for a known repo; at most 20 a run). When every PR an ask names
+  merged or closed after it was asked, the ask leaves "Waiting on you" in
+  `ox asks`, the brief and home, and shows under Done today as "resolved:
+  api-automation#960 merged", with Clear.
+- Home: hovering the selected row hid its ring's top edge. The ring is now
+  an overlay above the row's hover fill.
 - `ox work refresh` named a task by its hash. yoke reads an all-digit hash
   as a task number, so `yoke done 0042` hit task 42; when that task was
   dropped, the step failed every 10 minutes. Steps now name a task by its
