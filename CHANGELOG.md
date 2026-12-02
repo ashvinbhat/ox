@@ -266,6 +266,17 @@ mission harness is frozen.
   (`internal/version.Version`); the release workflow and Makefile both set it.
 
 ### Changed
+- `ox crew`: a Claude run gets only Bash, Read, Edit, Write and NotebookEdit
+  (no SendMessage, RemoteTrigger, CronCreate, Workflow or WebSearch). Each
+  refusal shows as blocked with what needed approval, read from Claude's
+  `permission_denied` line; a sandbox's `operation not permitted` shows as
+  blocked too. The Claude test streams are now live captures.
+- `ox crew`: a Claude run can build and test Go. Go writes only to the
+  run's own cache (`<run>/cache`: GOCACHE, GOMODCACHE, GOPATH), reads the
+  shared module cache through `GOPROXY=file://…`, and fetches the rest
+  from proxy.golang.org; the sandbox reaches only proxy.golang.org and
+  sum.golang.org (with weaker network isolation, for Go's TLS on macOS),
+  and allows Bash, still sandboxed, so commands with shell variables run.
 - Rules that lived only in memory now sit at the step they govern.
   - `/open-pr`: a real CB ticket on team repos, `CB-0000` only on ox and
     yoke; a self-check per stack (backend FQCNs, unbounded loops, comments

@@ -120,7 +120,10 @@ It sits here so threads that aren't about ox don't load it.
   is set); `Execute` checks policy, cuts the worktree, runs the agent, and
   commits its changes (hooks off) once it reports done. `childEnv` strips
   every `ANTHROPIC_*`/`CLAUDE*` variable and every `secrets.env` name but
-  the agent's own key. Tests replay recorded streams through
+  the agent's own key; claude gets only the shell and file tools, builds
+  Go from `<run>/cache` and reaches only proxy.golang.org and
+  sum.golang.org. Tests
+  replay recorded streams (Claude's are scrubbed live captures) through
   `testdata/fakeagent`.
 - Frozen harness: `internal/{harness,mission,watcher,job,mcpserver}`. A mission
   is `~/.ox/missions/m<seq>-<slug>/` (mission.yaml, plan.md, events.jsonl,

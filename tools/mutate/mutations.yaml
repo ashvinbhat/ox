@@ -396,3 +396,38 @@
   file: internal/crew/env.go
   from: "if _, secret := secrets[name]; secret && !want[name] {"
   to: "if false {"
+
+- why: a refusal Claude reports on its own line shows as blocked
+  file: internal/crew/claude.go
+  from: "case \"permission_denied\":"
+  to: "case \"permission_denied_off\":"
+
+- why: a sandbox's "operation not permitted" in a result that succeeded shows as blocked
+  file: internal/crew/stream.go
+  from: "if line := notPermitted.FindString(output); line != \"\" {"
+  to: "if line := notPermitted.FindString(output); line != \"\" && false {"
+
+- why: a crew Claude gets only the shell and file tools
+  file: internal/crew/claude.go
+  from: "\"--tools\", claudeTools, \"--settings\", settings}"
+  to: "\"--settings\", settings}"
+
+- why: a crew Claude reaches only Go's module proxy and checksum database
+  file: internal/crew/claude.go
+  from: "var goHosts = []string{\"proxy.golang.org\", \"sum.golang.org\"}"
+  to: "var goHosts = []string{\"proxy.golang.org\", \"sum.golang.org\", \"github.com\"}"
+
+- why: a crew Claude's sandbox can write only the run's own cache outside the worktree
+  file: internal/crew/claude.go
+  from: "map[string]any{\"allowWrite\": []string{cache}}"
+  to: "map[string]any{\"allowWrite\": []string{cache, os.Getenv(\"HOME\")}}"
+
+- why: a crew run's Go build cache is its own, never the shared one
+  file: internal/crew/claude.go
+  from: "\"GOCACHE=\" + filepath.Join(cache, \"go-build\"),"
+  to: ""
+
+- why: a crew run's Go module cache is its own, never the shared one
+  file: internal/crew/claude.go
+  from: "\"GOMODCACHE=\" + filepath.Join(cache, \"mod\"),"
+  to: ""
