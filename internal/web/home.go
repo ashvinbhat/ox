@@ -25,8 +25,9 @@ import (
 type Inputs struct {
 	Queue    asks.Queue
 	Threads  []Thread
-	PRs      []asks.PR // cached PR state
-	Reviews  []Review  // the PRs behind review asks
+	PRs      []asks.PR                // cached PR state
+	Named    map[string]asks.PRStatus // PRs asks name, by short ref
+	Reviews  []Review                 // the PRs behind review asks
 	Stops    []stops.Stop
 	Problems []string // ox's background jobs that keep failing
 }
@@ -61,17 +62,19 @@ type Home struct {
 }
 
 // Item is one ask. Text is the ask in words; Where names the thread or the
-// person it comes from. Peek holds the facts the row leaves out.
+// person it comes from. Peek holds the facts the row leaves out; Actions are
+// what he can do about it, the main one first.
 type Item struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"`
-	Tone  string `json:"tone"`
-	Text  string `json:"text"`
-	Quote string `json:"quote,omitempty"`
-	Where string `json:"where,omitempty"`
-	Link  string `json:"link,omitempty"` // GitHub, opened by Enter
-	Stale bool   `json:"stale,omitempty"`
-	Peek  []Line `json:"peek,omitempty"`
+	ID      string   `json:"id"`
+	Kind    string   `json:"kind"`
+	Tone    string   `json:"tone"`
+	Text    string   `json:"text"`
+	Quote   string   `json:"quote,omitempty"`
+	Where   string   `json:"where,omitempty"`
+	Link    string   `json:"link,omitempty"` // GitHub
+	Stale   bool     `json:"stale,omitempty"`
+	Peek    []Line   `json:"peek,omitempty"`
+	Actions []Action `json:"actions"`
 	// Waited is the age in words. It's left out of the page's version, so
 	// a minute passing doesn't push a refresh.
 	Waited string `json:"-"`
@@ -83,18 +86,32 @@ type Line struct {
 	URL  string `json:"url,omitempty"`
 }
 
-// Running is a thread at work.
-type Running struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Status string `json:"status"`
-	Quiet  bool   `json:"quiet,omitempty"` // its turn went silent
+// Action is one thing he can do from home: follow a link (a GitHub page in
+// a new tab, or the thread in the desktop app) or post Do to the server.
+type Action struct {
+	Label  string `json:"label"`
+	URL    string `json:"url,omitempty"`
+	NewTab bool   `json:"newTab,omitempty"`
+	Do     string `json:"do,omitempty"`  // asks.DoSnooze or asks.DoDrop
+	Why    bool   `json:"why,omitempty"` // asks for an optional reason first
 }
 
-// Done is a thread that finished today.
+// Running is a thread at work.
+type Running struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Status  string   `json:"status"`
+	Quiet   bool     `json:"quiet,omitempty"` // its turn went silent
+	Actions []Action `json:"actions"`
+}
+
+// Done is a thread that finished today, or an ask a merged or closed PR
+// settled. ID is the ask's id for a settled ask, so Clear can drop it.
 type Done struct {
-	Title  string `json:"title"`
-	Status string `json:"status,omitempty"`
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Status  string   `json:"status,omitempty"`
+	Actions []Action `json:"actions"`
 }
 
 // Chip colours, as CSS classes.
@@ -129,7 +146,7 @@ func BuildHome(in Inputs, now time.Time) Home {
 		h.Also = append(h.Also, it)
 	}
 	h.Running = running(in.Threads)
-	h.Done = doneToday(in.Threads, now)
+	h.Done = append(ix.resolved(in.Queue.Resolved), doneToday(in.Threads, now)...)
 	var names []string
 	for _, d := range h.Done {
 		names = append(names, d.Title)
@@ -142,12 +159,13 @@ func BuildHome(in Inputs, now time.Time) Home {
 type lookup struct {
 	stops   []stops.Stop
 	prs     map[string]asks.PR
+	named   map[string]asks.PRStatus
 	reviews map[string]Review
 	threads map[string]Thread
 }
 
 func index(in Inputs) lookup {
-	ix := lookup{stops: in.Stops, prs: map[string]asks.PR{}, reviews: map[string]Review{}, threads: map[string]Thread{}}
+	ix := lookup{stops: in.Stops, prs: map[string]asks.PR{}, named: in.Named, reviews: map[string]Review{}, threads: map[string]Thread{}}
 	for _, p := range in.PRs {
 		ix.prs[p.Ref()] = p
 	}
@@ -216,6 +234,7 @@ func (ix lookup) item(a asks.Ask, now time.Time) Item {
 	if it.Tone == "" {
 		it.Tone = toneGrey
 	}
+	it.Actions = ix.actions(a, it)
 	return it
 }
 
@@ -264,6 +283,110 @@ func prState(p asks.PR) string {
 	return strings.Join(parts, ", ")
 }
 
+// Action labels.
+const (
+	labelThread  = "Open thread"
+	labelGitHub  = "Open on GitHub"
+	labelSnooze  = "Snooze for a day"
+	labelNotNeed = "Not needed"
+	labelClear   = "Clear"
+)
+
+// actions is what he can do about an ask, the main one first: open its
+// thread or PR, or put it away for a day or for good.
+func (ix lookup) actions(a asks.Ask, it Item) []Action {
+	var acts []Action
+	snooze := Action{Label: labelSnooze, Do: asks.DoSnooze}
+	drop := Action{Label: labelNotNeed, Do: asks.DoDrop, Why: true}
+	switch a.Kind {
+	case asks.KindQuestion:
+		if u := threadURL(a.Thread); u != "" {
+			acts = append(acts, Action{Label: labelThread, URL: u})
+		}
+		acts = append(acts, drop, snooze)
+	case asks.KindReview:
+		acts = append(acts, gitHub(it.Link)...)
+		acts = append(acts, snooze, drop)
+	case asks.KindMerge, asks.KindFix:
+		acts = append(acts, gitHub(it.Link)...)
+		if u := threadURL(a.Thread); u != "" {
+			acts = append(acts, Action{Label: labelThread, URL: u})
+		}
+		if len(acts) == 0 {
+			acts = append(acts, snooze)
+		}
+	default:
+		acts = append(acts, snooze)
+	}
+	return acts
+}
+
+func gitHub(url string) []Action {
+	if !isWeb(url) {
+		return nil
+	}
+	return []Action{{Label: labelGitHub, URL: url, NewTab: true}}
+}
+
+// threadActions opens a thread, and each of its PRs on GitHub.
+func threadActions(t Thread) []Action {
+	var acts []Action
+	if u := threadURL(t.ID); u != "" {
+		acts = append(acts, Action{Label: labelThread, URL: u})
+	}
+	for _, p := range t.PRs {
+		if isWeb(p.URL) {
+			acts = append(acts, Action{Label: p.Ref, URL: p.URL, NewTab: true})
+		}
+	}
+	return acts
+}
+
+// resolved lists asks a merged or closed PR settled, as Done rows: the
+// thread, the PRs that settled it, and Clear to drop it.
+func (ix lookup) resolved(settled []asks.Ask) []Done {
+	var out []Done
+	for _, a := range settled {
+		title := a.Where
+		if title == "" {
+			title = sentence(a.What)
+		}
+		var acts []Action
+		if u := threadURL(a.Thread); u != "" {
+			acts = append(acts, Action{Label: labelThread, URL: u})
+		}
+		refs := asks.NamedPRs(a.What)
+		if a.Kind == asks.KindReview {
+			refs = asks.NamedPRs(a.Link)
+		}
+		for _, r := range refs {
+			if u := ix.prURL(r.Short(), a.Thread); u != "" {
+				acts = append(acts, Action{Label: r.Short(), URL: u, NewTab: true})
+			}
+		}
+		acts = append(acts, Action{Label: labelClear, Do: asks.DoDrop})
+		out = append(out, Done{ID: a.ID, Title: title, Status: "resolved: " + a.Resolved, Actions: acts})
+	}
+	return out
+}
+
+// prURL finds a PR's GitHub page: the named PR's own, an open PR's, or the
+// thread's link to it.
+func (ix lookup) prURL(ref, thread string) string {
+	if s, ok := ix.named[ref]; ok && isWeb(s.URL) {
+		return s.URL
+	}
+	if p, ok := ix.prs[ref]; ok && isWeb(p.URL) {
+		return p.URL
+	}
+	for _, p := range ix.threads[thread].PRs {
+		if p.Ref == ref && isWeb(p.URL) {
+			return p.URL
+		}
+	}
+	return ""
+}
+
 // running lists threads at work, most recent first, then any whose turn went
 // silent.
 func running(threads []Thread) []Running {
@@ -275,9 +398,9 @@ func running(threads []Thread) []Running {
 			if status == "" {
 				status = "working on it"
 			}
-			working = append(working, Running{ID: t.ID, Title: t.Title, Status: status})
+			working = append(working, Running{ID: t.ID, Title: t.Title, Status: status, Actions: threadActions(t)})
 		case desktop.StateStuck:
-			quiet = append(quiet, Running{ID: t.ID, Title: t.Title, Status: "went quiet mid-turn", Quiet: true})
+			quiet = append(quiet, Running{ID: t.ID, Title: t.Title, Status: "went quiet mid-turn", Quiet: true, Actions: threadActions(t)})
 		}
 	}
 	return append(working, quiet...)
@@ -301,7 +424,7 @@ func doneToday(threads []Thread, now time.Time) []Done {
 		if t.State == desktop.StateInReview {
 			status = "in review"
 		}
-		out = append(out, Done{Title: t.Title, Status: status})
+		out = append(out, Done{ID: "done:" + t.ID, Title: t.Title, Status: status, Actions: threadActions(t)})
 	}
 	return out
 }
@@ -382,3 +505,29 @@ func repoOf(ref string) string {
 
 // isWeb keeps links to https pages; a thread id or anything else isn't one.
 func isWeb(u string) bool { return strings.HasPrefix(u, "https://") }
+
+// threadID is a desktop thread's id, the only form the app's deep link takes.
+var threadID = regexp.MustCompile(`^local_[A-Za-z0-9-]{1,64}$`)
+
+// threadPrefix opens a thread in the Claude desktop app. The app checks the
+// id against threadID and opens it if it isn't archived.
+const threadPrefix = "claude://code/continue?session="
+
+// threadURL is the deep link that opens a thread in the desktop app, or ""
+// for anything that isn't a thread id.
+func threadURL(id string) string {
+	if !threadID.MatchString(id) {
+		return ""
+	}
+	return threadPrefix + id
+}
+
+// isLink says whether a URL is one home links to: an https page or a
+// thread's deep link.
+func isLink(u string) bool {
+	if isWeb(u) {
+		return true
+	}
+	id, ok := strings.CutPrefix(u, threadPrefix)
+	return ok && threadID.MatchString(id)
+}

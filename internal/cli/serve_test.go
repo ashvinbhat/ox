@@ -37,7 +37,7 @@ func TestHomeInputsFromThreadsAndCache(t *testing.T) {
 		}
 	}
 	prs := []asks.PR{{Repo: "CBX1/backend", Number: 7300, Title: "Segment export", Checks: asks.ChecksFailing}}
-	if err := asks.SavePRs(oxHome, prs, asks.Merged{}, now.Add(-5*time.Minute)); err != nil {
+	if err := asks.SavePRs(oxHome, prs, asks.Merged{}, nil, now.Add(-5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(filepath.Join(asks.Dir(oxHome), "prs.json"))

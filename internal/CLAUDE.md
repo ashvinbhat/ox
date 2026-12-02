@@ -22,10 +22,12 @@ It sits here so threads that aren't about ox don't load it.
   memories stranded in other projects' stores, always-loaded text over 3,000
   words (the hook runs it weekly; the
   result is in `~/.ox/memory-check/last.json`)
-- `ox asks [--json] [--offline]`, `ox asks snooze|drop <id>`, `ox asks
-  refresh` — the queue of what waits on Ashvin; PR state is cached in
-  `~/.ox/asks/` and refreshed by the hook once it's 10 minutes old; a
-  snooze hides an ask for a day, a drop until it changes
+- `ox asks [--json] [--offline]`, `ox asks snooze|drop <id> [--reason]`,
+  `ox asks refresh` — the queue of what waits on Ashvin; PR state is cached
+  in `~/.ox/asks/` and refreshed by the hook once it's 10 minutes old,
+  including each PR an ask names; an ask whose named PRs all merged or
+  closed since it was asked is resolved, not waiting; a snooze hides an ask
+  for a day, a drop until it changes (logged in `~/.ox/logs/asks.jsonl`)
 - `ox hook ask` — PreToolUse on AskUserQuestion and the next-step box: a
   question passes only when it starts with a kind from `~/.ox/stops.md`
   ("Send: …"), else it's sent back with the list; each one is logged in
@@ -58,8 +60,9 @@ It sits here so threads that aren't about ox don't load it.
 - `ox repo add/list`, `ox personas`, `ox learnings` / `ox memory recall` (the
   memory.db archive)
 - `ox opencode [dir]` — opencode with ox provider keys wired in
-- `ox serve [--allow-remote]` — home in a browser, the your-move queue,
-  read-only, on 127.0.0.1:7400 (`OX_ADDR`); pages update over SSE
+- `ox serve [--allow-remote]` — home in a browser, the your-move queue, on
+  127.0.0.1:7400 (`OX_ADDR`); pages update over SSE; every item has an
+  action (open its thread or PR, snooze, not needed, undo) via `POST /act`
 - `ox crew run --agent claude|gemini|opencode --repo <path> --brief <file>`,
   `ox crew list`, `ox crew show <id> [--events]` — the next ox's first
   engine piece: one headless crew member works from a JSON brief in its own
@@ -91,8 +94,9 @@ It sits here so threads that aren't about ox don't load it.
   keys, notes per PR, start, done. `internal/cli/work.go` decides which
   thread a PR belongs to (the one that opened it) and runs the plan.
 - `internal/asks` — the asks queue: sources in, ranked asks and thread fixes
-  out (`Build`), PR state from gh (`FetchPRs`, cached), snoozes (a day) and
-  drops (until the ask changes).
+  out (`Build`), PR state from gh (`FetchPRs`, cached), the PRs asks name
+  (`NamedPRs`, `FetchNamed`) that resolve them, snoozes (a day) and drops
+  (until the ask changes) through `Act`.
 - `internal/stops` — the stop list (`~/.ox/stops.md`, embedded default) and
   the log of every question the ask hook saw.
 - `internal/journal` — the decision journal: day files in `~/.ox/journal/`
@@ -111,9 +115,14 @@ It sits here so threads that aren't about ox don't load it.
   clocks (last success sets the cadence, last attempt paces retries), a pid
   lock with stale takeover, a time limit; `Failing` feeds "ox problem:".
 - `internal/web` — `ox serve`: the home view built from `Inputs` (asks queue,
-  threads, cached PRs), `html/template` pages and embedded assets, the
-  loopback and Host guards, and the SSE version stream. `internal/cli/serve.go`
-  fills `Inputs` from `~/.ox` and the desktop app, read-only.
+  threads, cached PRs), each item with its actions, `html/template` pages and
+  embedded assets, the loopback and Host guards, `mutating` in `guard.go`
+  (every POST: per-start token from the page's `<meta name="ox-token">` in
+  `X-Ox-Token`, same-origin loopback Origin, JSON), `POST /act` (only an
+  action the item offers), and the SSE version stream. `internal/cli/serve.go` fills `Inputs` from `~/.ox`
+  and the desktop app, read-only; actions go through `asks.Act`. A thread
+  opens in the desktop app at `claude://code/continue?session=<local_id>`
+  (archived threads don't open).
 - `internal/crew` — crew runs: `Brief`, `Event`, `Report`; one adapter per
   CLI (claude, gemini, opencode) mapping its stream onto the event kinds;
   `Policy` (gemini only on `crew.gemini_orgs` repos, opencode once a model

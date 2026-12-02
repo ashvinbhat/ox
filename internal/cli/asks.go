@@ -24,6 +24,7 @@ var (
 	asksJSON    bool
 	asksOffline bool
 	asksIfDue   bool
+	asksReason  string
 )
 
 // PR state costs a gh call per PR. The ox-brief hook and the board refresh it
@@ -58,14 +59,7 @@ var asksDropCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := requireConfig()
-		dropped, err := asks.LoadDropped(cfg.Home)
-		if err != nil {
-			return err
-		}
-		for _, id := range args {
-			dropped[id] = time.Now().UTC()
-		}
-		if err := asks.SaveDropped(cfg.Home, dropped); err != nil {
+		if err := asks.Act(cfg.Home, asks.DoDrop, args, asksReason, time.Now()); err != nil {
 			return err
 		}
 		fmt.Printf("Dismissed %d. Each comes back if it changes.\n", len(args))
@@ -80,14 +74,7 @@ var asksSnoozeCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := requireConfig()
-		snoozed, err := asks.LoadSnoozed(cfg.Home)
-		if err != nil {
-			return err
-		}
-		for _, id := range args {
-			snoozed[id] = time.Now().UTC()
-		}
-		if err := asks.SaveSnoozed(cfg.Home, snoozed); err != nil {
+		if err := asks.Act(cfg.Home, asks.DoSnooze, args, "", time.Now()); err != nil {
 			return err
 		}
 		fmt.Printf("Snoozed %d for a day.\n", len(args))
@@ -158,11 +145,12 @@ func collectAsks(oxHome string, threads []nowThread, reviews []ghreview.QueueIte
 	}
 	in.PRs, in.PRsAt, _ = asks.LoadPRs(oxHome)
 	in.Merged = asks.LoadMerged(oxHome)
+	in.Named = asks.LoadNamed(oxHome)
 	if fetch && now.Sub(in.PRsAt) >= prsEvery {
 		prs, at, err := refreshPRs(oxHome)
 		jobs.Note(oxHome, jobPRs, err)
 		if err == nil {
-			in.PRs, in.PRsAt, in.Merged = prs, at, asks.LoadMerged(oxHome)
+			in.PRs, in.PRsAt, in.Merged, in.Named = prs, at, asks.LoadMerged(oxHome), asks.LoadNamed(oxHome)
 		}
 	}
 	if r, err := memcheck.Pending(oxHome); err == nil {
@@ -202,7 +190,72 @@ func refreshPRs(oxHome string) ([]asks.PR, time.Time, error) {
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	return prs, now, asks.SavePRs(oxHome, prs, merged, now)
+	// PRs a question or review names that aren't Ashvin's own (a teammate's,
+	// a bot's) are fetched one by one, so a merge settles the ask either way.
+	texts, repos := namedSources(oxHome, prs, now)
+	named := keepNamed(asks.LoadNamed(oxHome), texts)
+	in := asks.Inputs{PRs: prs, Merged: merged.At, Named: named}
+	for ref, st := range asks.FetchNamed(ctx, asks.ToFetch(texts, repos, in)) {
+		named[ref] = st
+	}
+	return prs, now, asks.SavePRs(oxHome, prs, merged, named, now)
+}
+
+// namedSources is the text of every open question and review ask, where the
+// PRs they name are found, and the repos a bare "repo#n" can mean: the ones
+// in ox.yaml, the open PRs and the threads' own PRs.
+func namedSources(oxHome string, prs []asks.PR, now time.Time) (texts []string, repos map[string]string) {
+	repos = map[string]string{}
+	add := func(full string) {
+		if _, name, ok := strings.Cut(full, "/"); ok && name != "" {
+			if _, seen := repos[name]; !seen {
+				repos[name] = full
+			}
+		}
+	}
+	if cfg != nil {
+		for _, rc := range cfg.Repos {
+			if rc != nil {
+				add(asks.RepoOf(rc.URL))
+			}
+		}
+	}
+	for _, p := range prs {
+		add(p.Repo)
+	}
+	sessions, _ := desktop.List(desktop.DefaultDir(), false)
+	for _, s := range sessions {
+		for _, p := range s.PRs {
+			add(p.Repo)
+		}
+	}
+	for _, t := range threadsFrom(sessions, nil, nil, now) {
+		if t.State == desktop.StateNeedsYou {
+			texts = append(texts, askOrRecap(t))
+		}
+	}
+	for _, r := range reviewsToDo(oxHome) {
+		texts = append(texts, r.URL+" "+r.Ref)
+	}
+	return texts, repos
+}
+
+// keepNamed keeps the cached state of PRs still named somewhere, so the
+// cache doesn't grow with every PR a thread ever mentioned.
+func keepNamed(named map[string]asks.PRStatus, texts []string) map[string]asks.PRStatus {
+	still := map[string]bool{}
+	for _, t := range texts {
+		for _, r := range asks.NamedPRs(t) {
+			still[r.Short()] = true
+		}
+	}
+	out := map[string]asks.PRStatus{}
+	for ref, st := range named {
+		if still[ref] {
+			out[ref] = st
+		}
+	}
+	return out
 }
 
 func renderAsks(w io.Writer, q asks.Queue, now time.Time) {
@@ -243,6 +296,16 @@ func renderAsks(w io.Writer, q asks.Queue, now time.Time) {
 				where = clip(a.Where, 50)
 			}
 			fmt.Fprintf(w, "  %-48s → %s\n", clip(a.What, 48), where)
+		}
+	}
+	if len(q.Resolved) > 0 {
+		fmt.Fprintf(w, "\nResolved (%d): every PR the ask names merged or closed.\n", len(q.Resolved))
+		for _, a := range q.Resolved {
+			where := a.Where
+			if where == "" {
+				where = string(a.Kind)
+			}
+			fmt.Fprintf(w, "  %-48s resolved: %s\n", clip(where, 48), a.Resolved)
 		}
 	}
 	if q.Dropped > 0 {
@@ -312,6 +375,7 @@ func minutes(m int) string {
 func init() {
 	asksCmd.Flags().BoolVar(&asksJSON, "json", false, "Machine-readable output, with ask ids")
 	asksCmd.Flags().BoolVar(&asksOffline, "offline", false, "Use cached PR state; don't call GitHub")
+	asksDropCmd.Flags().StringVar(&asksReason, "reason", "", "Why it's not needed, kept in ~/.ox/logs/asks.jsonl")
 	asksRefreshCmd.Flags().BoolVar(&asksIfDue, "if-due", false, "Skip unless PR state is 10 minutes old (the board and hook use this)")
 	asksCmd.AddCommand(asksDropCmd, asksSnoozeCmd, asksRefreshCmd)
 	rootCmd.AddCommand(asksCmd)

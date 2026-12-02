@@ -55,7 +55,7 @@ func TestHomePageShowsLayoutA(t *testing.T) {
 	}
 	body := rec.Body.String()
 	order := []string{
-		`<div class="mark"`, ">Home<", `placeholder="Jump to a chat, task or memory"`, "⌘K",
+		`<svg class="mark"`, ">Home<", `placeholder="Jump to a chat, task or memory"`, "⌘K",
 		"YOUR MOVE", `<span class="chip peach">Send</span>`, "from Weekly release",
 		"Post the text below in #releases?", `<blockquote class="quote">Release 48 is live in prod. Full notes in Notion.</blockquote>`,
 		"ALSO NEEDS YOU", `<span class="chip lavender">Call</span>`, `<span class="where">Segment export review</span>`,
@@ -159,7 +159,7 @@ func TestFragmentAndAssets(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7400/", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST / = %d, want 405: home is read-only", rec.Code)
+		t.Errorf("POST / = %d, want 405: only /act takes a POST", rec.Code)
 	}
 }
 

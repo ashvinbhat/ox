@@ -31,7 +31,10 @@ var serveCmd = &cobra.Command{
 	Short: "Home in a browser: what waits on you, what's running, what finished",
 	Long: `A local web page with the your-move queue: the top ask on its own, every
 other ask one line each (Space or a click peeks at its age, PR state and
-GitHub link), the threads at work, and what finished today. Read-only.
+actions), the threads at work, and what finished today. Every item has an
+action: open its thread in the desktop app or its PR on GitHub, snooze it for
+a day, or drop it as not needed (with Undo). An ask whose PRs merged or
+closed moves to Done today as resolved.
 
 It listens on ` + web.DefaultAddr + `; ` + AddrEnv + ` changes the address. An address other
 machines can reach is refused unless --allow-remote: the page has no login.
@@ -60,6 +63,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 	srv := web.New(func(now time.Time) web.Inputs { return homeInputs(cfg.Home, desktop.DefaultDir(), now) })
 	srv.AllowRemote = serveAllowRemote
 	srv.Refresh = func(now time.Time) { refreshPRsIfDue(cfg.Home, now) }
+	srv.Act = func(do, id, reason string, now time.Time) error {
+		return asks.Act(cfg.Home, do, []string{id}, reason, now)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -69,7 +75,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 // homeInputs reads what home shows: the asks queue over the cached PR state
 // (never GitHub), the desktop threads, and the review ledger. It writes
-// nothing.
+// nothing; the page's actions go through Act.
 func homeInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 	ts, _ := tracks.Load(oxHome)
 	sessions, _ := desktop.List(desktopDir, false)
@@ -81,6 +87,7 @@ func homeInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 
 	in := web.Inputs{Queue: collectAsks(oxHome, threads, reviews, ts, now, false), Problems: jobProblems(oxHome, now)}
 	in.PRs, _, _ = asks.LoadPRs(oxHome)
+	in.Named = asks.LoadNamed(oxHome)
 	in.Stops, _ = stops.Load(oxHome)
 	urls := map[string]string{}
 	for _, s := range sessions {
