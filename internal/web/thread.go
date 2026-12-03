@@ -134,6 +134,14 @@ func busy(sess desktop.Session, modified, now time.Time) bool {
 
 // threadView reads a thread's turns and whether it's mid-turn.
 func (s *Server) threadView(sess desktop.Session, all bool, now time.Time) (threadData, []drover.HistoryTurn) {
+	d, turns, _ := s.threadRead(sess, all, now)
+	return d, turns
+}
+
+// threadRead is threadView, and when the transcript last changed. Readers
+// are shared between pages, so each page compares the time, not Read's
+// changed flag.
+func (s *Server) threadRead(sess desktop.Session, all bool, now time.Time) (threadData, []drover.HistoryTurn, time.Time) {
 	var d threadData
 	var turns []drover.HistoryTurn
 	var modified time.Time
@@ -143,7 +151,7 @@ func (s *Server) threadView(sess desktop.Session, all bool, now time.Time) (thre
 	}
 	d.Busy = busy(sess, modified, now)
 	d.All = all
-	return d, turns
+	return d, turns, modified
 }
 
 // blocks lays out a thread's turns for its page: the last shownTurns of
@@ -257,6 +265,8 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 
 	sent := map[string]string{}
 	lastState := ""
+	lastBusy, drawn := false, false
+	var lastMod time.Time
 	var changed <-chan struct{}
 	var cancel func()
 	defer func() {
@@ -280,17 +290,23 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 		sent[id] = buf.String()
 		return send("block", map[string]string{"id": id, "html": buf.String()})
 	}
-	push := func() error {
+	// push draws what changed. A poll redraws the history only when the
+	// transcript grew or the turn started or ended; a chat's change always
+	// does.
+	push := func(force bool) error {
 		sess, ok := s.thread(id)
 		if !ok {
 			return errors.New("thread gone")
 		}
 		now := s.Now()
-		td, turns := s.threadView(sess, all, now)
-		s.blocks(&td, turns)
-		for _, b := range td.History {
-			if err := block(b.ID, "hturn", b); err != nil {
-				return err
+		td, turns, mod := s.threadRead(sess, all, now)
+		if force || !mod.Equal(lastMod) || td.Busy != lastBusy || !drawn {
+			lastBusy, lastMod, drawn = td.Busy, mod, true
+			s.blocks(&td, turns)
+			for _, b := range td.History {
+				if err := block(b.ID, "hturn", b); err != nil {
+					return err
+				}
 			}
 		}
 		st := map[string]any{"state": string(drover.StateYours), "busy": td.Busy}
@@ -319,7 +335,7 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 		fl.Flush()
 		return nil
 	}
-	if push() != nil {
+	if push(true) != nil {
 		return
 	}
 	poll := time.NewTicker(time.Second)
@@ -331,7 +347,7 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-changed:
-			if push() != nil {
+			if push(true) != nil {
 				return
 			}
 			select {
@@ -340,7 +356,7 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 			case <-time.After(150 * time.Millisecond):
 			}
 		case <-poll.C:
-			if push() != nil {
+			if push(false) != nil {
 				return
 			}
 		case <-ping.C:

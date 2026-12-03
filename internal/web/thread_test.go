@@ -312,34 +312,43 @@ func TestReplyWaitsForAThreadMidTurn(t *testing.T) {
 	}
 }
 
-// While the thread works, new turns reach the open page as the transcript
-// grows.
+// While the thread works, new turns reach every open page as the
+// transcript grows, two tabs on one thread included.
 func TestThreadPageStreamsNewTurns(t *testing.T) {
 	d := newDesktopRig(t)
 	c := d.server()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	events := c.streamPath(ctx, "/thread/local_t1/events")
-	first := true
-	for e := range events {
-		if e.event == "state" && first {
-			first = false
-			b, _ := json.Marshal(map[string]any{"type": "user", "uuid": "live-1", "timestamp": time.Now().Format(time.RFC3339),
-				"message": map[string]any{"role": "user", "content": "a live message"}})
-			f, _ := os.OpenFile(d.parent, os.O_APPEND|os.O_WRONLY, 0)
-			_, _ = f.Write(append(b, '\n'))
-			f.Close()
-		}
-		if e.event == "block" && strings.Contains(e.data, "a live message") {
-			var blk struct{ ID string }
-			_ = json.Unmarshal([]byte(e.data), &blk)
-			if blk.ID != "h-live-1" {
-				t.Errorf("block id = %q", blk.ID)
+	tabs := []<-chan sse{c.streamPath(ctx, "/thread/local_t1/events"), c.streamPath(ctx, "/thread/local_t1/events")}
+	for _, tab := range tabs {
+		for e := range tab {
+			if e.event == "state" {
+				break
 			}
-			return
 		}
 	}
-	t.Fatal("the new turn never reached the page")
+	b, _ := json.Marshal(map[string]any{"type": "user", "uuid": "live-1", "timestamp": time.Now().Format(time.RFC3339),
+		"message": map[string]any{"role": "user", "content": "a live message"}})
+	f, _ := os.OpenFile(d.parent, os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = f.Write(append(b, '\n'))
+	f.Close()
+	for i, tab := range tabs {
+		got := false
+		for e := range tab {
+			if e.event == "block" && strings.Contains(e.data, "a live message") {
+				var blk struct{ ID string }
+				_ = json.Unmarshal([]byte(e.data), &blk)
+				if blk.ID != "h-live-1" {
+					t.Errorf("block id = %q", blk.ID)
+				}
+				got = true
+				break
+			}
+		}
+		if !got {
+			t.Fatalf("the new turn never reached tab %d", i+1)
+		}
+	}
 }
 
 // A thread he continued and its chat are never both on home: the chat
