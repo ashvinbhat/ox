@@ -135,8 +135,15 @@ It sits here so threads that aren't about ox don't load it.
   tool (`PermitHandler`, an MCP server at `/drover/mcp` that turns each
   permission prompt into a card and waits for Allow once or Deny), and
   `View`/`Summarize` (blocks for the chat page, a line for home). `Args`
-  and `checkArgs` keep the permit tool on and every skip-permissions flag
-  off. Tests drive `testdata/fakeclaude`, a shell fake that replays a
+  and `checkArgs` keep the permit tool on, Drover's `--settings` passed and
+  every skip-permissions flag off. `settings.go` is Drover's own Claude
+  settings, `~/.ox/drover/settings.json`: what runs without a card, what
+  always asks, the secret denies; written once, then his; each process gets
+  it plus the floor (bypass off, the denies, no API key) as
+  `chats/<id>/settings.json`. Claude matches rules on the command's text,
+  so a command with writing subcommands is allowed in exact forms only;
+  `internal/cli`'s `TestDroverAllowsNoOxWrite` checks the rules against
+  ox's command tree. Tests drive `testdata/fakeclaude`, a shell fake that replays a
   scrubbed live turn and calls the permit tool with curl.
 - `internal/crew` — crew runs: `Brief`, `Event`, `Report`; one adapter per
   CLI (claude, gemini, opencode) mapping its stream onto the event kinds;
@@ -171,7 +178,8 @@ It sits here so threads that aren't about ox don't load it.
 ├── memory/repos/    # Per-repo knowledge docs
 ├── hooks/           # Claude Code hook scripts
 ├── runs/            # Crew runs: brief, events, report, worktree/ per run
-├── chats/           # Drover chats: meta.json, events.jsonl, mcp.json per chat
+├── chats/           # Drover chats: meta.json, events.jsonl, mcp.json, settings.json per chat
+├── drover/          # settings.json: what Drover runs without a card (his to edit)
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees
 ```

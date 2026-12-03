@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -39,6 +40,7 @@ type Config struct {
 	Dir       string   // where Drover works: the ox checkout
 	Env       []string // already cleaned of keys and secrets
 	PermitURL string   // ox serve's MCP endpoint for the permit tool
+	Settings  string   // Drover's settings file; empty means drover/settings.json beside the chats
 	Idle      time.Duration
 	Now       func() time.Time
 	OnChange  func() // a chat's state changed, so home did too
@@ -91,11 +93,17 @@ func NewManager(cfg Config) *Manager {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Settings == "" && cfg.Store != nil {
+		cfg.Settings = SettingsPath(filepath.Dir(cfg.Store.Dir))
+	}
 	return &Manager{cfg: cfg, live: map[string]*proc{}, tokens: map[string]string{}, permits: map[string]*permit{}, subs: map[string]map[chan struct{}]struct{}{}}
 }
 
 // Store is the chats' store.
 func (m *Manager) Store() *Store { return m.cfg.Store }
+
+// SettingsPath is Drover's settings file: what it runs without a card.
+func (m *Manager) SettingsPath() string { return m.cfg.Settings }
 
 // Start makes a chat and sends its first message.
 func (m *Manager) Start(text string, ask *Ask) (Meta, error) {
@@ -238,7 +246,17 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	if err := os.WriteFile(cfgPath, cfgJSON, 0o600); err != nil {
 		return nil, err
 	}
-	args := Args(meta, cfgPath)
+	// His Drover settings plus the floor, read fresh for every process: an
+	// edit reaches a chat the next time its claude starts.
+	settings, err := chatSettings(m.cfg.Settings)
+	if err != nil {
+		return nil, err
+	}
+	setPath := m.cfg.Store.Path(meta.ID, "settings.json")
+	if err := os.WriteFile(setPath, settings, 0o600); err != nil {
+		return nil, err
+	}
+	args := Args(meta, cfgPath, setPath)
 	if err := checkArgs(args); err != nil {
 		return nil, err
 	}
@@ -440,7 +458,11 @@ func (m *Manager) failLocked(id, text, fix string) {
 }
 
 func fixFor(err error) string {
-	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+	var bad *SettingsError
+	switch {
+	case errors.As(err, &bad):
+		return FixSettings
+	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist):
 		return FixInstall
 	}
 	return ""
