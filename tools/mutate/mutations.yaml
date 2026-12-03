@@ -626,4 +626,4 @@
 - why: every open page of a thread redraws when its transcript grows
   file: internal/web/thread.go
   from: "if force || !mod.Equal(lastMod) || td.Busy != lastBusy || !drawn {"
-  to: "if force || td.Busy != lastBusy || !drawn {"
+  to: "if force || (false && !mod.Equal(lastMod)) || td.Busy != lastBusy || !drawn {"
