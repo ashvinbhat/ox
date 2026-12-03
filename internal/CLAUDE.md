@@ -66,7 +66,8 @@ It sits here so threads that aren't about ox don't load it.
   undo) via `POST /act`. Desktop threads open and continue at
   `/thread/<id>`. Drover chats run there: `/chats/new`, `/chats/<id>`, Open
   on an ask with no conversation, in `OX_DROVER_DIR` or the folder ox serve
-  starts in
+  starts in. Every chat page has the rail (`/rail?here=<path>`); ⌘K on home
+  and chats searches `/jump?q=`
 - `ox crew run --agent claude|gemini|opencode --repo <path> --brief <file>`,
   `ox crew list`, `ox crew show <id> [--events]` — the next ox's first
   engine piece: one headless crew member works from a JSON brief in its own
@@ -136,13 +137,24 @@ It sits here so threads that aren't about ox don't load it.
   transcript grows. The first reply forks it into a Drover chat; a thread
   mid-turn refuses it or holds it (`Queued`) until the turn ends. A thread
   with a chat shows only as that chat on home. A chat at `/chats/<id>`.
+  The rail beside each chat and thread page (`rail.go`,
+  `templates/rail.html`, `static/rail.js`) is home's NEEDS YOU in home's
+  order, then open chats, Drover's and the desktop app's alike; a line goes
+  where home's Open goes (`goTo`) and is marked when it opens the page he's
+  on. A page's own SSE stream carries home's `version`, so the rail swaps
+  in from `/rail` without a second connection. `jump.go` ranks ⌘K over
+  chats and asks; `static/jump.js` is the dialog. One build (`shot`: home,
+  rail, threads, version) is cached for actions, the rail and ⌘K.
 - `internal/drover` — Drover chats: `Store` (`~/.ox/chats/<id>/` meta.json
   and events.jsonl), `Manager` (one `claude -p` stream-json process per open
   chat, with his user settings; `--session-id` then `--resume`; idle close
   after 15 minutes; Stop is Claude's interrupt, then a kill), the permit
   tool (`PermitHandler`, an MCP server at `/drover/mcp` that turns each
-  permission prompt into a card and waits for Allow once or Deny), and
-  `View`/`Summarize` (blocks for the chat page, a line for home). `Args`
+  permission prompt into a card and waits for Allow once, Deny or Ask
+  Drover why, which denies with his question so Drover explains and asks
+  again), and `View`/`Summarize` (blocks for the chat page, a line for
+  home; an answered card folds into its call's tool line, "3 you allowed",
+  and only a waiting card is a part of its own). `Args`
   and `checkArgs` keep the permit tool on, Drover's `--settings` passed and
   every skip-permissions flag off. `settings.go` is Drover's own Claude
   settings, `~/.ox/drover/settings.json`: what runs without a card, what

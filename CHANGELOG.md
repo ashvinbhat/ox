@@ -10,6 +10,33 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- A rail beside every chat in `ox serve`, so opening one no longer hides
+  everything else. NEEDS YOU lists home's "your move" and "also needs you",
+  the same items in the same order; CHATS lists the open chats, Drover's and
+  the desktop app's alike, each with a dot (orange: waiting on you, blue:
+  working, ring: answered) and a muted state ("1 card", "working"). They go
+  by whose move it is, then newest started, so a line moves only when its
+  state does. The chat you're on is marked. A click opens the line's chat,
+  or a new chat about an ask with none (one already open about it opens
+  instead); a click never snoozes or drops. Home, Past chats (home's Done
+  today for now) and New chat sit on the rail too. It follows home live over
+  the chat's own event stream, with no second connection. ⌘\ or « hides it
+  for a full-width chat, and the browser remembers. At phone width it's a
+  drawer behind the ox mark, with 44px lines. Chats keep running while
+  you're elsewhere; text you typed and didn't send waits in that chat for
+  when you come back.
+- ⌘K, on home and every chat: jump to a chat or an ask by title, ranked by
+  how well it matches (start of the title, start of a word, inside a word)
+  and then by how recent it is. Enter opens it the way home's Open would;
+  Esc closes. It's a dialog with a combobox and listbox, so a screen reader
+  follows the selection. PRs and memory come later.
+- A permission card you answered folds into the turn's quiet tool line, like
+  "Ran 3 commands · read 6 files · 3 you allowed"; expanding it shows each
+  command and what you said. Only a card still waiting stays open, with
+  Allow once, Deny and the new Ask Drover why, which sends "Why do you want
+  to run that?" as your message. Claude can't speak while its call waits on
+  the card, so the card closes with your question as its answer (the call
+  doesn't run), and Drover explains and asks again with a fresh card.
 - Desktop threads open and continue in `ox serve`, so nothing in ox sends
   you to the Claude app. A thread opens at `/thread/<id>` as a chat, with its
   own title: each turn shows your message and the reply's last words as

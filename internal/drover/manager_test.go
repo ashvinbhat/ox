@@ -1,6 +1,7 @@
 package drover
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // rig is a Manager over testdata/fakeclaude, with the permit tool served
@@ -744,5 +747,41 @@ func TestQueuedReplyWaitsUntilSent(t *testing.T) {
 	r.waitState(meta.ID, StateYours)
 	if got, _ := r.store.Get(meta.ID); got.Queued != "" || !slices.Contains(r.spawns()[0], "--fork-session") {
 		t.Errorf("sent: %+v %v", got, r.spawns())
+	}
+}
+
+func TestPermitCardAskWhy(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.m.Start("permit please", nil)
+	r.waitState(meta.ID, StatePermit)
+	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
+	if err := r.m.Decide(meta.ID, card.ID, Why); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindDrover && ev.Text == "asked why" })
+	evs, _ := r.store.Events(meta.ID)
+	want := []Kind{KindYou, KindTool, KindPermit, KindDecided, KindYou, KindResult, KindDrover, KindEnd}
+	if got := kinds(evs); !slices.Equal(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+	if you := evs[len(evs)-4]; you.Kind != KindYou || you.Text != WhyText {
+		t.Errorf("his question = %+v", you)
+	}
+}
+
+// Ask Drover why never lets the call run: Claude hears his question as a
+// refusal that says he hasn't said no.
+func TestWhyNeverAllows(t *testing.T) {
+	res := answer(Why, map[string]any{"command": "rm -rf /tmp/x"})
+	var out struct{ Behavior, Message string }
+	if err := json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Behavior != "deny" || !strings.Contains(out.Message, WhyText) || !strings.Contains(out.Message, "hasn't said no") {
+		t.Errorf("answer = %+v", out)
+	}
+	if err := (&Manager{permits: map[string]*permit{}}).Decide("c", "k", "maybe"); err != ErrGone {
+		t.Errorf("an unknown decision = %v, want ErrGone", err)
 	}
 }

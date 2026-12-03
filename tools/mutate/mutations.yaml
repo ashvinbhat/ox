@@ -627,3 +627,48 @@
   file: internal/web/thread.go
   from: "if force || !mod.Equal(lastMod) || td.Busy != lastBusy || !drawn {"
   to: "if force || (false && !mod.Equal(lastMod)) || td.Busy != lastBusy || !drawn {"
+
+- why: no dead ends, every line on the rail goes somewhere
+  file: internal/web/rail.go
+  from: "RailLine{ID: it.ID, Text: it.Text, Dot: it.Tone, Go: goTo(it, open)}"
+  to: "RailLine{ID: it.ID, Text: it.Text, Dot: it.Tone, Go: goTo(Item{}, open)}"
+
+- why: no dead ends, every ⌘K result goes somewhere
+  file: internal/web/jump.go
+  from: "Go: goTo(it, open), At: it.Since"
+  to: "At: it.Since"
+
+- why: the rail marks only the line for the page he's on
+  file: internal/web/rail.go
+  from: "here != \"\" && l.Go.URL == here"
+  to: "l.Go.URL != \"\""
+
+- why: a desktop chat he continued in ox shows once on the rail, as its chat
+  file: internal/web/rail.go
+  from: "if u == \"\" || forked[t.ID] {"
+  to: "if u == \"\" {"
+
+- why: the rail follows home on the chat's own stream
+  file: internal/web/chat.go
+  from: "case ver := <-versions:"
+  to: "case ver := <-make(chan string):"
+
+- why: a card still waiting on him is never folded
+  file: internal/drover/view.go
+  from: "if answered[ev.ID] {"
+  to: "if true {"
+
+- why: an answered card folds into its tool line
+  file: internal/drover/view.go
+  from: "if answered[ev.ID] {"
+  to: "if false {"
+
+- why: Ask Drover why never lets the call run
+  file: internal/drover/permit.go
+  from: "out = map[string]any{\"behavior\": \"deny\", \"message\": \"Ashvin hasn't said no."
+  to: "out = map[string]any{\"behavior\": \"allow\", \"message\": \"Ashvin hasn't said no."
+
+- why: a chat writing doesn't move its line on the rail
+  file: internal/web/rail.go
+  from: "Go: openChat(c.Meta)[0]}, c.Created})"
+  to: "Go: openChat(c.Meta)[0]}, c.Updated})"

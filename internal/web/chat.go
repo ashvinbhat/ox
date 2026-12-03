@@ -18,7 +18,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/drover"
 )
 
-// chatData is what the chat page renders.
+// chatData is what the chat page renders, the rail beside it included.
 type chatData struct {
 	Token    string
 	ID       string
@@ -33,6 +33,7 @@ type chatData struct {
 	// continues it once he has replied.
 	ThreadID string
 	Thread   *threadData
+	Rail     railData
 }
 
 // chatRoutes adds the chat pages, their actions and the permit tool's MCP
@@ -90,7 +91,34 @@ func tilde(path string) string {
 }
 
 func (s *Server) newChat(w http.ResponseWriter, r *http.Request) {
-	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours, Settings: tilde(s.Chats.SettingsPath())})
+	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours, Settings: tilde(s.Chats.SettingsPath()), Rail: s.rail("/chats/new")})
+}
+
+// rail is the rail as last built, marking the line that opens here, the
+// page he's on.
+func (s *Server) rail(here string) railData {
+	sh := s.cached(s.Now())
+	return railData{Rail: sh.rail, Here: here, Ver: sh.ver}
+}
+
+// railFragment is the rail's lists, for a page to swap in when home's
+// version moves. ?here= is the page's path, to mark its line.
+func (s *Server) railFragment(w http.ResponseWriter, r *http.Request) {
+	here := r.URL.Query().Get("here")
+	if !isLink(here) {
+		here = ""
+	}
+	d := s.rail(here)
+	var buf bytes.Buffer
+	if err := pages.ExecuteTemplate(&buf, "rail", d); err != nil {
+		log.Printf("ox serve: render rail: %v", err)
+		http.Error(w, "render failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("X-Ox-Version", d.Ver)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = buf.WriteTo(w)
 }
 
 func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +134,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evs, _ := s.Chats.Store().Events(id)
-	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath())}
+	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Rail: s.rail("/chats/" + meta.ID)}
 	if meta.Ask != nil {
 		d.AskTone = tones[meta.Ask.Kind]
 		if d.AskTone == "" {
@@ -130,7 +158,8 @@ func (s *Server) renderChat(w http.ResponseWriter, d chatData) {
 
 // chatEvents streams a chat: every block on connect, then each block whose
 // HTML changed, and the chat's state when it changes. The page swaps
-// blocks in by id, so a reconnect just redraws.
+// blocks in by id, so a reconnect just redraws. Home's version rides along,
+// so the rail beside the chat stays current on the same stream.
 func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, err := s.Chats.Store().Get(id); err != nil {
@@ -144,6 +173,8 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	changed, cancel := s.Chats.Subscribe(id)
 	defer cancel()
+	versions := s.subscribe()
+	defer s.unsubscribe(versions)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
@@ -190,6 +221,10 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 	if push() != nil {
 		return
 	}
+	if send("version", s.version()) != nil {
+		return
+	}
+	fl.Flush()
 	ping := time.NewTicker(keepAlive)
 	defer ping.Stop()
 	for {
@@ -207,6 +242,11 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			case <-time.After(150 * time.Millisecond):
 			}
+		case ver := <-versions:
+			if send("version", ver) != nil {
+				return
+			}
+			fl.Flush()
 		case <-ping.C:
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 				return

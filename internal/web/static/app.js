@@ -1,11 +1,12 @@
 // Home: J/K move between items, Space peeks, Enter runs the item's first
-// action, Esc goes back. "Not needed" asks why (optional) before it drops;
+// action, Esc goes back. ⌘K is jump.js's. Home opened at an item (/?at=,
+// from the rail or ⌘K) selects it with its peek open; /#done-today opens
+// Done today. "Not needed" asks why (optional) before it drops;
 // a drop or snooze shows an Undo toast. The server pushes home's version; a
 // new one swaps the page body in place, keeping what was selected and peeked.
 (() => {
   'use strict';
   const home = document.getElementById('home');
-  const find = document.getElementById('find');
   const toast = document.getElementById('toast');
   const tokenMeta = document.querySelector('meta[name="ox-token"]');
   const token = tokenMeta ? tokenMeta.content : '';
@@ -155,12 +156,6 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      find.focus();
-      find.select();
-      return;
-    }
     const typing = e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (e.key === 'Escape') {
       if (typing) { e.target.blur(); return; }
@@ -242,6 +237,24 @@
       }
     } finally {
       loading = false;
+    }
+  }
+
+  // Arriving at one item, or at Done today.
+  const at = new URLSearchParams(location.search).get('at');
+  if (at) {
+    const el = Array.from(home.querySelectorAll('.nav')).find((n) => n.dataset.id === at);
+    if (el) {
+      select(el);
+      setPeek(el, true);
+    }
+    history.replaceState(null, '', '/');
+  }
+  if (location.hash === '#done-today') {
+    const done = home.querySelector('#done-today');
+    if (done) {
+      done.open = true;
+      done.scrollIntoView({ block: 'start' });
     }
   }
 

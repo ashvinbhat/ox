@@ -450,3 +450,65 @@ func TestChatSaysWhatDroverRunsWithoutAsking(t *testing.T) {
 		t.Errorf("another site's open = %d, want 403 and nothing opened", res.StatusCode)
 	}
 }
+
+var cardButtons = regexp.MustCompile(`data-action="(allow|deny|why)" data-card="([0-9a-f]+)"`)
+
+// A waiting card stands open with all three answers; once answered it folds
+// into the turn's tool line, which counts what he allowed.
+func TestAnsweredCardsFoldOnThePage(t *testing.T) {
+	for _, tc := range []struct{ decision, fold, gone string }{
+		{drover.Allow, `<b class="yours">1 you allowed</b>`, ""},
+		{drover.Deny, `<span class="call-state">you denied it</span>`, ""},
+	} {
+		t.Run(tc.decision, func(t *testing.T) {
+			c := newChatServer(t, Inputs{})
+			id := c.start("permit please")
+			c.waitState(id, drover.StatePermit)
+			page := get(t, c.s.Handler(), "/chats/"+id).Body.String()
+			var acts []string
+			card := ""
+			for _, m := range cardButtons.FindAllStringSubmatch(page, -1) {
+				acts, card = append(acts, m[1]), m[2]
+			}
+			if strings.Join(acts, ",") != "allow,deny,why" || !strings.Contains(page, ">Ask Drover why</button>") || !strings.Contains(page, `<span class="chip peach">Waiting for you</span>`) {
+				t.Fatalf("the waiting card offers %v", acts)
+			}
+			res := c.post("/chats/"+id+"/permits/"+card, map[string]string{"decision": tc.decision})
+			res.Body.Close()
+			c.waitState(id, drover.StateYours)
+			page = get(t, c.s.Handler(), "/chats/"+id).Body.String()
+			if strings.Contains(page, `class="permit"`) || strings.Contains(page, "Allowed once") || strings.Contains(page, "permit-done") {
+				t.Errorf("the answered card still stands on its own")
+			}
+			if !strings.Contains(page, tc.fold) || !strings.Contains(page, "<code>touch probe</code>") {
+				t.Errorf("the tool line doesn't carry the answer %q and its command", tc.fold)
+			}
+		})
+	}
+}
+
+// Ask Drover why sends his question as his message; Claude hears it as the
+// card's answer, and the call doesn't run.
+func TestAskDroverWhyFromThePage(t *testing.T) {
+	c := newChatServer(t, Inputs{})
+	id := c.start("permit please")
+	c.waitState(id, drover.StatePermit)
+	card := cardButtons.FindStringSubmatch(get(t, c.s.Handler(), "/chats/"+id).Body.String())[2]
+	res := c.post("/chats/"+id+"/permits/"+card, map[string]string{"decision": "why"})
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("Ask Drover why = %d", res.StatusCode)
+	}
+	c.waitState(id, drover.StateYours)
+	page := get(t, c.s.Handler(), "/chats/"+id).Body.String()
+	for _, want := range []string{`<p class="bubble">Why do you want to run that?</p>`, "not run: you asked why", "asked why"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page is missing %q", want)
+		}
+	}
+	res = c.post("/chats/"+id+"/permits/"+card, map[string]string{"decision": "sure"})
+	res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Errorf("an unknown answer = %d, want 409", res.StatusCode)
+	}
+}

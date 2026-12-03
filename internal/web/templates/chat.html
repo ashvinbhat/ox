@@ -12,16 +12,21 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/chat.css">
+<script src="/static/railpref.js"></script>
+<script src="/static/jump.js" defer></script>
+<script src="/static/rail.js" defer></script>
 <script src="/static/chat.js" defer></script>
 </head>
 <body class="chat-page" data-chat="{{.ID}}" data-state="{{.State}}"{{with .Thread}} data-thread="{{$.ThreadID}}" data-busy="{{if .Busy}}1{{end}}" data-all="{{if .All}}1{{end}}"{{end}}>
+<div class="shell">
+{{template "railside" .Rail}}
+<div class="scrim" data-rail="close" hidden></div>
 <div class="page chat-shell">
 <header class="top">
-<a class="logo" href="/" aria-label="Back to home">{{template "mark"}}</a>
+<button type="button" class="rail-show" data-rail="show" aria-controls="rail" aria-expanded="false" title="Show the list (⌘\)">{{template "mark"}}<span class="sr">Show the list</span></button>
 <nav aria-label="Breadcrumb" class="crumbs"><a href="/">Home</a><span class="slash" aria-hidden="true">/</span><b id="chat-title">{{if .Title}}{{.Title}}{{else}}New chat{{end}}</b></nav>
 <span class="chip grey">chat</span>
 <span class="head-actions">
-<a class="btn soft sm" href="/">Back to home</a>
 <button type="button" class="btn soft sm when-open when-chat" data-action="close">Close chat</button>
 </span>
 </header>
@@ -70,6 +75,8 @@
 </details>
 </main>
 </div>
+</div>
+{{template "jump"}}
 </body>
 </html>
 {{- end}}
@@ -90,10 +97,10 @@
 {{define "part" -}}
 {{if .Card}}{{template "card" .Card}}
 {{- else if .Tools}}
-<details class="tools" data-key="{{(index .Tools.Calls 0).Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Tools.Summary}}</span>{{if .Tools.Running}}<span class="spin" aria-label="running"></span>{{end}}</summary>
+<details class="tools" data-key="{{(index .Tools.Calls 0).Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Tools.Summary}}{{with .Tools.Yours}} · <b class="yours">{{.}}</b>{{end}}</span>{{if .Tools.Running}}<span class="spin" aria-label="running"></span>{{end}}</summary>
 <ul class="calls">
 {{- range .Tools.Calls}}
-<li class="call{{if .IsError}} bad{{end}}"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .Refused}} <span class="call-state">refused: on the deny list</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}</div>{{with .Output}}<pre class="out">{{.}}</pre>{{end}}</li>
+<li class="call{{if .IsError}} bad{{end}}"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if eq .Answer "why"}} <span class="call-state">not run: you asked why</span>{{else if eq .Answer "deny"}} <span class="call-state">you denied it</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .Refused}} <span class="call-state">refused: on the deny list</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}{{if eq .Answer "allow"}} <span class="call-yours">you allowed it</span>{{end}}</div>{{with .Output}}<pre class="out">{{.}}</pre>{{end}}</li>
 {{- end}}
 </ul>
 </details>
@@ -110,18 +117,14 @@
 {{- end}}
 
 {{define "card" -}}
-{{if .Decision -}}
-<p class="permit-done" id="card-{{.ID}}"><span class="mark-{{.Decision}}">{{if eq .Decision "allow"}}Allowed once{{else if eq .Decision "deny"}}Denied{{else}}Not answered, the turn ended{{end}}</span> · {{.Tool}}{{with .Show}} <code>{{.}}</code>{{end}}</p>
-{{- else -}}
 <section class="permit" id="card-{{.ID}}" aria-label="Drover asks to use {{.Tool}}">
-<div class="permit-head"><span class="chip peach">Allow</span><b>{{.Question}}</b><span class="where">{{.Tool}}</span></div>
+<div class="permit-head"><span class="chip peach">Waiting for you</span><b>{{.Question}}</b><span class="where">{{.Tool}}</span></div>
 {{- with .Why}}<p class="permit-why">{{.}}</p>{{end}}
 {{- if .Show}}<pre class="permit-show">{{.Show}}</pre>
 <details class="permit-input"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>Exact input</summary><pre>{{.Input}}</pre></details>
 {{- else}}<pre class="permit-show">{{.Input}}</pre>{{end}}
-<div class="actions"><button type="button" class="btn primary" data-action="allow" data-card="{{.ID}}">Allow once</button><button type="button" class="btn soft" data-action="deny" data-card="{{.ID}}">Deny</button></div>
+<div class="actions"><button type="button" class="btn primary" data-action="allow" data-card="{{.ID}}">Allow once</button><button type="button" class="btn soft" data-action="deny" data-card="{{.ID}}">Deny</button><button type="button" class="btn soft" data-action="why" data-card="{{.ID}}">Ask Drover why</button></div>
 </section>
-{{- end}}
 {{- end}}
 
 

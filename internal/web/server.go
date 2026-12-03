@@ -28,7 +28,7 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown}).ParseFS(templateFS, "templates/*.html"))
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown, "railLine": railLine}).ParseFS(templateFS, "templates/*.html"))
 
 // href lets a link through to the page only when home makes links like it:
 // https pages, chats' and threads' pages on this server; anything else
@@ -75,7 +75,7 @@ type Server struct {
 
 	mu    sync.Mutex
 	ver   string
-	last  *Home // the home view last built, for checking an action
+	last  *shot // the last build, for checking an action and drawing the rail
 	subs  map[chan string]struct{}
 	nudge *time.Timer
 
@@ -94,6 +94,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /home", s.fragment)
 	mux.HandleFunc("GET /events", s.events)
+	mux.HandleFunc("GET /jump", s.jump)
+	mux.HandleFunc("GET /rail", s.railFragment)
 	if s.Chats != nil {
 		s.chatRoutes(mux)
 	}
@@ -308,16 +310,49 @@ func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
 	_, _ = buf.WriteTo(w)
 }
 
-// view builds home and its version: a hash of what the page shows, ages
-// aside, so a page refreshes only when something on it changed.
+// shot is one build of what the pages show: home, the rail beside each
+// chat, the threads ⌘K searches, and their version.
+type shot struct {
+	home    Home
+	rail    Rail
+	threads []Thread
+	ver     string
+}
+
+// view builds home and its version: a hash of what home and the rail show,
+// ages aside, so a page refreshes only when something on it changed.
 func (s *Server) view(now time.Time) (Home, string) {
-	h := BuildHome(s.inputs(now), now)
-	b, _ := json.Marshal(h)
+	sh := s.build(now)
+	return sh.home, sh.ver
+}
+
+func (s *Server) build(now time.Time) shot {
+	in := s.inputs(now)
+	h := BuildHome(in, now)
+	sh := shot{home: h, rail: BuildRail(h, in), threads: in.Threads}
+	b, _ := json.Marshal(struct {
+		Home Home
+		Rail Rail
+	}{sh.home, sh.rail})
 	sum := sha256.Sum256(b)
+	sh.ver = hex.EncodeToString(sum[:8])
 	s.mu.Lock()
-	s.last = &h
+	s.last = &sh
 	s.mu.Unlock()
-	return h, hex.EncodeToString(sum[:8])
+	return sh
+}
+
+// cached is the last build, or a new one if there's none yet. Building
+// reads every thread file, so moving between chats draws from this; the
+// version stream says when it's out of date.
+func (s *Server) cached(now time.Time) shot {
+	s.mu.Lock()
+	last := s.last
+	s.mu.Unlock()
+	if last != nil {
+		return *last
+	}
+	return s.build(now)
 }
 
 // inputs is what home is built from: the loaded data and the chats.
@@ -330,17 +365,36 @@ func (s *Server) inputs(now time.Time) Inputs {
 	return in
 }
 
+// version is home's version now, for a page's first version event.
+func (s *Server) version() string {
+	s.mu.Lock()
+	ver := s.ver
+	s.mu.Unlock()
+	if ver == "" {
+		ver = s.cached(s.Now()).ver
+	}
+	return ver
+}
+
 // shown is the home view last built, which the page acting on it came from.
 // Building one reads every thread file, so an action checks this one.
-func (s *Server) shown(now time.Time) Home {
-	s.mu.Lock()
-	last := s.last
-	s.mu.Unlock()
-	if last != nil {
-		return *last
+func (s *Server) shown(now time.Time) Home { return s.cached(now).home }
+
+// jump answers ⌘K: what matches ?q=, best first, each with where Enter
+// goes.
+func (s *Server) jump(w http.ResponseWriter, r *http.Request) {
+	now := s.Now()
+	sh := s.cached(now)
+	var metas []drover.Meta
+	if s.Chats != nil {
+		metas, _ = s.Chats.Store().List()
 	}
-	h, _ := s.view(now)
-	return h
+	q := r.URL.Query().Get("q")
+	if len(q) > 200 {
+		q = q[:200]
+	}
+	out := rankJumps(jumps(sh.home, sh.threads, metas), q, jumpMax)
+	writeJSON(w, map[string]any{"results": out})
 }
 
 // events streams the version of home: once on connect, then on each change.
