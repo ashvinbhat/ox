@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="/static/chat.css">
 <script src="/static/chat.js" defer></script>
 </head>
-<body class="chat-page" data-chat="{{.ID}}" data-state="{{.State}}">
+<body class="chat-page" data-chat="{{.ID}}" data-state="{{.State}}"{{with .Thread}} data-thread="{{$.ThreadID}}" data-busy="{{if .Busy}}1{{end}}" data-all="{{if .All}}1{{end}}"{{end}}>
 <div class="page chat-shell">
 <header class="top">
 <a class="logo" href="/" aria-label="Back to home">{{template "mark"}}</a>
@@ -22,7 +22,7 @@
 <span class="chip grey">chat</span>
 <span class="head-actions">
 <a class="btn soft sm" href="/">Back to home</a>
-<button type="button" class="btn soft sm when-open" data-action="close">Close chat</button>
+<button type="button" class="btn soft sm when-open when-chat" data-action="close">Close chat</button>
 </span>
 </header>
 <main class="card chat" id="chat">
@@ -31,16 +31,34 @@
 <span class="chip {{$.AskTone}}">{{.Kind}}</span><span class="about-text">{{.Text}}</span>{{with .Where}}<span class="where">{{.}}</span>{{end}}
 </section>
 {{- end}}
+{{- with .Thread}}{{with .Pin}}
+<section class="pin" id="pin" data-id="{{.ID}}" aria-label="Waiting on you">
+<div class="pin-head"><span class="chip {{.Tone}}">{{.Kind}}</span><b class="pin-text">{{.Text}}</b></div>
+{{- with .Quote}}<blockquote class="quote">{{.}}</blockquote>{{end}}
+<div class="actions small"><span class="pin-hint">Reply below to answer.</span>
+{{- range .Actions}}{{if .Do}}<button type="button" class="btn act" data-pin="{{.Do}}"{{if .Why}} data-why=""{{end}}>{{.Label}}</button>{{end}}{{end -}}
+</div>
+</section>
+{{- end}}{{end}}
 <div id="thread" class="thread" aria-live="polite">
+{{- with .Thread}}
+{{- if .Earlier}}<a class="earlier" href="?all=1">Show {{.Earlier}} earlier</a>{{end}}
+{{- range .History}}{{template "hturn" .}}{{end}}
+{{- end}}
 {{- range .Blocks}}{{template "block" .}}{{end}}
 </div>
 <p class="hello when-empty">Ask Drover anything. It works in the ox checkout with your settings, memory and skills, and asks here before anything your settings don't allow.</p>
 <div class="closed when-closed"><span>This chat is closed.</span><button type="button" class="btn soft sm" data-action="reopen">Reopen</button><a class="btn soft sm" href="/">Back to home</a></div>
+{{- with .Thread}}
+<p class="held" id="held"{{if not .Queued}} hidden{{end}}><span>Your reply goes when it finishes: <q id="held-text">{{.Queued}}</q></span><button type="button" class="btn soft sm" data-action="unqueue">Take it back</button></p>
+<p class="busy-note">It's still working on its last message. You can write now; your reply goes when it finishes.</p>
+{{- end}}
 <p class="say-error" id="say-error" role="alert" hidden></p>
 <form id="say" class="say" autocomplete="off">
 <label for="say-box" class="sr">Talk to Drover</label>
-<textarea id="say-box" rows="1" placeholder="Ask anything">{{.Draft}}</textarea>
+<textarea id="say-box" rows="1" placeholder="{{if .Thread}}Reply{{else}}Ask anything{{end}}">{{.Draft}}</textarea>
 <button type="button" class="stop when-busy" data-action="stop">Stop</button>
+<button type="submit" class="later">Reply when it stops</button>
 <button type="submit" class="send" aria-label="Send"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 L9 4"/><path d="M4.5 8.5 L9 4 L13.5 8.5"/></svg></button>
 </form>
 </main>
@@ -96,4 +114,37 @@
 <div class="actions"><button type="button" class="btn primary" data-action="allow" data-card="{{.ID}}">Allow once</button><button type="button" class="btn soft" data-action="deny" data-card="{{.ID}}">Deny</button></div>
 </section>
 {{- end}}
+{{- end}}
+
+
+{{define "hturn" -}}
+<div class="hturn" id="{{.ID}}">
+{{- if eq .From "you"}}
+<div class="msg you">{{if .Text}}<p class="bubble">{{.Text}}</p>{{end}}{{if .Images}}<span class="you-about">{{if eq .Images 1}}An image{{else}}{{.Images}} images{{end}} attached</span>{{end}}</div>
+{{- else if eq .From "brief"}}
+<details class="note"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>The brief it started with</summary><div class="md">{{md .Text}}</div></details>
+{{- else if eq .From "message"}}
+<details class="note"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>A message from {{if .Who}}{{.Who}}{{else}}another chat{{end}}</summary><div class="md">{{md .Text}}</div></details>
+{{- end}}
+{{- range .Reports}}
+<section class="report"><div class="report-head"><span class="chip sky">Report</span><b>{{.Title}}</b>{{with .URL}}<a class="btn soft sm" href="{{href .}}">Open</a>{{end}}</div><div class="md">{{md .Text}}</div></section>
+{{- end}}
+{{- if or .Fold .Final .Working .Stopped}}
+<div class="msg drover"><span class="avatar" aria-label="Drover">{{template "mark"}}</span><div class="turn">
+{{- if .Fold}}
+<details class="tools" data-key="{{.ID}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Fold}}</span>{{if .Working}}<span class="spin" aria-label="running"></span>{{end}}</summary>
+<ul class="calls">
+{{- range .Steps}}
+{{- if .Tool}}<li class="call"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}</div></li>
+{{- else}}<li class="step-text">{{.Text}}</li>{{end}}
+{{- end}}
+</ul>
+</details>
+{{- end}}
+{{- if .Final}}<div class="md">{{md .Final}}</div>{{end}}
+{{- if .Stopped}}<p class="end">You stopped this turn.</p>{{end}}
+{{- if .Working}}<p class="working"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Working</p>{{end -}}
+</div></div>
+{{- end}}
+</div>
 {{- end}}

@@ -613,3 +613,111 @@ func lastTurnText(blocks []Block) string {
 	}
 	return b.String()
 }
+
+// sampleThread is a desktop thread for a chat to continue.
+func sampleThread(t *testing.T) ThreadRef {
+	return ThreadRef{ID: "local_t1", Title: "Journal since flag", Session: "11111111-2222-4333-8444-555555555555", Dir: t.TempDir(), Model: "claude-opus-5-5", Effort: "high"}
+}
+
+// The first reply forks the thread's session, in the thread's folder with
+// its model; later turns resume the fork, never the thread's own session.
+func TestContinueForksTheThread(t *testing.T) {
+	r := newRig(t)
+	ref := sampleThread(t)
+	meta, err := r.m.Continue(ref, "hello", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	args := r.spawns()[0]
+	if flagValue(args, "--resume") != ref.Session || !slices.Contains(args, "--fork-session") || slices.Contains(args, "--session-id") {
+		t.Fatalf("the first turn didn't fork the thread: %v", args)
+	}
+	if flagValue(args, "--model") != "claude-opus-5-5" || flagValue(args, "--effort") != "high" {
+		t.Errorf("the fork runs without the thread's model and effort: %v", args)
+	}
+	pwd, _ := os.ReadFile(filepath.Join(r.out, "pwd"))
+	if got, _ := filepath.EvalSymlinks(strings.TrimSpace(string(pwd))); got != mustReal(t, ref.Dir) {
+		t.Errorf("the fork ran in %s, want the thread's folder %s", got, ref.Dir)
+	}
+	got, _ := r.store.Get(meta.ID)
+	if !got.Started || got.Session != "f0f0f0f0-2222-4333-8444-555555555555" || got.Thread != "local_t1" || got.Fork != ref.Session || got.Title != "Journal since flag" {
+		t.Fatalf("after the fork, the chat = %+v", got)
+	}
+
+	// A second reply goes to the same chat; after a restart it resumes the
+	// fork.
+	again, err := r.m.Continue(ref, "hello", false)
+	if err != nil || again.ID != meta.ID {
+		t.Fatalf("a second reply made chat %s (%v), want %s", again.ID, err, meta.ID)
+	}
+	r.waitState(meta.ID, StateYours)
+	r.restart()
+	if _, err := r.m.Continue(ref, "hello", false); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	spawns := r.spawns()
+	if len(spawns) != 2 {
+		t.Fatalf("spawns = %d, want 2", len(spawns))
+	}
+	for _, a := range spawns {
+		if flagValue(a, "--resume") == ref.Session && !slices.Contains(a, "--fork-session") {
+			t.Errorf("the thread's own session was resumed without a fork: %v", a)
+		}
+	}
+	if chats, _ := r.store.List(); len(chats) != 1 {
+		t.Errorf("chats = %d, want one per thread", len(chats))
+	}
+}
+
+// Claude is never started on a thread's own session without the fork.
+func TestCheckForkRefusesTheThreadsOwnSession(t *testing.T) {
+	m := Meta{Session: "s", Fork: "11111111-2222-4333-8444-555555555555", Thread: "local_t1"}
+	if err := checkFork(m, Args(m, "/x/mcp.json")); err != nil {
+		t.Fatalf("checkFork(Args) = %v", err)
+	}
+	started := m
+	started.Started, started.Session = true, m.Fork
+	if a := Args(started, "/x/mcp.json"); !slices.Contains(a, "--fork-session") {
+		t.Errorf("a chat that holds the thread's own session resumes it unforked: %v", a)
+	}
+	bad := []string{"-p", "--resume", m.Fork}
+	if checkFork(m, bad) == nil {
+		t.Errorf("checkFork(%v) passed", bad)
+	}
+	if checkFork(Meta{Session: "s"}, []string{"--resume", "s"}) != nil {
+		t.Error("a chat of ox's own is held to the fork rule")
+	}
+}
+
+// A reply held for a thread mid-turn starts nothing until it's sent.
+func TestQueuedReplyWaitsUntilSent(t *testing.T) {
+	r := newRig(t)
+	ref := sampleThread(t)
+	meta, err := r.m.Continue(ref, "first", true)
+	if err != nil || meta.Queued != "first" {
+		t.Fatalf("queue: %+v, %v", meta, err)
+	}
+	meta, _ = r.m.Continue(ref, "second", true)
+	if meta.Queued != "first\n\nsecond" {
+		t.Errorf("queued = %q", meta.Queued)
+	}
+	if len(r.spawns()) != 0 {
+		t.Fatal("a held reply started claude")
+	}
+	if err := r.m.Unqueue(meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.store.Get(meta.ID); got.Queued != "" || got.Draft != "first\n\nsecond" {
+		t.Errorf("taken back: %+v", got)
+	}
+	_, _ = r.m.Continue(ref, "hello", true)
+	if err := r.m.SendQueued(meta.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	if got, _ := r.store.Get(meta.ID); got.Queued != "" || !slices.Contains(r.spawns()[0], "--fork-session") {
+		t.Errorf("sent: %+v %v", got, r.spawns())
+	}
+}

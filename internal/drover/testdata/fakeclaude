@@ -11,7 +11,7 @@
 #   authfail replays $FAKE_AUTH (Claude Code signed out)
 #   wake     answers, then starts a turn of its own, as a background task does
 # A --resume of a session it never made fails like Claude does when
-# $FAKE_LOST is set.
+# $FAKE_LOST is set. With --fork-session it answers as a new session.
 out=${FAKE_OUT:?}
 printf '%s\n' "$@" > "$out/args-$$"
 env > "$out/env-$$"
@@ -26,6 +26,10 @@ for a in "$@"; do
   esac
   prev=$a
 done
+# --fork-session: a new session, named after the one it copies.
+case " $* " in
+  *" --fork-session "*) session="f0f0f0f0-${session#*-}" ;;
+esac
 case " $* " in
   *" --resume "*)
     if [ -n "$FAKE_LOST" ]; then

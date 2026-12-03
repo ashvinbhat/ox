@@ -32,7 +32,7 @@ type Inputs struct {
 	Stops    []stops.Stop
 	Problems []string // ox's background jobs that keep failing
 	Chats    []drover.Summary
-	Drover   bool // chats run here: each ask offers Talk to Drover
+	Drover   bool // chats run here: an ask with no conversation opens a new one
 }
 
 // Thread is a desktop thread as home sees it.
@@ -93,8 +93,8 @@ type Line struct {
 }
 
 // Action is one thing he can do from home: follow a link (a GitHub page in
-// a new tab, the thread in the desktop app, or a Drover chat), post Do to
-// the server, or start a Drover chat about the ask Talk names.
+// a new tab, or a chat in ox), post Do to the server, or start a Drover chat
+// about the ask Talk names.
 type Action struct {
 	Label  string `json:"label"`
 	URL    string `json:"url,omitempty"`
@@ -147,7 +147,8 @@ const statusMax = 120
 // Chats sit in the same sections by whose move it is: a permission card
 // first of all (Drover's turn waits on it), a chat waiting on his reply
 // after the asks, a chat at work with the running threads, and a closed one
-// in Done today.
+// in Done today. A desktop thread he continued in ox shows only as its
+// chat: its ask, its running row and its Done row all give way.
 func BuildHome(in Inputs, now time.Time) Home {
 	ix := index(in)
 	var h Home
@@ -155,24 +156,25 @@ func BuildHome(in Inputs, now time.Time) Home {
 	var working []Running
 	var closed []Done
 	for _, c := range in.Chats {
-		switch c.State {
-		case drover.StatePermit:
+		switch {
+		case c.Queued != "":
+			working = append(working, Running{ID: chatPrefix + c.ID, Title: c.Title, Status: "Your reply goes when it finishes", Actions: openChat(c.Meta)})
+		case c.State == drover.StatePermit:
 			cards = append(cards, chatItem(c, now))
-		case drover.StateYours:
+		case c.State == drover.StateYours:
 			replies = append(replies, chatItem(c, now))
-		case drover.StateWorking:
-			working = append(working, Running{ID: chatPrefix + c.ID, Title: c.Title, Status: clip(c.Status, statusMax), Actions: openChat(c.ID)})
-		case drover.StateClosed:
-			closed = append(closed, Done{ID: chatPrefix + c.ID, Title: c.Title, Status: "chat closed", Actions: openChat(c.ID)})
+		case c.State == drover.StateWorking:
+			working = append(working, Running{ID: chatPrefix + c.ID, Title: c.Title, Status: clip(c.Status, statusMax), Actions: openChat(c.Meta)})
+		case c.State == drover.StateClosed:
+			closed = append(closed, Done{ID: chatPrefix + c.ID, Title: c.Title, Status: "chat closed", Actions: openChat(c.Meta)})
 		}
 	}
 	items := cards
 	for _, a := range in.Queue.Waiting {
-		it := ix.item(a, now)
-		if in.Drover {
-			it.Actions = append(it.Actions, Action{Label: labelTalk, Talk: it.ID})
+		if ix.forked[a.Thread] {
+			continue
 		}
-		items = append(items, it)
+		items = append(items, ix.item(a, now))
 	}
 	items = append(items, replies...)
 	for i, it := range items {
@@ -182,8 +184,9 @@ func BuildHome(in Inputs, now time.Time) Home {
 		}
 		h.Also = append(h.Also, it)
 	}
-	h.Running = append(working, running(in.Threads)...)
-	h.Done = append(append(ix.resolved(in.Queue.Resolved), closed...), doneToday(in.Threads, now)...)
+	threads := ix.unforked(in.Threads)
+	h.Running = append(working, running(threads)...)
+	h.Done = append(append(ix.resolved(in.Queue.Resolved), closed...), doneToday(threads, now)...)
 	var names []string
 	for _, d := range h.Done {
 		names = append(names, d.Title)
@@ -199,10 +202,18 @@ type lookup struct {
 	named   map[string]asks.PRStatus
 	reviews map[string]Review
 	threads map[string]Thread
+	forked  map[string]bool // threads continued as chats
+	drover  bool
 }
 
 func index(in Inputs) lookup {
-	ix := lookup{stops: in.Stops, prs: map[string]asks.PR{}, named: in.Named, reviews: map[string]Review{}, threads: map[string]Thread{}}
+	ix := lookup{stops: in.Stops, prs: map[string]asks.PR{}, named: in.Named, reviews: map[string]Review{}, threads: map[string]Thread{},
+		forked: map[string]bool{}, drover: in.Drover}
+	for _, c := range in.Chats {
+		if c.Thread != "" {
+			ix.forked[c.Thread] = true
+		}
+	}
 	for _, p := range in.PRs {
 		ix.prs[p.Ref()] = p
 	}
@@ -215,9 +226,21 @@ func index(in Inputs) lookup {
 	return ix
 }
 
+// unforked leaves out the threads he continued as chats: the chat stands in
+// for each.
+func (ix lookup) unforked(threads []Thread) []Thread {
+	var out []Thread
+	for _, t := range threads {
+		if !ix.forked[t.ID] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // chatItem is a chat waiting on him: a permission card, or his reply.
 func chatItem(c drover.Summary, now time.Time) Item {
-	it := Item{ID: chatPrefix + c.ID, Waited: waited(now.Sub(c.Updated)), Actions: openChat(c.ID)}
+	it := Item{ID: chatPrefix + c.ID, Waited: waited(now.Sub(c.Updated)), Actions: openChat(c.Meta)}
 	switch {
 	case c.State == drover.StatePermit:
 		it.Kind, it.Tone, it.Text, it.Where = "Allow", tonePeach, sentence(c.Card), c.Title
@@ -240,9 +263,13 @@ const chatPrefix = "chat:"
 // chatPath is a Drover chat's page on this server.
 var chatPath = regexp.MustCompile(`^/chats/[a-z0-9-]{1,64}$`)
 
-// openChat opens a chat's page: every chat row's one action.
-func openChat(id string) []Action {
-	return []Action{{Label: labelChat, URL: "/chats/" + id}}
+// openChat opens a chat's page, or the thread's page for a chat that
+// continues one: every chat row's one action.
+func openChat(m drover.Meta) []Action {
+	if u := threadURL(m.Thread); u != "" {
+		return []Action{{Label: labelOpen, URL: u}}
+	}
+	return []Action{{Label: labelOpen, URL: "/chats/" + m.ID}}
 }
 
 func (ix lookup) item(a asks.Ask, now time.Time) Item {
@@ -350,37 +377,30 @@ func prState(p asks.PR) string {
 	return strings.Join(parts, ", ")
 }
 
-// Action labels.
+// Action labels. Open is every item's main action: the conversation it
+// comes from, or a new Drover chat about it.
 const (
-	labelThread  = "Open thread"
+	labelOpen    = "Open"
 	labelGitHub  = "Open on GitHub"
-	labelChat    = "Open chat"
-	labelTalk    = "Talk to Drover"
 	labelSnooze  = "Snooze for a day"
 	labelNotNeed = "Not needed"
 	labelClear   = "Clear"
 )
 
-// actions is what he can do about an ask, the main one first: open its
-// thread or PR, or put it away for a day or for good.
+// actions is what he can do about an ask, the main one first: Open, then
+// its PR, or put it away for a day or for good.
 func (ix lookup) actions(a asks.Ask, it Item) []Action {
-	var acts []Action
+	acts := ix.open(a.Thread, it.ID)
 	snooze := Action{Label: labelSnooze, Do: asks.DoSnooze}
 	drop := Action{Label: labelNotNeed, Do: asks.DoDrop, Why: true}
 	switch a.Kind {
 	case asks.KindQuestion:
-		if u := threadURL(a.Thread); u != "" {
-			acts = append(acts, Action{Label: labelThread, URL: u})
-		}
 		acts = append(acts, drop, snooze)
 	case asks.KindReview:
 		acts = append(acts, gitHub(it.Link)...)
 		acts = append(acts, snooze, drop)
 	case asks.KindMerge, asks.KindFix:
 		acts = append(acts, gitHub(it.Link)...)
-		if u := threadURL(a.Thread); u != "" {
-			acts = append(acts, Action{Label: labelThread, URL: u})
-		}
 		if len(acts) == 0 {
 			acts = append(acts, snooze)
 		}
@@ -388,6 +408,19 @@ func (ix lookup) actions(a asks.Ask, it Item) []Action {
 		acts = append(acts, snooze)
 	}
 	return acts
+}
+
+// open is an ask's Open: the conversation it comes from, or, for one with
+// none (a review, the memory check, a PR to merge), a new Drover chat about
+// it while chats run here.
+func (ix lookup) open(thread, id string) []Action {
+	if u := threadURL(thread); u != "" {
+		return []Action{{Label: labelOpen, URL: u}}
+	}
+	if ix.drover {
+		return []Action{{Label: labelOpen, Talk: id}}
+	}
+	return nil
 }
 
 func gitHub(url string) []Action {
@@ -401,7 +434,7 @@ func gitHub(url string) []Action {
 func threadActions(t Thread) []Action {
 	var acts []Action
 	if u := threadURL(t.ID); u != "" {
-		acts = append(acts, Action{Label: labelThread, URL: u})
+		acts = append(acts, Action{Label: labelOpen, URL: u})
 	}
 	for _, p := range t.PRs {
 		if isWeb(p.URL) {
@@ -416,13 +449,16 @@ func threadActions(t Thread) []Action {
 func (ix lookup) resolved(settled []asks.Ask) []Done {
 	var out []Done
 	for _, a := range settled {
+		if ix.forked[a.Thread] {
+			continue
+		}
 		title := a.Where
 		if title == "" {
 			title = sentence(a.What)
 		}
 		var acts []Action
 		if u := threadURL(a.Thread); u != "" {
-			acts = append(acts, Action{Label: labelThread, URL: u})
+			acts = append(acts, Action{Label: labelOpen, URL: u})
 		}
 		refs := asks.NamedPRs(a.What)
 		if a.Kind == asks.KindReview {
@@ -575,28 +611,28 @@ func repoOf(ref string) string {
 // isWeb keeps links to https pages; a thread id or anything else isn't one.
 func isWeb(u string) bool { return strings.HasPrefix(u, "https://") }
 
-// threadID is a desktop thread's id, the only form the app's deep link takes.
+// threadID is a desktop thread's id.
 var threadID = regexp.MustCompile(`^local_[A-Za-z0-9-]{1,64}$`)
 
-// threadPrefix opens a thread in the Claude desktop app. The app checks the
-// id against threadID and opens it if it isn't archived.
-const threadPrefix = "claude://code/continue?session="
+// threadPath is where a desktop thread opens: its page in ox.
+const threadPath = "/thread/"
 
-// threadURL is the deep link that opens a thread in the desktop app, or ""
-// for anything that isn't a thread id.
+// threadURL is a desktop thread's page in ox, or "" for anything that isn't
+// a thread id. Every link to a thread goes through it: nothing in ox sends
+// him to the desktop app.
 func threadURL(id string) string {
 	if !threadID.MatchString(id) {
 		return ""
 	}
-	return threadPrefix + id
+	return threadPath + id
 }
 
-// isLink says whether a URL is one home links to: an https page, a
-// thread's deep link or a chat's page.
+// isLink says whether a URL is one home links to: an https page, or a
+// chat's or a thread's page on this server.
 func isLink(u string) bool {
 	if isWeb(u) || chatPath.MatchString(u) {
 		return true
 	}
-	id, ok := strings.CutPrefix(u, threadPrefix)
+	id, ok := strings.CutPrefix(u, threadPath)
 	return ok && threadID.MatchString(id)
 }

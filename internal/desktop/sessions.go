@@ -94,6 +94,8 @@ type Session struct {
 	WrapUp       *WrapUp         `json:"turnWrapUp"`
 	Interrupted  json.RawMessage `json:"interruptedAwaitingPerson"`
 	SpawnedFrom  *Spawn          `json:"spawnedFrom"`
+	Model        string          `json:"model"`
+	Effort       string          `json:"effort"`
 }
 
 // DefaultDir is where the desktop app keeps thread state on macOS.

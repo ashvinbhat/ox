@@ -508,17 +508,77 @@
   from: "if !offers(s.shown(now), req.ID, req.Do) {"
   to: "if false && !offers(s.shown(now), req.ID, req.Do) {"
 
-- why: home links into the desktop app only with a thread id
+- why: home links to a thread's page only with a thread id
   file: internal/web/home.go
   from: "return ok && threadID.MatchString(id)"
   to: "return ok && id != \"\""
 
 - why: no dead ends, every chat on home opens its chat
   file: internal/web/home.go
-  from: "return []Action{{Label: labelChat, URL: \"/chats/\" + id}}"
+  from: "return []Action{{Label: labelOpen, URL: \"/chats/\" + m.ID}}"
   to: "return nil"
 
-- why: every ask on home offers Talk to Drover while chats run
+- why: an ask with no conversation of its own opens a new Drover chat while chats run
   file: internal/web/home.go
-  from: "if in.Drover {"
+  from: "if ix.drover {"
   to: "if false {"
+
+- why: no page ox serves links into the desktop app; a thread opens in ox
+  file: internal/web/home.go
+  from: "return threadPath + id"
+  to: "return \"claude://code/continue?session=\" + id"
+
+- why: continuing a desktop thread always forks its session
+  file: internal/drover/args.go
+  from: "return append(args, \"--resume\", m.Fork, \"--fork-session\")"
+  to: "return append(args, \"--resume\", m.Fork)"
+
+- why: claude won't start on a desktop thread's own session without the fork
+  file: internal/drover/args.go
+  from: "if resumes && !slices.Contains(args, \"--fork-session\") {"
+  to: "if _, _ = resumes, slices.Contains[[]string]; false {"
+
+- why: a chat that holds the thread's own session forks it again, never resumes it
+  file: internal/drover/args.go
+  from: "case m.Started && m.Session != m.Fork:"
+  to: "case m.Started:"
+
+- why: a thread continued in ox and its chat are never both on home (asks)
+  file: internal/web/home.go
+  from: "\t\tif ix.forked[a.Thread] {\n\t\t\tcontinue\n\t\t}\n\t\titems = append(items, ix.item(a, now))"
+  to: "\t\titems = append(items, ix.item(a, now))"
+
+- why: a thread continued in ox and its chat are never both on home (running and done)
+  file: internal/web/home.go
+  from: "if !ix.forked[t.ID] {"
+  to: "if true {"
+
+- why: a thread continued in ox and its chat are never both on home (resolved)
+  file: internal/web/home.go
+  from: "\t\tif ix.forked[a.Thread] {\n\t\t\tcontinue\n\t\t}\n\t\ttitle := a.Where"
+  to: "\t\ttitle := a.Where"
+
+- why: a reply to a thread mid-turn is refused unless he asks it to wait
+  file: internal/web/thread.go
+  from: "if td.Busy && !in.Queue {"
+  to: "if false {"
+
+- why: a held reply waits until its thread's turn ends
+  file: internal/web/thread.go
+  from: "\t\tif td.Busy {\n\t\t\tcontinue\n\t\t}"
+  to: "\t\t_ = td"
+
+- why: a thread's page never shows harness noise
+  file: internal/drover/history.go
+  from: "\ts = noiseBlock.ReplaceAllString(s, \"\")"
+  to: "\t_ = noiseBlock"
+
+- why: a thread's page leaves out side chains (helpers' own turns)
+  file: internal/drover/history.go
+  from: "if json.Unmarshal(line, &e) != nil || e.Side {"
+  to: "if json.Unmarshal(line, &e) != nil {"
+
+- why: a sub-thread's report shows whole, read from the sub-thread
+  file: internal/web/thread.go
+  from: "\t\tv.Text = turns[i].Final\n"
+  to: "\t\t_ = turns[i].Final\n"

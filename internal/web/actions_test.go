@@ -51,7 +51,7 @@ func element(body string, start int, tag string) string {
 
 var (
 	navTag = regexp.MustCompile(`<(article|li) [^>]*class="[^"]*\bnav\b[^"]*"[^>]*>`)
-	action = regexp.MustCompile(`<(a|button)\b[^>]*class="btn act main"[^>]*(href="(https://|claude://code/continue\?session=local_|/chats/[a-z0-9-])[^"]+"|data-act="(snooze|drop)")`)
+	action = regexp.MustCompile(`<(a|button)\b[^>]*class="btn act main"[^>]*(href="(https://|/thread/local_|/chats/[a-z0-9-])[^"]+"|data-act="(snooze|drop)"|data-talk="[^"]+")`)
 )
 
 // No dead ends: every card and row on home has an action, the main one
@@ -119,23 +119,48 @@ func TestActionsByKind(t *testing.T) {
 		got[d.ID] = labels(d.Actions)
 	}
 	want := map[string]string{
-		"question:local_send": "Open thread, Not needed, Snooze for a day",
-		"question:local_call": "Open thread, Not needed, Snooze for a day",
+		"question:local_send": "Open, Not needed, Snooze for a day",
+		"question:local_call": "Open, Not needed, Snooze for a day",
 		"review:backend#7155": "Open on GitHub, Snooze for a day, Not needed",
-		"merge:ox#61":         "Open on GitHub, Open thread",
+		"merge:ox#61":         "Open, Open on GitHub",
 		"memory":              "Snooze for a day",
 		"recap":               "Snooze for a day",
-		"run:local_work":      "Open thread",
-		"run:local_stuck":     "Open thread",
-		"done:local_done":     "Open thread",
-		"question:local_960":  "Open thread, api-automation#960, Clear",
-		"question:local_old":  "Open thread, Not needed, Snooze for a day",
-		"done:local_review":   "Open thread",
-		"run:local_new":       "Open thread",
+		"run:local_work":      "Open",
+		"run:local_stuck":     "Open",
+		"done:local_done":     "Open",
+		"question:local_960":  "Open, api-automation#960, Clear",
+		"question:local_old":  "Open, Not needed, Snooze for a day",
+		"done:local_review":   "Open",
+		"run:local_new":       "Open",
 	}
 	for id, w := range want {
 		if got[id] != w {
 			t.Errorf("%s actions = %q, want %q", id, got[id], w)
+		}
+	}
+
+	// With chats running, an ask with no conversation of its own opens a
+	// new chat about it; an ask from a thread still opens the thread.
+	in := withResolved()
+	in.Drover = true
+	h = BuildHome(in, now)
+	talk := map[string]bool{}
+	for _, it := range append(h.Also, *h.Top) {
+		got[it.ID] = labels(it.Actions)
+		talk[it.ID] = it.Actions[0].Talk == it.ID
+	}
+	for id, w := range map[string]string{
+		"review:backend#7155": "Open, Open on GitHub, Snooze for a day, Not needed",
+		"memory":              "Open, Snooze for a day",
+		"recap":               "Open, Snooze for a day",
+		"question:local_send": "Open, Not needed, Snooze for a day",
+		"merge:ox#61":         "Open, Open on GitHub",
+	} {
+		if got[id] != w {
+			t.Errorf("with chats, %s actions = %q, want %q", id, got[id], w)
+		}
+		if wantTalk := !strings.HasPrefix(id, "question:") && id != "merge:ox#61"; talk[id] != wantTalk {
+			t.Errorf("with chats, %s opens a new chat = %v, want %v", id, talk[id], wantTalk)
 		}
 	}
 }
@@ -162,20 +187,22 @@ func TestResolvedAskShowsInDoneToday(t *testing.T) {
 func TestThreadLinksReachThePage(t *testing.T) {
 	s, _ := newServer(withResolved())
 	body := get(t, s.Handler(), "/").Body.String()
-	if !strings.Contains(body, `<a class="btn act main" href="claude://code/continue?session=local_send">Open thread</a>`) {
-		t.Error("the top card's thread link isn't on the page")
+	if !strings.Contains(body, `<a class="btn act main" href="/thread/local_send">Open</a>`) {
+		t.Error("the top card's link to its thread isn't on the page")
 	}
 	if strings.Contains(body, "ZgotmplZ") || strings.Contains(body, `href="#"`) {
 		t.Error("a link was blanked")
 	}
 	for u, want := range map[string]bool{
-		"claude://code/continue?session=local_abc-1":      true,
-		"https://github.com/CBX1/backend/pull/1":          true,
-		"claude://code/continue?session=local_x&folder=/": false,
-		"claude://code/continue?session=last":             false,
-		"claude://code/new?q=rm":                          false,
-		"javascript:alert(1)":                             false,
-		"http://github.com/CBX1/backend/pull/1":           false,
+		"/thread/local_abc-1":                        true,
+		"/chats/20261202-101500-abc123":              true,
+		"https://github.com/CBX1/backend/pull/1":     true,
+		"/thread/local_x/../../act":                  false,
+		"/thread/last":                               false,
+		"claude://code/continue?session=local_abc-1": false,
+		"claude://code/new?q=rm":                     false,
+		"javascript:alert(1)":                        false,
+		"http://github.com/CBX1/backend/pull/1":      false,
 	} {
 		if got := href(u) != "#"; got != want {
 			t.Errorf("href(%q) passes = %v, want %v", u, got, want)

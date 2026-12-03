@@ -9,6 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -57,6 +60,7 @@ type Manager struct {
 	closing bool
 
 	sendMu sync.Mutex // one message at a time: the busy check and the send
+	forkMu sync.Mutex // one chat per desktop thread
 }
 
 type proc struct {
@@ -121,6 +125,95 @@ func (m *Manager) Open(ask Ask, draft string) (Meta, error) {
 		m.changed(meta.ID)
 	}
 	return meta, err
+}
+
+// ThreadRef is a desktop thread a chat continues: its id (local_…), title,
+// Claude session, folder, model and effort.
+type ThreadRef struct {
+	ID, Title, Session, Dir, Model, Effort string
+}
+
+var (
+	threadRef = regexp.MustCompile(`^local_[A-Za-z0-9-]{1,64}$`)
+	modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$`)
+	efforts   = []string{"low", "medium", "high", "xhigh", "max"}
+)
+
+// Continue sends his message to the chat that continues a desktop thread,
+// making the chat on his first reply. queue holds the reply until
+// SendQueued, for a thread still in the middle of a turn.
+func (m *Manager) Continue(t ThreadRef, text string, queue bool) (Meta, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return Meta{}, errors.New("the message is empty")
+	}
+	if !threadRef.MatchString(t.ID) || !sessionID.MatchString(t.Session) {
+		return Meta{}, fmt.Errorf("can't continue %q: it has no Claude session yet", t.ID)
+	}
+	m.forkMu.Lock()
+	meta, ok := m.cfg.Store.ForThread(t.ID)
+	if !ok {
+		var err error
+		meta, err = m.cfg.Store.Create(clipRunes(firstLine(t.Title), 70), nil, "", m.cfg.Now())
+		if err == nil {
+			meta, err = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) {
+				c.Thread, c.Fork, c.Dir = t.ID, t.Session, t.Dir
+				if modelName.MatchString(t.Model) {
+					c.Model = t.Model
+				}
+				if slices.Contains(efforts, t.Effort) {
+					c.Effort = t.Effort
+				}
+			})
+		}
+		if err != nil {
+			m.forkMu.Unlock()
+			return Meta{}, err
+		}
+	}
+	m.forkMu.Unlock()
+	if queue {
+		meta, err := m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) {
+			if c.Queued != "" {
+				text = c.Queued + "\n\n" + text
+			}
+			c.Queued, c.Draft = text, ""
+		})
+		m.changed(meta.ID)
+		return meta, err
+	}
+	return meta, m.Send(meta.ID, text)
+}
+
+// SendQueued sends the reply a chat held for its thread's turn to end.
+func (m *Manager) SendQueued(id string) error {
+	meta, err := m.cfg.Store.Get(id)
+	if err != nil || meta.Queued == "" {
+		return err
+	}
+	if _, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) { c.Queued = "" }); err != nil {
+		return err
+	}
+	return m.Send(id, meta.Queued)
+}
+
+// Unqueue takes back a held reply: it goes back in the input box.
+func (m *Manager) Unqueue(id string) error {
+	_, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) {
+		if c.Queued != "" {
+			c.Draft, c.Queued = c.Queued, ""
+		}
+	})
+	m.changed(id)
+	return err
+}
+
+func isDir(p string) bool {
+	if p == "" || !filepath.IsAbs(p) {
+		return false
+	}
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 // Send writes his message to the chat's claude, starting it if it isn't up.
@@ -242,6 +335,9 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	if err := checkArgs(args); err != nil {
 		return nil, err
 	}
+	if err := checkFork(meta, args); err != nil {
+		return nil, err
+	}
 	stderr, err := os.OpenFile(m.cfg.Store.Path(meta.ID, "stderr.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -249,6 +345,12 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	p := &proc{chat: meta.ID, token: token, exited: make(chan struct{}), spawned: m.cfg.Now(), errTail: &tail{max: 2048}}
 	cmd := exec.Command(m.cfg.Bin, args...)
 	cmd.Dir = m.cfg.Dir
+	if isDir(meta.Dir) {
+		// A desktop thread's chat works where the thread did. Once its
+		// worktree is gone it works in Drover's folder: Claude finds the
+		// session from any folder.
+		cmd.Dir = meta.Dir
+	}
 	// No Anthropic key or token, and none of a desktop thread's Claude
 	// variables: Drover runs on the CLI's own login only.
 	cmd.Env = crew.CleanEnv(m.cfg.Env, nil)

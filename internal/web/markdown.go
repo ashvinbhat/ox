@@ -98,7 +98,7 @@ var (
 	tableRule = regexp.MustCompile(`^\|[\s:|-]+\|$`)
 	codeSpan  = regexp.MustCompile("`([^`\n]+)`")
 	bold      = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
-	link      = regexp.MustCompile(`\[([^\]\n]+)\]\((https://[^\s)]+)\)`)
+	link      = regexp.MustCompile(`\[([^\]\n]+)\]\((https://[^\s)]+|#local_[A-Za-z0-9-]{1,64})\)`)
 	bareURL   = regexp.MustCompile(`(^|[\s(])(https://[^\s<)]+[^\s<).,;:!?'"])`)
 )
 
@@ -114,7 +114,12 @@ func inline(s string) string {
 	var links []string
 	s = link.ReplaceAllStringFunc(s, func(m string) string {
 		sm := link.FindStringSubmatch(m)
-		links = append(links, `<a href="`+html.EscapeString(sm[2])+`" target="_blank" rel="noopener noreferrer">`+html.EscapeString(sm[1])+`</a>`)
+		if u := threadURL(strings.TrimPrefix(sm[2], "#")); u != "" {
+			// A link to a desktop thread, as threads write them: its page here.
+			links = append(links, `<a href="`+u+`">`+html.EscapeString(sm[1])+`</a>`)
+		} else {
+			links = append(links, `<a href="`+html.EscapeString(sm[2])+`" target="_blank" rel="noopener noreferrer">`+html.EscapeString(sm[1])+`</a>`)
+		}
 		return "\x01" + string(rune('a'+len(links)-1)) + "\x01"
 	})
 	s = html.EscapeString(s)
