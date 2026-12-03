@@ -62,9 +62,11 @@ It sits here so threads that aren't about ox don't load it.
 - `ox opencode [dir]` — opencode with ox provider keys wired in
 - `ox serve [--allow-remote]` — home in a browser, the your-move queue, on
   127.0.0.1:7400 (`OX_ADDR`); pages update over SSE; every item has an
-  action (open its thread, PR or chat, snooze, not needed, undo) via
-  `POST /act`. Drover chats run there: `/chats/new`, `/chats/<id>`, Talk to
-  Drover on each ask, in `OX_DROVER_DIR` or the folder ox serve starts in
+  action (Open its conversation or a new chat, its PR, snooze, not needed,
+  undo) via `POST /act`. Desktop threads open and continue at
+  `/thread/<id>`. Drover chats run there: `/chats/new`, `/chats/<id>`, Open
+  on an ask with no conversation, in `OX_DROVER_DIR` or the folder ox serve
+  starts in
 - `ox crew run --agent claude|gemini|opencode --repo <path> --brief <file>`,
   `ox crew list`, `ox crew show <id> [--events]` — the next ox's first
   engine piece: one headless crew member works from a JSON brief in its own
@@ -123,11 +125,17 @@ It sits here so threads that aren't about ox don't load it.
   `<meta name="ox-token">` in `X-Ox-Token`, same-origin loopback Origin,
   JSON), `POST /act` (only an action the item offers), the SSE version
   stream, and the chat pages (`chat.go`: each chat streams its blocks over
-  SSE, swapped in by id; Talk to Drover only on an item that offers it).
+  SSE, swapped in by id; a new chat about an ask only on an item that
+  offers it).
   `internal/cli/serve.go` fills `Inputs` from `~/.ox` and the desktop app,
-  read-only; actions go through `asks.Act`. A thread opens in the desktop
-  app at `claude://code/continue?session=<local_id>` (archived threads don't
-  open), a chat at `/chats/<id>`.
+  read-only; actions go through `asks.Act`. Every item's main action is
+  Open: its conversation, or a new Drover chat (`Action.Talk`) for an ask
+  with none. A desktop thread opens in ox at `/thread/<local_id>`
+  (`thread.go`; every link goes through `threadURL`, never `claude://`):
+  its turns from the transcript, the pinned decision, live over SSE as the
+  transcript grows. The first reply forks it into a Drover chat; a thread
+  mid-turn refuses it or holds it (`Queued`) until the turn ends. A thread
+  with a chat shows only as that chat on home. A chat at `/chats/<id>`.
 - `internal/drover` — Drover chats: `Store` (`~/.ox/chats/<id>/` meta.json
   and events.jsonl), `Manager` (one `claude -p` stream-json process per open
   chat, with his user settings; `--session-id` then `--resume`; idle close
@@ -143,8 +151,16 @@ It sits here so threads that aren't about ox don't load it.
   `chats/<id>/settings.json`. Claude matches rules on the command's text,
   so a command with writing subcommands is allowed in exact forms only;
   `internal/cli`'s `TestDroverAllowsNoOxWrite` checks the rules against
-  ox's command tree. Tests drive `testdata/fakeclaude`, a shell fake that replays a
-  scrubbed live turn and calls the permit tool with curl.
+  ox's command tree. `Continue` makes the one chat that continues a desktop
+  thread (`Meta.Thread`, `Meta.Fork`): `--resume <thread session>
+  --fork-session` on the first turn, `checkFork` refusing anything else,
+  then `--resume` of the fork; a fork gets the same Drover settings as any
+  chat. `HistoryLog` (`history.go`) reads a session's transcript under
+  `~/.claude/projects` incrementally into turns: opening (his words, a
+  brief, sub-thread reports, another session's message), folded steps, last
+  words; harness noise is dropped. Tests drive `testdata/fakeclaude`, a
+  shell fake that replays a scrubbed live turn, forks on `--fork-session`,
+  and calls the permit tool with curl.
 - `internal/crew` — crew runs: `Brief`, `Event`, `Report`; one adapter per
   CLI (claude, gemini, opencode) mapping its stream onto the event kinds;
   `Policy` (gemini only on `crew.gemini_orgs` repos, opencode once a model
