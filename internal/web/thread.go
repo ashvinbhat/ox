@@ -230,9 +230,12 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 	now := s.Now()
 	td, turns := s.threadView(sess, r.URL.Query().Get("all") == "1", now)
 	s.blocks(&td, turns)
-	d := chatData{Token: s.csrf(), Title: sess.Title, State: drover.StateYours, ThreadID: id, Thread: &td, Settings: tilde(s.Chats.SettingsPath())}
+	d := chatData{Token: s.csrf(), Title: sess.Title, State: drover.StateYours, ThreadID: id, Thread: &td}
 	if d.Title == "" {
 		d.Title = "Untitled chat"
+	}
+	if s.Chats != nil {
+		d.Settings = tilde(s.Chats.SettingsPath())
 	}
 	if meta, ok := s.fork(id); ok {
 		evs, _ := s.Chats.Store().Events(meta.ID)
