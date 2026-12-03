@@ -13,9 +13,10 @@ mission harness is frozen.
 - A rail beside every chat in `ox serve`, so opening one no longer hides
   everything else. NEEDS YOU lists home's "your move" and "also needs you",
   the same items in the same order; CHATS lists the open chats, Drover's and
-  the desktop app's alike, newest first, each with a dot (orange: waiting on
-  you, blue: working, ring: answered) and a muted state ("1 card",
-  "working"). The chat you're on is marked. A click opens the line's chat,
+  the desktop app's alike, each with a dot (orange: waiting on you, blue:
+  working, ring: answered) and a muted state ("1 card", "working"). They go
+  by whose move it is, then newest started, so a line moves only when its
+  state does. The chat you're on is marked. A click opens the line's chat,
   or a new chat about an ask with none (one already open about it opens
   instead); a click never snoozes or drops. Home, Past chats (home's Done
   today for now) and New chat sit on the rail too. It follows home live over
