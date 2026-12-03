@@ -50,13 +50,24 @@ type Ask struct {
 
 // Meta is a chat's record.
 type Meta struct {
-	ID      string    `json:"id"`
-	Title   string    `json:"title"`
-	Session string    `json:"session"` // the Claude session id, chosen when the chat is made
-	Started bool      `json:"started"` // Claude has the session, so it can be resumed
-	State   State     `json:"state"`
-	Ask     *Ask      `json:"ask,omitempty"`
-	Draft   string    `json:"draft,omitempty"` // what the input box starts with
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Session string `json:"session"` // the Claude session id, chosen when the chat is made
+	Started bool   `json:"started"` // Claude has the session, so it can be resumed
+	State   State  `json:"state"`
+	Ask     *Ask   `json:"ask,omitempty"`
+	Draft   string `json:"draft,omitempty"` // what the input box starts with
+	// A chat that continues a desktop thread: Thread is the thread's id
+	// (local_…) and Fork its Claude session, forked on the first message so
+	// the thread's own transcript is never written. Dir, Model and Effort
+	// are the thread's. Queued is his reply, held until the thread's turn
+	// ends.
+	Thread  string    `json:"thread,omitempty"`
+	Fork    string    `json:"fork,omitempty"`
+	Dir     string    `json:"dir,omitempty"`
+	Model   string    `json:"model,omitempty"`
+	Effort  string    `json:"effort,omitempty"`
+	Queued  string    `json:"queued,omitempty"`
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
 	Closed  time.Time `json:"closed,omitzero"`
@@ -135,6 +146,20 @@ func (s *Store) Create(title string, ask *Ask, draft string, now time.Time) (Met
 		return Meta{}, err
 	}
 	return m, s.writeMeta(m)
+}
+
+// ForThread is the chat that continues a desktop thread, if there is one.
+func (s *Store) ForThread(thread string) (Meta, bool) {
+	if thread == "" {
+		return Meta{}, false
+	}
+	chats, _ := s.List()
+	for _, c := range chats {
+		if c.Thread == thread {
+			return c, true
+		}
+	}
+	return Meta{}, false
 }
 
 // Get reads a chat's record.

@@ -28,7 +28,7 @@ type chatServer struct {
 	url string
 }
 
-func newChatServer(t *testing.T, in Inputs) *chatServer {
+func newChatServer(t *testing.T, in Inputs, setup ...func(*Server)) *chatServer {
 	t.Helper()
 	bin, _ := filepath.Abs("../drover/testdata/fakeclaude")
 	hello, _ := filepath.Abs("../drover/testdata/claude-hello.jsonl")
@@ -47,6 +47,9 @@ func newChatServer(t *testing.T, in Inputs) *chatServer {
 		PermitURL: url + "/drover/mcp",
 		OnChange:  s.Changed,
 	})
+	for _, f := range setup {
+		f(s)
+	}
 	srv := httptest.NewUnstartedServer(s.Handler())
 	srv.Listener.Close()
 	srv.Listener = ln
@@ -110,7 +113,13 @@ type sse struct{ event, data string }
 // stream reads a chat's event stream until ctx ends.
 func (c *chatServer) stream(ctx context.Context, id string) <-chan sse {
 	c.t.Helper()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/chats/"+id+"/events", nil)
+	return c.streamPath(ctx, "/chats/"+id+"/events")
+}
+
+// streamPath reads an event stream until ctx ends.
+func (c *chatServer) streamPath(ctx context.Context, path string) <-chan sse {
+	c.t.Helper()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.url+path, nil)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		c.t.Fatal(err)
@@ -186,8 +195,8 @@ func TestPermitCardRoundTripThroughThePage(t *testing.T) {
 				}
 			}
 			home := get(t, c.s.Handler(), "/").Body.String()
-			if !strings.Contains(home, `<h1 class="hero-q">Run this command: touch probe</h1>`) || !strings.Contains(home, `href="/chats/`+id+`">Open chat</a>`) {
-				t.Errorf("home doesn't put the waiting card on top with Open chat")
+			if !strings.Contains(home, `<h1 class="hero-q">Run this command: touch probe</h1>`) || !strings.Contains(home, `href="/chats/`+id+`">Open</a>`) {
+				t.Errorf("home doesn't put the waiting card on top with Open")
 			}
 
 			res := c.post("/chats/"+id+"/permits/"+m[1], map[string]string{"decision": d})
@@ -276,13 +285,19 @@ func TestChangesNeedTheirOwnPageAndToken(t *testing.T) {
 	}
 }
 
-func TestTalkToDroverOpensAChatAboutTheAsk(t *testing.T) {
+// Open on an ask with no conversation of its own starts a Drover chat
+// about it; an ask from a thread opens that thread.
+func TestOpenStartsAChatAboutAnAskWithNoConversation(t *testing.T) {
 	c := newChatServer(t, fixture())
 	home := get(t, c.s.Handler(), "/").Body.String()
-	for _, want := range []string{`href="/chats/new">New chat</a>`, `data-talk="question:local_send">Talk to Drover</button>`, `data-talk="review:backend#7155"`, `id="drover-box"`, `<meta name="ox-token" content="` + c.s.csrf() + `">`} {
+	for _, want := range []string{`href="/chats/new">New chat</a>`, `<button type="button" class="btn act main" data-talk="review:backend#7155">Open</button>`,
+		`<a class="btn act main" href="/thread/local_send">Open</a>`, `id="drover-box"`, `<meta name="ox-token" content="` + c.s.csrf() + `">`} {
 		if !strings.Contains(home, want) {
 			t.Errorf("home is missing %q", want)
 		}
+	}
+	if strings.Contains(home, `data-talk="question:local_send"`) || strings.Contains(home, "Talk to Drover</button>") {
+		t.Error("an ask from a thread offers a second way in: Open is its only one")
 	}
 	res := c.post("/chats", map[string]string{"ask": "review:backend#7155"})
 	defer res.Body.Close()
@@ -327,7 +342,7 @@ func withChats(in Inputs) Inputs {
 func TestHomeShowsChatsByWhoseMoveItIs(t *testing.T) {
 	h := BuildHome(withChats(fixture()), now)
 	opens := func(acts []Action, id string) bool {
-		return len(acts) == 1 && acts[0] == Action{Label: "Open chat", URL: "/chats/" + id}
+		return len(acts) == 1 && acts[0] == Action{Label: "Open", URL: "/chats/" + id}
 	}
 	if h.Top == nil || h.Top.ID != "chat:c-card" || !opens(h.Top.Actions, "c-card") || h.Top.Kind != "Allow" || h.Top.Text != "Run this command: ox worktrees prune" {
 		t.Fatalf("top = %+v, want the waiting card", h.Top)
@@ -337,8 +352,8 @@ func TestHomeShowsChatsByWhoseMoveItIs(t *testing.T) {
 		t.Errorf("chats waiting on his reply don't come last: %+v", h.Also[n-2:])
 	}
 	for _, it := range h.Also[:n-2] {
-		if last := it.Actions[len(it.Actions)-1]; last != (Action{Label: "Talk to Drover", Talk: it.ID}) || len(it.Actions) < 2 {
-			t.Errorf("%s actions = %+v, want its own first and Talk to Drover last", it.ID, it.Actions)
+		if main := it.Actions[0]; main.Label != "Open" || (main.URL == "" && main.Talk != it.ID) {
+			t.Errorf("%s actions = %+v, want Open first", it.ID, it.Actions)
 		}
 	}
 	if h.Running[0].ID != "chat:c-work" || !opens(h.Running[0].Actions, "c-work") || h.Running[0].Status != "Ran ox asks" {
@@ -347,8 +362,15 @@ func TestHomeShowsChatsByWhoseMoveItIs(t *testing.T) {
 	if h.Done[0].ID != "chat:c-done" || !opens(h.Done[0].Actions, "c-done") {
 		t.Errorf("done today = %+v, want the closed chat", h.Done)
 	}
-	if plain := BuildHome(fixture(), now); plain.Top.Actions[len(plain.Top.Actions)-1].Talk != "" {
-		t.Errorf("Talk to Drover shows with no chats running: %+v", plain.Top.Actions)
+	if plain := BuildHome(fixture(), now); plain.Also[0].ID != "question:local_call" {
+		t.Fatalf("also = %+v", plain.Also)
+	}
+	for _, it := range BuildHome(fixture(), now).Also {
+		for _, a := range it.Actions {
+			if a.Talk != "" {
+				t.Errorf("%s offers a new chat with no chats running: %+v", it.ID, it.Actions)
+			}
+		}
 	}
 }
 

@@ -29,6 +29,10 @@ type chatData struct {
 	AskTone  string
 	Blocks   []drover.Block
 	Settings string // Drover's settings file, ~ for home
+	// A desktop thread's page: its id and history, above the chat that
+	// continues it once he has replied.
+	ThreadID string
+	Thread   *threadData
 }
 
 // chatRoutes adds the chat pages, their actions and the permit tool's MCP
@@ -94,6 +98,11 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 	meta, err := s.Chats.Store().Get(id)
 	if err != nil {
 		http.Error(w, "There's no such chat. Home lists the open ones: /", http.StatusNotFound)
+		return
+	}
+	if meta.Thread != "" && s.Desktop != nil {
+		// A thread's chat shows on the thread's page, under its history.
+		http.Redirect(w, r, threadURL(meta.Thread), http.StatusSeeOther)
 		return
 	}
 	evs, _ := s.Chats.Store().Events(id)

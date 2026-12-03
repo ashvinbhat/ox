@@ -39,9 +39,15 @@ var serveCmd = &cobra.Command{
 	Long: `A local web page with the your-move queue: the top ask on its own, every
 other ask one line each (Space or a click peeks at its age, PR state and
 actions), the threads at work, and what finished today. Every item has an
-action: open its thread in the desktop app or its PR on GitHub, snooze it for
-a day, or drop it as not needed (with Undo). An ask whose PRs merged or
-closed moves to Done today as resolved.
+action: Open (the conversation it comes from, or a new Drover chat about
+it), its PR on GitHub, snooze it for a day, or drop it as not needed (with
+Undo). An ask whose PRs merged or closed moves to Done today as resolved.
+
+A desktop thread opens at /thread/<id> as a chat: each turn's message and
+last words, the work folded into one line, the decision waiting on you
+pinned on top. Replying forks the thread's Claude session into a Drover
+chat (claude --resume <session> --fork-session), so the thread's own
+transcript is never written; a thread mid-turn waits until it stops.
 
 It listens on ` + web.DefaultAddr + `; ` + AddrEnv + ` changes the address. An address other
 machines can reach is refused unless --allow-remote: the page has no login.
@@ -86,6 +92,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	srv.Chats = chats
+	srv.Desktop = &web.ThreadSource{Dir: desktop.DefaultDir(), Projects: drover.ProjectsDir()}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

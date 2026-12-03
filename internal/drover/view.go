@@ -286,7 +286,11 @@ func detail(raw json.RawMessage) string {
 }
 
 // summarize folds calls into one line: "Ran ox asks · read 2 files".
-func summarize(calls []*Call) string {
+func summarize(calls []*Call) string { return summarizeTop(calls, 0) }
+
+// summarizeTop is summarize with only the top kinds of work, by count, when
+// top is set: a long turn's fold stays one line.
+func summarizeTop(calls []*Call, top int) string {
 	type group struct {
 		n     int
 		first string
@@ -338,6 +342,10 @@ func summarize(calls []*Call) string {
 			add("agent", "")
 		case raw == "Skill":
 			add("skill:"+c.Detail, "")
+		case raw == "StartSession":
+			add("chat", "")
+		case raw == "SendMessage":
+			add("message", "")
 		case strings.Contains(raw, " · "):
 			server, _, _ := strings.Cut(raw, " · ")
 			add("mcp:"+server, "")
@@ -345,9 +353,14 @@ func summarize(calls []*Call) string {
 			add("tool:"+raw, "")
 		}
 	}
-	var parts []string
+	type part struct {
+		text string
+		n    int
+	}
+	var ps []part
 	for _, key := range order {
 		g := groups[key]
+		var parts []string
 		switch {
 		case key == "run" && g.n == 1:
 			parts = append(parts, "ran "+clipRunes(g.first, 48))
@@ -363,6 +376,10 @@ func summarize(calls []*Call) string {
 			parts = append(parts, "looked up "+plural(g.n, "page"))
 		case key == "agent":
 			parts = append(parts, "started "+plural(g.n, "helper"))
+		case key == "chat":
+			parts = append(parts, "started "+plural(g.n, "chat"))
+		case key == "message":
+			parts = append(parts, "sent "+plural(g.n, "message"))
 		case strings.HasPrefix(key, "skill:"):
 			parts = append(parts, "used the "+strings.TrimPrefix(key, "skill:")+" skill")
 		case strings.HasPrefix(key, "mcp:"):
@@ -370,6 +387,15 @@ func summarize(calls []*Call) string {
 		default:
 			parts = append(parts, "used "+strings.TrimPrefix(key, "tool:"))
 		}
+		ps = append(ps, part{parts[0], g.n})
+	}
+	if top > 0 && len(ps) > top {
+		sort.SliceStable(ps, func(i, j int) bool { return ps[i].n > ps[j].n })
+		ps = ps[:top]
+	}
+	var parts []string
+	for _, p := range ps {
+		parts = append(parts, p.text)
 	}
 	return capitalize(strings.Join(append(parts, pending...), " · "))
 }

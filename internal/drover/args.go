@@ -3,6 +3,7 @@ package drover
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -19,7 +20,9 @@ const permitTimeoutMS = 24 * 60 * 60 * 1000
 // prompt, his own settings (no --setting-sources, so user, project and local
 // all load) plus Drover's (settings: what it runs without a card, the secret
 // denies, bypass mode off), and the chat's session: made fresh with
-// --session-id, then --resume once Claude has it.
+// --session-id, then --resume once Claude has it. A chat that continues a
+// desktop thread starts as a fork of the thread's session, with the
+// thread's model and effort and the same Drover settings.
 // The permission mode is "manual", Claude's default, so nothing runs
 // unasked beyond his allow rules. AskUserQuestion is off: Drover asks in
 // the chat's own words, which he answers in the input box.
@@ -32,10 +35,39 @@ func Args(m Meta, mcpConfig, settings string) []string {
 		"--mcp-config", mcpConfig,
 		"--settings", settings,
 		"--disallowedTools", "AskUserQuestion"}
-	if m.Started {
+	if m.Model != "" {
+		args = append(args, "--model", m.Model)
+	}
+	if m.Effort != "" {
+		args = append(args, "--effort", m.Effort)
+	}
+	switch {
+	case m.Started && m.Session != m.Fork:
 		return append(args, "--resume", m.Session)
+	case m.Fork != "":
+		// A desktop thread's session is only ever forked: the copy is the
+		// chat's, and the thread's own transcript stays the app's.
+		return append(args, "--resume", m.Fork, "--fork-session")
 	}
 	return append(args, "--session-id", m.Session)
+}
+
+// checkFork refuses to resume a desktop thread's own session without
+// forking it: ox never writes a thread's transcript.
+func checkFork(m Meta, args []string) error {
+	if m.Fork == "" {
+		return nil
+	}
+	resumes := false
+	for i, a := range args {
+		if a == "--resume" && i+1 < len(args) && args[i+1] == m.Fork {
+			resumes = true
+		}
+	}
+	if resumes && !slices.Contains(args, "--fork-session") {
+		return fmt.Errorf("refusing to resume desktop session %s without --fork-session", m.Fork)
+	}
+	return nil
 }
 
 // unsafeArgs are flags a chat's claude must never get: each one lets a

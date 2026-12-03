@@ -31,8 +31,8 @@ var staticFS embed.FS
 var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown}).ParseFS(templateFS, "templates/*.html"))
 
 // href lets a link through to the page only when home makes links like it:
-// https pages and threads' deep links. html/template would blank the
-// claude:// scheme otherwise.
+// https pages, chats' and threads' pages on this server; anything else
+// becomes "#".
 func href(u string) template.URL {
 	if !isLink(u) {
 		return "#"
@@ -58,7 +58,8 @@ const csp = "default-src 'self'; script-src 'self'; style-src 'self' https://fon
 // changes; Refresh, when set, starts the PR state refresh if it's due; Act,
 // when set, snoozes or drops an ask, or undoes either. Chats, when set, runs
 // Drover chats: their pages, home's New chat and Drover box, and Talk to
-// Drover on each ask.
+// Drover on each ask. Desktop, when set, opens desktop threads in ox: their
+// pages, and with Chats a reply that continues one.
 type Server struct {
 	Load        func(now time.Time) Inputs
 	Refresh     func(now time.Time)
@@ -68,6 +69,9 @@ type Server struct {
 	AllowRemote bool
 	Chats       *drover.Manager
 	OpenFile    func(path string) error // opens a file in his editor; nil means open -t
+	Desktop     *ThreadSource
+
+	logCache
 
 	mu    sync.Mutex
 	ver   string
@@ -92,6 +96,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /events", s.events)
 	if s.Chats != nil {
 		s.chatRoutes(mux)
+	}
+	if s.Desktop != nil {
+		s.threadRoutes(mux)
 	}
 	mux.HandleFunc("POST /act", s.mutating(s.act))
 	files := http.FileServerFS(staticFS)
@@ -135,6 +142,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // Watch starts the PR refresh when due, reloads, and tells open pages when
 // home changed, every s.Every until ctx ends.
 func (s *Server) Watch(ctx context.Context) {
+	go s.watchQueued(ctx.Done())
 	t := time.NewTicker(s.Every)
 	defer t.Stop()
 	for {

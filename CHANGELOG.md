@@ -10,6 +10,29 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- Desktop threads open and continue in `ox serve`, so nothing in ox sends
+  you to the Claude app. A thread opens at `/thread/<id>` as a chat, with its
+  own title: each turn shows your message and the reply's last words as
+  markdown, and everything in between folds into one quiet line ("Worked 4
+  min · ran 12 commands · edited 3 files"). System reminders, hook output,
+  tool output, task-list calls and side chains never show. A sub-thread's
+  report shows whole, read from the sub-thread's own transcript; a brief and
+  another session's message fold to one line. The decision waiting on you is
+  pinned on top with Not needed and Snooze. Long threads show their last 10
+  turns, with Show earlier. While a thread runs, new turns stream in from
+  its growing transcript. Your first reply forks the thread's Claude session
+  into a Drover chat (`claude -p --resume <session> --fork-session`, with
+  the thread's model and effort, in its folder, under Drover's own
+  settings like any chat), so the thread's own transcript is never written;
+  later replies resume the fork. A thread
+  mid-turn is never forked: the page says so and offers Reply when it stops,
+  which holds the reply until the turn ends. From then on home lists that
+  one chat in the thread's place, never both, and its page keeps the
+  thread's history above the new turns. Home's main action on every item is
+  Open: an item with a conversation opens it in ox, and one without (a
+  review, the memory check, a PR to merge) opens a new Drover chat about it.
+  Every link to a thread goes through one helper, and the `claude://` deep
+  link is gone.
 - Drover runs read-only commands without a card: `ox now`, `ox asks`,
   `ox journal`, `ox reviews`, `ox version` and `ox memory recall` reads,
   `yoke ready|show|list|context`, `gh pr view|list|checks|diff`,
