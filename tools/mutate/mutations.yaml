@@ -472,6 +472,46 @@
   from: "if _, ok := m.chatFor(r.Header); !ok {"
   to: "if false {"
 
+- why: no write subcommand is in Drover's allow list
+  file: internal/drover/settings.go
+  from: "\"Bash(ox asks)\","
+  to: "\"Bash(ox asks *)\","
+
+- why: no writing flag sits behind a wildcard in Drover's allow list
+  file: internal/drover/settings.go
+  from: "\"Bash(ox now)\","
+  to: "\"Bash(ox now *)\","
+
+- why: Drover's secret denies stay in place whatever his settings file says
+  file: internal/drover/settings.go
+  from: "if !slices.Contains(deny, r) {"
+  to: "if false && !slices.Contains(deny, r) {"
+
+- why: bypass mode stays off whatever Drover's settings file says
+  file: internal/drover/settings.go
+  from: "perms[\"disableBypassPermissionsMode\"] = \"disable\""
+  to: "_ = perms"
+
+- why: Drover's settings file can't hand Claude an API key
+  file: internal/drover/settings.go
+  from: "delete(s, \"apiKeyHelper\")"
+  to: "_ = s"
+
+- why: every Drover chat runs with Drover's settings
+  file: internal/drover/args.go
+  from: "\"--settings\", settings,"
+  to: ""
+
+- why: claude won't start for a chat without Drover's settings
+  file: internal/drover/args.go
+  from: "return fmt.Errorf(\"refusing to start claude without Drover's --settings\")"
+  to: "return nil"
+
+- why: a read the deny list refused says so in the chat
+  file: internal/drover/view.go
+  from: "c.Refused = ev.IsError && !c.Denied && refusedText.MatchString(ev.Text)"
+  to: "c.Refused = false"
+
 
 - why: a question whose named PRs all merged or closed since it was asked stops waiting on Ashvin
   file: internal/asks/asks.go

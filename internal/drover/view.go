@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -59,7 +60,8 @@ type Call struct {
 	IsError bool
 	Done    bool
 	Waiting bool // a card for it waits on him
-	Denied  bool
+	Denied  bool // he denied its card, or the turn ended first
+	Refused bool // a deny rule in Drover's settings refused it
 }
 
 // Card is a permission card.
@@ -123,6 +125,7 @@ func View(evs []Event, state State, draft string) []Block {
 		case KindResult:
 			if c := calls[ev.ID]; c != nil {
 				c.Done, c.Output, c.IsError, c.Waiting = true, ev.Text, ev.IsError, false
+				c.Refused = ev.IsError && !c.Denied && refusedText.MatchString(ev.Text)
 			}
 		case KindPermit:
 			t := open()
@@ -313,6 +316,9 @@ func summarize(calls []*Call) string {
 		case c.Denied:
 			pending = append(pending, "didn't run "+what)
 			continue
+		case c.Refused:
+			pending = append(pending, "refused "+refusedWhat(c)+": it's on Drover's deny list")
+			continue
 		case !c.Done:
 			pending = append(pending, "running "+what)
 			continue
@@ -366,6 +372,21 @@ func summarize(calls []*Call) string {
 		}
 	}
 	return capitalize(strings.Join(append(parts, pending...), " · "))
+}
+
+// refusedText matches Claude's words for a call a deny rule refused: the
+// Read tool's, and a command's.
+var refusedText = regexp.MustCompile(`denied by your permission settings|Permission to use \S+ with .* has been denied`)
+
+// refusedWhat says what a refused call tried, in his words.
+func refusedWhat(c *Call) string {
+	switch c.Tool {
+	case "Read":
+		return "to read " + filepath.Base(c.Detail)
+	case "Bash":
+		return clipRunes(c.Detail, 48)
+	}
+	return strings.TrimSpace(c.Tool + " " + clipRunes(c.Detail, 48))
 }
 
 func plural(n int, unit string) string {

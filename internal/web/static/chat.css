@@ -167,6 +167,18 @@
 .stop:hover { background: #fde6e8; color: #a3243a; }
 .say-error { margin: 0; font-size: 13px; color: #a3243a; }
 
+/* What Drover runs without asking: a quiet fold under the input */
+.rules { font-size: 13px; color: var(--ink2); }
+.rules summary { list-style: none; cursor: pointer; min-height: 32px; display: flex; gap: 8px; align-items: center; line-height: 20px; }
+.rules summary .chev { flex: none; }
+.rules summary::-webkit-details-marker { display: none; }
+.rules[open] .chev { transform: rotate(90deg); }
+.rules-edit { color: var(--primary); font-weight: 600; }
+.rules summary:hover .rules-edit { text-decoration: underline; }
+.rules-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 0 20px; }
+.rules-body p { margin: 0; line-height: 20px; overflow-wrap: anywhere; }
+.rules-body code { font-family: var(--mono); font-size: 12.5px; }
+
 /* What shows in which state */
 .when-busy, .when-closed, .when-empty { display: none; }
 body[data-state="working"] .when-busy, body[data-state="permit"] .when-busy { display: inline-flex; }

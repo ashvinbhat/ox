@@ -197,6 +197,12 @@ func TestChatRunsWithTheSafeFlagsInItsFolder(t *testing.T) {
 	if flagValue(args, "--permission-mode") != "manual" {
 		t.Errorf("permission mode = %q, want manual", flagValue(args, "--permission-mode"))
 	}
+	if got, want := flagValue(args, "--settings"), r.store.Path(meta.ID, "settings.json"); got != want {
+		t.Errorf("--settings = %q, want the chat's own %s", got, want)
+	}
+	if _, err := os.Stat(r.m.SettingsPath()); err != nil {
+		t.Errorf("Drover's settings file wasn't written: %v", err)
+	}
 	for _, bad := range []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "bypassPermissions", "--bare", "--setting-sources", "--strict-mcp-config"} {
 		if slices.Contains(args, bad) {
 			t.Errorf("claude got %s: %v", bad, args)
@@ -218,7 +224,7 @@ func mustReal(t *testing.T, p string) string {
 }
 
 func TestCheckArgsRefusesSkippedPermissions(t *testing.T) {
-	ok := Args(Meta{Session: "s"}, "/x/mcp.json")
+	ok := Args(Meta{Session: "s"}, "/x/mcp.json", "/x/settings.json")
 	if err := checkArgs(ok); err != nil {
 		t.Fatalf("checkArgs(Args) = %v", err)
 	}
@@ -227,6 +233,10 @@ func TestCheckArgsRefusesSkippedPermissions(t *testing.T) {
 		append(slices.Clone(ok), "--permission-mode", "bypassPermissions"),
 		append(slices.Clone(ok), "--allow-dangerously-skip-permissions"),
 		{"-p", "--input-format", "stream-json"},
+		{"-p", "--settings", "/x/settings.json"},
+		{"-p", "--settings", "/x/settings.json", "--permission-prompt-tool", "mcp__other__permit"},
+		{"-p", "--permission-prompt-tool", PermitTool},
+		{"-p", "--permission-prompt-tool", PermitTool, "--settings", "--verbose"},
 	} {
 		if checkArgs(bad) == nil {
 			t.Errorf("checkArgs(%v) passed", bad)
