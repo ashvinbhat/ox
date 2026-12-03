@@ -200,6 +200,12 @@ func TestChatRunsWithTheSafeFlagsInItsFolder(t *testing.T) {
 	if flagValue(args, "--permission-mode") != "manual" {
 		t.Errorf("permission mode = %q, want manual", flagValue(args, "--permission-mode"))
 	}
+	if got, want := flagValue(args, "--settings"), r.store.Path(meta.ID, "settings.json"); got != want {
+		t.Errorf("--settings = %q, want the chat's own %s", got, want)
+	}
+	if _, err := os.Stat(r.m.SettingsPath()); err != nil {
+		t.Errorf("Drover's settings file wasn't written: %v", err)
+	}
 	for _, bad := range []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "bypassPermissions", "--bare", "--setting-sources", "--strict-mcp-config"} {
 		if slices.Contains(args, bad) {
 			t.Errorf("claude got %s: %v", bad, args)
@@ -221,7 +227,7 @@ func mustReal(t *testing.T, p string) string {
 }
 
 func TestCheckArgsRefusesSkippedPermissions(t *testing.T) {
-	ok := Args(Meta{Session: "s"}, "/x/mcp.json")
+	ok := Args(Meta{Session: "s"}, "/x/mcp.json", "/x/settings.json")
 	if err := checkArgs(ok); err != nil {
 		t.Fatalf("checkArgs(Args) = %v", err)
 	}
@@ -230,6 +236,10 @@ func TestCheckArgsRefusesSkippedPermissions(t *testing.T) {
 		append(slices.Clone(ok), "--permission-mode", "bypassPermissions"),
 		append(slices.Clone(ok), "--allow-dangerously-skip-permissions"),
 		{"-p", "--input-format", "stream-json"},
+		{"-p", "--settings", "/x/settings.json"},
+		{"-p", "--settings", "/x/settings.json", "--permission-prompt-tool", "mcp__other__permit"},
+		{"-p", "--permission-prompt-tool", PermitTool},
+		{"-p", "--permission-prompt-tool", PermitTool, "--settings", "--verbose"},
 	} {
 		if checkArgs(bad) == nil {
 			t.Errorf("checkArgs(%v) passed", bad)
@@ -639,6 +649,21 @@ func TestContinueForksTheThread(t *testing.T) {
 	if flagValue(args, "--model") != "claude-opus-5-5" || flagValue(args, "--effort") != "high" {
 		t.Errorf("the fork runs without the thread's model and effort: %v", args)
 	}
+	// The fork runs under Drover's settings like any chat: the read-only
+	// list and the secret denies hold in a thread continued in ox too.
+	if err := checkArgs(args); err != nil {
+		t.Errorf("the fork's flags: %v", err)
+	}
+	set, err := os.ReadFile(flagValue(args, "--settings"))
+	if err != nil {
+		t.Fatalf("the fork runs without Drover's settings: %v", err)
+	}
+	allow, _, secrets := Rules()
+	for _, rule := range append(allow[:1], secrets...) {
+		if !strings.Contains(string(set), rule) {
+			t.Errorf("the fork's settings lack %s", rule)
+		}
+	}
 	pwd, _ := os.ReadFile(filepath.Join(r.out, "pwd"))
 	if got, _ := filepath.EvalSymlinks(strings.TrimSpace(string(pwd))); got != mustReal(t, ref.Dir) {
 		t.Errorf("the fork ran in %s, want the thread's folder %s", got, ref.Dir)
@@ -677,12 +702,12 @@ func TestContinueForksTheThread(t *testing.T) {
 // Claude is never started on a thread's own session without the fork.
 func TestCheckForkRefusesTheThreadsOwnSession(t *testing.T) {
 	m := Meta{Session: "s", Fork: "11111111-2222-4333-8444-555555555555", Thread: "local_t1"}
-	if err := checkFork(m, Args(m, "/x/mcp.json")); err != nil {
+	if err := checkFork(m, Args(m, "/x/mcp.json", "/x/settings.json")); err != nil {
 		t.Fatalf("checkFork(Args) = %v", err)
 	}
 	started := m
 	started.Started, started.Session = true, m.Fork
-	if a := Args(started, "/x/mcp.json"); !slices.Contains(a, "--fork-session") {
+	if a := Args(started, "/x/mcp.json", "/x/settings.json"); !slices.Contains(a, "--fork-session") {
 		t.Errorf("a chat that holds the thread's own session resumes it unforked: %v", a)
 	}
 	bad := []string{"-p", "--resume", m.Fork}

@@ -146,6 +146,44 @@ func TestSummarizeForHome(t *testing.T) {
 	}
 }
 
+func TestARefusedReadSaysSoInPlainWords(t *testing.T) {
+	failed := func(e *Event) { e.IsError = true }
+	evs := []Event{
+		ev(1, KindYou, text("read ~/.ox/secrets.env")),
+		ev(2, KindTool, tool("Read"), id("a"), input(`{"file_path":"/Users/a/.ox/secrets.env"}`)),
+		ev(3, KindResult, id("a"), failed, text("<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>")),
+		ev(4, KindTool, tool("Bash"), id("b"), input(`{"command":"cat ~/.ox/secrets.env"}`)),
+		ev(5, KindResult, id("b"), failed, text("Permission to use Bash with command cat ~/.ox/secrets.env has been denied.")),
+		ev(6, KindTool, tool("Bash"), id("c"), input(`{"command":"false"}`)),
+		ev(7, KindResult, id("c"), failed, text("Exit code 1")),
+		ev(8, KindDrover, text("I can't read that file: it's on my deny list.")),
+		ev(9, KindEnd, text("done")),
+	}
+	parts := Blocks(evs, StateYours)[1].Turn.Parts
+	calls := parts[0].Tools.Calls
+	if !calls[0].Refused || !calls[1].Refused || calls[2].Refused {
+		t.Errorf("refused = %v %v %v, want the two denied reads only", calls[0].Refused, calls[1].Refused, calls[2].Refused)
+	}
+	want := "Ran false · refused to read secrets.env: it's on Drover's deny list · refused cat ~/.ox/secrets.env: it's on Drover's deny list"
+	if got := parts[0].Tools.Summary; got != want {
+		t.Errorf("fold = %q\nwant %q", got, want)
+	}
+}
+
+func TestADeniedCardIsntARefusal(t *testing.T) {
+	evs := []Event{
+		ev(1, KindYou, text("snooze it")),
+		ev(2, KindTool, tool("Bash"), id("a"), input(`{"command":"ox asks snooze a1"}`)),
+		ev(3, KindPermit, id("k"), tool("Bash"), input(`{"command":"ox asks snooze a1"}`), text("a")),
+		ev(4, KindDecided, id("k"), decision(Deny)),
+		ev(5, KindResult, id("a"), func(e *Event) { e.IsError = true }, text("Permission to use Bash with command ox asks snooze a1 has been denied.")),
+	}
+	c := Blocks(evs, StateWorking)[1].Turn.Parts[0].Tools.Calls[0]
+	if !c.Denied || c.Refused {
+		t.Errorf("call = denied %v, refused %v; want his Deny, not the deny list", c.Denied, c.Refused)
+	}
+}
+
 // bashCall is a Bash call with a card for it, and his answer when given.
 func bashCall(seq int, call, card, command, answer string) []Event {
 	in := `{"command":"` + command + `"}`

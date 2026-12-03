@@ -9,6 +9,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -17,14 +20,15 @@ import (
 
 // chatData is what the chat page renders, the rail beside it included.
 type chatData struct {
-	Token   string
-	ID      string
-	Title   string
-	Draft   string
-	State   drover.State
-	Ask     *drover.Ask
-	AskTone string
-	Blocks  []drover.Block
+	Token    string
+	ID       string
+	Title    string
+	Draft    string
+	State    drover.State
+	Ask      *drover.Ask
+	AskTone  string
+	Blocks   []drover.Block
+	Settings string // Drover's settings file, ~ for home
 	// A desktop thread's page: its id and history, above the chat that
 	// continues it once he has replied.
 	ThreadID string
@@ -42,11 +46,52 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /chats", s.mutating(s.createChat))
 	mux.HandleFunc("POST /chats/{id}/{action}", s.mutating(s.chatAction))
 	mux.HandleFunc("POST /chats/{id}/permits/{card}", s.mutating(s.decide))
+	mux.HandleFunc("POST /drover/settings/open", s.mutating(s.openSettings))
 	mux.Handle("/drover/mcp", s.Chats.PermitHandler())
 }
 
+// openSettings opens Drover's settings file in his editor, writing the
+// defaults first if it isn't there yet.
+func (s *Server) openSettings(w http.ResponseWriter, r *http.Request) {
+	path := s.Chats.SettingsPath()
+	if _, err := drover.EnsureSettings(path); err != nil {
+		http.Error(w, "Couldn't make Drover's settings file: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	open := s.OpenFile
+	if open == nil {
+		open = openInEditor
+	}
+	if err := open(path); err != nil {
+		http.Error(w, fmt.Sprintf("Couldn't open %s: %v. Open it in your editor yourself.", tilde(path), err), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// openInEditor opens a file in the Mac's text editor, or the desktop's
+// default app elsewhere.
+func openInEditor(path string) error {
+	if runtime.GOOS == "darwin" {
+		return exec.Command("open", "-t", path).Run()
+	}
+	return exec.Command("xdg-open", path).Run()
+}
+
+// tilde writes a path under his home with ~.
+func tilde(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
+		return "~/" + rest
+	}
+	return path
+}
+
 func (s *Server) newChat(w http.ResponseWriter, r *http.Request) {
-	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours, Rail: s.rail("/chats/new")})
+	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours, Settings: tilde(s.Chats.SettingsPath()), Rail: s.rail("/chats/new")})
 }
 
 // rail is the rail as last built, marking the line that opens here, the
@@ -89,7 +134,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evs, _ := s.Chats.Store().Events(id)
-	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Rail: s.rail("/chats/" + meta.ID)}
+	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Rail: s.rail("/chats/" + meta.ID)}
 	if meta.Ask != nil {
 		d.AskTone = tones[meta.Ask.Kind]
 		if d.AskTone == "" {

@@ -283,6 +283,18 @@
       return;
     }
     const b = e.target.closest('[data-action]');
+    if (b && b.dataset.action === 'open-settings') {
+      b.disabled = true;
+      showError(null);
+      try {
+        await post('/drover/settings/open');
+      } catch (e2) {
+        showError(e2);
+      } finally {
+        b.disabled = false;
+      }
+      return;
+    }
     if (!b || !chat) return;
     const action = b.dataset.action;
     b.disabled = true;

@@ -15,21 +15,18 @@ const PermitTool = "mcp__ox__permit"
 // answers keeps the turn waiting, and Stop ends it sooner.
 const permitTimeoutMS = 24 * 60 * 60 * 1000
 
-// settings are added on top of his own: bypass mode can't be turned on
-// mid-chat, whatever a settings file says.
-const settings = `{"permissions":{"disableBypassPermissionsMode":"disable"}}`
-
 // Args are the flags a chat's claude runs with: streaming JSON both ways
 // with text as it's written, the permit tool answering every permission
 // prompt, his own settings (no --setting-sources, so user, project and local
-// all load), and the chat's session: made fresh with --session-id, then
-// --resume once Claude has it. A chat that continues a desktop thread
-// starts as a fork of the thread's session, with the thread's model and
-// effort.
+// all load) plus Drover's (settings: what it runs without a card, the secret
+// denies, bypass mode off), and the chat's session: made fresh with
+// --session-id, then --resume once Claude has it. A chat that continues a
+// desktop thread starts as a fork of the thread's session, with the
+// thread's model and effort and the same Drover settings.
 // The permission mode is "manual", Claude's default, so nothing runs
 // unasked beyond his allow rules. AskUserQuestion is off: Drover asks in
 // the chat's own words, which he answers in the input box.
-func Args(m Meta, mcpConfig string) []string {
+func Args(m Meta, mcpConfig, settings string) []string {
 	args := []string{"-p",
 		"--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--include-partial-messages",
@@ -77,8 +74,8 @@ func checkFork(m Meta, args []string) error {
 // step run without his say.
 var unsafeArgs = []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "bypassPermissions", "--permission-prompts", "dontAsk", "auto"}
 
-// checkArgs refuses an argument list that skips permissions or doesn't send
-// every prompt to the permit tool.
+// checkArgs refuses an argument list that skips permissions, doesn't send
+// every prompt to the permit tool, or runs without Drover's settings.
 func checkArgs(args []string) error {
 	for _, a := range args {
 		for _, bad := range unsafeArgs {
@@ -87,12 +84,23 @@ func checkArgs(args []string) error {
 			}
 		}
 	}
-	for i, a := range args {
-		if a == "--permission-prompt-tool" && i+1 < len(args) && args[i+1] == PermitTool {
-			return nil
-		}
+	if !hasFlag(args, "--settings", func(v string) bool { return v != "" && !strings.HasPrefix(v, "-") }) {
+		return fmt.Errorf("refusing to start claude without Drover's --settings")
+	}
+	if hasFlag(args, "--permission-prompt-tool", func(v string) bool { return v == PermitTool }) {
+		return nil
 	}
 	return fmt.Errorf("refusing to start claude without --permission-prompt-tool %s", PermitTool)
+}
+
+// hasFlag reports a flag whose value passes ok.
+func hasFlag(args []string, flag string, ok func(string) bool) bool {
+	for i, a := range args {
+		if a == flag && i+1 < len(args) && ok(args[i+1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // mcpConfig is the --mcp-config that points Claude at ox's permit tool.

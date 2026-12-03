@@ -234,6 +234,9 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 	if d.Title == "" {
 		d.Title = "Untitled chat"
 	}
+	if s.Chats != nil {
+		d.Settings = tilde(s.Chats.SettingsPath())
+	}
 	if meta, ok := s.fork(id); ok {
 		evs, _ := s.Chats.Store().Events(meta.ID)
 		d.ID, d.State, d.Draft, td.Queued = meta.ID, meta.State, meta.Draft, meta.Queued

@@ -3,8 +3,11 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ashvinbhat/ox/internal/drover"
 )
 
 func TestDroverGetsNoSecretsOrKeys(t *testing.T) {
@@ -38,5 +41,72 @@ func TestDroverGetsNoSecretsOrKeys(t *testing.T) {
 	}
 	if cfg.Dir != dir || cfg.PermitURL != "http://127.0.0.1:7400/drover/mcp" {
 		t.Errorf("config = dir %s, permit URL %s", cfg.Dir, cfg.PermitURL)
+	}
+}
+
+// Drover's allow rules for ox leave no way to a write. Claude matches rules
+// on the command's text, so a wildcard can hide a write behind quotes. A
+// command with subcommands gets exact forms, or a wildcard after a flag of
+// its own that none of its subcommands take, so any subcommand fails to
+// parse; each of its subcommands that isn't allowed always asks. A command
+// with a writing flag, one an ask rule names, gets no wildcard.
+func TestDroverAllowsNoOxWrite(t *testing.T) {
+	allow, ask, _ := drover.Rules()
+	for _, rule := range allow {
+		body, ok := strings.CutPrefix(rule, "Bash(ox ")
+		if !ok {
+			continue
+		}
+		words := strings.Fields(strings.TrimSuffix(body, ")"))
+		wild := words[len(words)-1] == "*"
+		if wild {
+			words = words[:len(words)-1]
+		}
+		var path, flags []string
+		for _, w := range words {
+			if strings.HasPrefix(w, "-") || len(flags) > 0 {
+				flags = append(flags, w)
+				continue
+			}
+			path = append(path, w)
+		}
+		cmd, rest, err := rootCmd.Find(path)
+		if err != nil || len(rest) > 0 || cmd.Name() != path[len(path)-1] {
+			t.Errorf("%s names no ox command", rule)
+			continue
+		}
+		name := "ox " + strings.Join(path, " ")
+		if !cmd.HasSubCommands() {
+			for _, a := range ask {
+				if wild && strings.HasPrefix(a, "Bash("+name+" *--") {
+					t.Errorf("%s lets %s's writing flag through: %s", rule, name, a)
+				}
+			}
+			continue
+		}
+		for _, sub := range cmd.Commands() {
+			if sub.Hidden || sub.Name() == "help" || slices.Contains(allow, "Bash("+name+" "+sub.Name()+")") {
+				continue
+			}
+			if !slices.Contains(ask, "Bash("+name+" *"+sub.Name()+"*)") {
+				t.Errorf("%s %s isn't allowed and doesn't always ask", name, sub.Name())
+			}
+		}
+		if !wild {
+			continue
+		}
+		if len(flags) != 1 {
+			t.Errorf("%s: a wildcard on %s needs one flag before it that no subcommand takes", rule, name)
+			continue
+		}
+		flag := strings.TrimLeft(flags[0], "-")
+		if cmd.LocalNonPersistentFlags().Lookup(flag) == nil {
+			t.Errorf("%s: --%s isn't %s's own flag", rule, flag, name)
+		}
+		for _, sub := range cmd.Commands() {
+			if sub.Flags().Lookup(flag) != nil || sub.InheritedFlags().Lookup(flag) != nil {
+				t.Errorf("%s: %s %s takes --%s, so the wildcard can reach it", rule, name, sub.Name(), flag)
+			}
+		}
 	}
 }

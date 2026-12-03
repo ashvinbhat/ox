@@ -155,16 +155,24 @@ It sits here so threads that aren't about ox don't load it.
   again), and `View`/`Summarize` (blocks for the chat page, a line for
   home; an answered card folds into its call's tool line, "3 you allowed",
   and only a waiting card is a part of its own). `Args`
-  and `checkArgs` keep the permit tool on and every skip-permissions flag
-  off. `Continue` makes the one chat that continues a desktop thread
-  (`Meta.Thread`, `Meta.Fork`): `--resume <thread session> --fork-session`
-  on the first turn, `checkFork` refusing anything else, then `--resume`
-  of the fork. `HistoryLog` (`history.go`) reads a session's transcript
-  under `~/.claude/projects` incrementally into turns: opening (his words,
-  a brief, sub-thread reports, another session's message), folded steps,
-  last words; harness noise is dropped. Tests drive `testdata/fakeclaude`,
-  a shell fake that replays a scrubbed live turn, forks on
-  `--fork-session`, and calls the permit tool with curl.
+  and `checkArgs` keep the permit tool on, Drover's `--settings` passed and
+  every skip-permissions flag off. `settings.go` is Drover's own Claude
+  settings, `~/.ox/drover/settings.json`: what runs without a card, what
+  always asks, the secret denies; written once, then his; each process gets
+  it plus the floor (bypass off, the denies, no API key) as
+  `chats/<id>/settings.json`. Claude matches rules on the command's text,
+  so a command with writing subcommands is allowed in exact forms only;
+  `internal/cli`'s `TestDroverAllowsNoOxWrite` checks the rules against
+  ox's command tree. `Continue` makes the one chat that continues a desktop
+  thread (`Meta.Thread`, `Meta.Fork`): `--resume <thread session>
+  --fork-session` on the first turn, `checkFork` refusing anything else,
+  then `--resume` of the fork; a fork gets the same Drover settings as any
+  chat. `HistoryLog` (`history.go`) reads a session's transcript under
+  `~/.claude/projects` incrementally into turns: opening (his words, a
+  brief, sub-thread reports, another session's message), folded steps, last
+  words; harness noise is dropped. Tests drive `testdata/fakeclaude`, a
+  shell fake that replays a scrubbed live turn, forks on `--fork-session`,
+  and calls the permit tool with curl.
 - `internal/crew` — crew runs: `Brief`, `Event`, `Report`; one adapter per
   CLI (claude, gemini, opencode) mapping its stream onto the event kinds;
   `Policy` (gemini only on `crew.gemini_orgs` repos, opencode once a model
@@ -198,7 +206,8 @@ It sits here so threads that aren't about ox don't load it.
 ├── memory/repos/    # Per-repo knowledge docs
 ├── hooks/           # Claude Code hook scripts
 ├── runs/            # Crew runs: brief, events, report, worktree/ per run
-├── chats/           # Drover chats: meta.json, events.jsonl, mcp.json per chat
+├── chats/           # Drover chats: meta.json, events.jsonl, mcp.json, settings.json per chat
+├── drover/          # settings.json: what Drover runs without a card (his to edit)
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees
 ```

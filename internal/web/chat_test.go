@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -404,6 +405,49 @@ func TestMarkdownEscapesAndLinksHTTPSOnly(t *testing.T) {
 	}
 	if strings.Contains(got, "<script>") || strings.Contains(got, `href="javascript`) {
 		t.Errorf("markdown let markup through:\n%s", got)
+	}
+}
+
+func TestChatSaysWhatDroverRunsWithoutAsking(t *testing.T) {
+	c := newChatServer(t, Inputs{})
+	var opened []string
+	c.s.OpenFile = func(path string) error {
+		opened = append(opened, path)
+		return nil
+	}
+	path := c.m.SettingsPath()
+	page := get(t, c.s.Handler(), "/chats/new").Body.String()
+	for _, want := range []string{"Drover runs read-only commands without asking.", "Edit the list", "<code>" + path + "</code>", `data-action="open-settings"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("chat page is missing %q", want)
+		}
+	}
+	res := c.post("/drover/settings/open", nil)
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent || len(opened) != 1 || opened[0] != path {
+		t.Fatalf("Open the file = %d, opened %v; want %s", res.StatusCode, opened, path)
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "Bash(ox asks)") {
+		t.Errorf("Open the file didn't write the defaults first: %v %s", err, b)
+	}
+
+	c.s.OpenFile = func(string) error { return errors.New("no editor") }
+	res = c.post("/drover/settings/open", nil)
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusInternalServerError || !strings.Contains(string(b), "Open it in your editor yourself") {
+		t.Errorf("a failed open = %d %q, want a way on", res.StatusCode, b)
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, c.url+"/drover/settings/open", strings.NewReader("{}"))
+	req.Header.Set("Origin", "https://evil.example")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden || len(opened) != 1 {
+		t.Errorf("another site's open = %d, want 403 and nothing opened", res.StatusCode)
 	}
 }
 

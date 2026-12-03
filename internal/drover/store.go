@@ -90,8 +90,9 @@ const (
 
 // Fixes an error can offer, beyond Try again.
 const (
-	FixSignIn  = "signin"  // claude is signed out
-	FixInstall = "install" // there's no claude to run
+	FixSignIn   = "signin"   // claude is signed out
+	FixInstall  = "install"  // there's no claude to run
+	FixSettings = "settings" // Drover's settings file can't be read
 )
 
 // Decisions on a permission card.

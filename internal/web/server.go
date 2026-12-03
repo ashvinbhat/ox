@@ -68,6 +68,7 @@ type Server struct {
 	Every       time.Duration
 	AllowRemote bool
 	Chats       *drover.Manager
+	OpenFile    func(path string) error // opens a file in his editor; nil means open -t
 	Desktop     *ThreadSource
 
 	logCache

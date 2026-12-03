@@ -66,6 +66,13 @@
 <button type="submit" class="later">Reply when it stops</button>
 <button type="submit" class="send" aria-label="Send"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 L9 4"/><path d="M4.5 8.5 L9 4 L13.5 8.5"/></svg></button>
 </form>
+<details class="rules">
+<summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>Drover runs read-only commands without asking. <span class="rules-edit">Edit the list</span></span></summary>
+<div class="rules-body">
+<p>The list is in <code>{{.Settings}}</code>: what Drover runs without asking, what always asks, and files it refuses to read. An edit reaches a chat the next time its Drover starts: a new chat, or one that's been quiet 15 minutes.</p>
+<div class="actions"><button type="button" class="btn soft sm" data-action="open-settings">Open the file</button></div>
+</div>
+</details>
 </main>
 </div>
 </div>
@@ -93,14 +100,15 @@
 <details class="tools" data-key="{{(index .Tools.Calls 0).Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Tools.Summary}}{{with .Tools.Yours}} · <b class="yours">{{.}}</b>{{end}}</span>{{if .Tools.Running}}<span class="spin" aria-label="running"></span>{{end}}</summary>
 <ul class="calls">
 {{- range .Tools.Calls}}
-<li class="call{{if .IsError}} bad{{end}}"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if eq .Answer "why"}} <span class="call-state">not run: you asked why</span>{{else if eq .Answer "deny"}} <span class="call-state">you denied it</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}{{if eq .Answer "allow"}} <span class="call-yours">you allowed it</span>{{end}}</div>{{with .Output}}<pre class="out">{{.}}</pre>{{end}}</li>
+<li class="call{{if .IsError}} bad{{end}}"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if eq .Answer "why"}} <span class="call-state">not run: you asked why</span>{{else if eq .Answer "deny"}} <span class="call-state">you denied it</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .Refused}} <span class="call-state">refused: on the deny list</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}{{if eq .Answer "allow"}} <span class="call-yours">you allowed it</span>{{end}}</div>{{with .Output}}<pre class="out">{{.}}</pre>{{end}}</li>
 {{- end}}
 </ul>
 </details>
 {{- else if .Error}}
 <div class="problem"><b>{{.Text}}</b>
 {{- if eq .Fix "signin"}}<p>Drover isn't signed in to Claude. In a terminal, run <code>claude auth login</code> and sign in with your Team account, then press Try again.</p>
-{{- else if eq .Fix "install"}}<p>ox serve can't run <code>claude</code>. Check that <code>claude --version</code> works in the terminal you start ox serve from, restart ox serve, then press Try again.</p>{{end}}
+{{- else if eq .Fix "install"}}<p>ox serve can't run <code>claude</code>. Check that <code>claude --version</code> works in the terminal you start ox serve from, restart ox serve, then press Try again.</p>
+{{- else if eq .Fix "settings"}}<p>Fix the file, or delete it so ox writes the defaults again, then press Try again.</p><div class="actions"><button type="button" class="btn soft sm" data-action="open-settings">Open the file</button></div>{{end}}
 {{- if .Latest}}<div class="actions when-yours"><button type="button" class="btn primary sm" data-action="retry">Try again</button></div>{{end}}</div>
 {{- else if eq .End "stopped"}}<p class="end">You stopped this turn.</p>
 {{- else if eq .End "restarted"}}<p class="end">ox restarted before Drover finished.{{if .Latest}} <button type="button" class="btn soft sm when-yours" data-action="continue">Continue</button>{{end}}</p>

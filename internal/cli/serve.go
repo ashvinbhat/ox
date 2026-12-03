@@ -134,6 +134,7 @@ func droverConfig(oxHome, addr string, changed func()) (drover.Config, error) {
 		Dir:       dir,
 		Env:       crew.CleanEnv(os.Environ(), secrets),
 		PermitURL: "http://" + addr + "/drover/mcp",
+		Settings:  drover.SettingsPath(oxHome),
 		OnChange:  changed,
 	}, nil
 }

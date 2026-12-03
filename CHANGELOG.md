@@ -48,8 +48,9 @@ mission harness is frozen.
   turns, with Show earlier. While a thread runs, new turns stream in from
   its growing transcript. Your first reply forks the thread's Claude session
   into a Drover chat (`claude -p --resume <session> --fork-session`, with
-  the thread's model and effort, in its folder), so the thread's own
-  transcript is never written; later replies resume the fork. A thread
+  the thread's model and effort, in its folder, under Drover's own
+  settings like any chat), so the thread's own transcript is never written;
+  later replies resume the fork. A thread
   mid-turn is never forked: the page says so and offers Reply when it stops,
   which holds the reply until the turn ends. From then on home lists that
   one chat in the thread's place, never both, and its page keeps the
@@ -58,6 +59,28 @@ mission harness is frozen.
   review, the memory check, a PR to merge) opens a new Drover chat about it.
   Every link to a thread goes through one helper, and the `claude://` deep
   link is gone.
+- Drover runs read-only commands without a card: `ox now`, `ox asks`,
+  `ox journal`, `ox reviews`, `ox version` and `ox memory recall` reads,
+  `yoke ready|show|list|context`, `gh pr view|list|checks|diff`,
+  `gh issue view`, `gh run view|list`, and reads in the `~/.ox` folders that
+  hold no secrets (journal, asks, reviews, parked, chats, memory, logs), plus
+  memory and skills under `~/.claude`. git's reads already run without one.
+  The list is Drover's own, in `~/.ox/drover/settings.json`: written with the
+  defaults when missing, never rewritten, so your edits stay, and your user
+  settings and desktop threads don't change. Every write under an allowed
+  command (`ox asks drop|snooze|refresh`, `ox journal add|own-it|recap`,
+  `ox now --mention`, `git log|diff|show --output`) always shows a card.
+  Secrets are refused, not asked: `~/.ox/secrets.env*`, `~/.ox/ox.yaml*`,
+  `.env` files, `~/.ssh`, `~/.aws`, rclone, gh, gcloud and kube config, and
+  files named like credentials or tokens. ox adds those denies back, turns
+  bypass mode off and drops any API key from the file each time a chat's
+  claude starts. Commands with writing subcommands are allowed in exact forms
+  only: Claude matches rules on the command's text, and `ox asks dr""op`
+  would slip past an ask rule. A quiet fold under the chat's input says
+  "Drover runs read-only commands without asking. Edit the list" and opens
+  the file; a refused read shows as "refused to read secrets.env: it's on
+  Drover's deny list"; a settings file ox can't read stops the chat with the
+  file named and Open the file, then Try again.
 - Drover chats in `ox serve`: talk to Drover in the browser instead of the
   desktop app. New chat, the box under the queue, and Talk to Drover on each
   ask (a chat seeded with the ask's text, kind and thread) start one. Each
