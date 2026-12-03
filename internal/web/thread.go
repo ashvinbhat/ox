@@ -462,7 +462,7 @@ func (s *Server) watchQueued(done <-chan struct{}) {
 	}
 }
 
-// logs caches transcript readers by path.
+// logCache keeps transcript readers by path, shared by every page.
 type logCache struct {
 	logMu sync.Mutex
 	logs  map[string]*drover.HistoryLog
