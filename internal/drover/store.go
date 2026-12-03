@@ -98,8 +98,12 @@ const (
 const (
 	Allow = "allow"
 	Deny  = "deny"
+	Why   = "why"   // he asked Drover why it wants the call; it doesn't run
 	Ended = "ended" // the turn ended first: stopped, or ox restarted
 )
+
+// WhyText is his message when he asks Drover why it wants a call.
+const WhyText = "Why do you want to run that?"
 
 // Event is one line of a chat's log.
 type Event struct {

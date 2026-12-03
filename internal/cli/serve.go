@@ -169,7 +169,11 @@ func homeInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 	in.Named = asks.LoadNamed(oxHome)
 	in.Stops, _ = stops.Load(oxHome)
 	urls := map[string]string{}
+	started := map[string]time.Time{}
 	for _, s := range sessions {
+		if s.CreatedMs > 0 {
+			started[s.ID] = time.UnixMilli(int64(s.CreatedMs))
+		}
 		for _, p := range s.PRs {
 			urls[prRef(p.Repo, p.Number)] = p.URL
 		}
@@ -178,7 +182,7 @@ func homeInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 		if t.Dropped {
 			continue
 		}
-		wt := web.Thread{ID: t.SessionID, Title: t.Title, State: t.State, Recap: t.Recap, LastActive: t.LastActive}
+		wt := web.Thread{ID: t.SessionID, Title: t.Title, State: t.State, Recap: t.Recap, LastActive: t.LastActive, Started: started[t.SessionID]}
 		for _, ref := range t.PRs {
 			wt.PRs = append(wt.PRs, web.PRLink{Ref: ref, URL: urls[ref]})
 		}

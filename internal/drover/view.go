@@ -43,11 +43,22 @@ type Part struct {
 	Latest bool // the chat's last part, so its buttons work
 }
 
-// Tools is a run of tool calls folded into one quiet line.
+// Tools is a run of tool calls folded into one quiet line. Yours counts
+// the calls he allowed: answered cards fold in here, so only a card still
+// waiting on him stands on its own.
 type Tools struct {
 	Summary string
+	Yours   string // "3 you allowed"
 	Calls   []*Call
 	Running bool
+}
+
+// Line is the fold's whole line, as home shows it.
+func (t *Tools) Line() string {
+	if t.Yours == "" {
+		return t.Summary
+	}
+	return t.Summary + " · " + t.Yours
 }
 
 // Call is one tool call in the fold.
@@ -58,8 +69,11 @@ type Call struct {
 	Output  string
 	IsError bool
 	Done    bool
-	Waiting bool // a card for it waits on him
-	Denied  bool
+	Waiting bool   // a card for it waits on him
+	Denied  bool   // it didn't run: he said no, asked why, or the turn ended
+	Answer  string // his answer to its card: Allow, Deny, Why or Ended
+	card    bool   // a card was raised for it
+	standIn bool   // made from a card that matched no call
 }
 
 // Card is a permission card.
@@ -70,7 +84,6 @@ type Card struct {
 	Why      string // Claude's own description of the call, when it gave one
 	Show     string // what the call does, in full: the command, the file, the URL
 	Input    string // the exact input, pretty JSON
-	Decision string // "" while it waits, else allow, deny or ended
 }
 
 // Blocks lays out a chat's log. state is the chat's state now: a turn
@@ -79,11 +92,21 @@ func Blocks(evs []Event, state State) []Block { return View(evs, state, "") }
 
 // View is Blocks with the text Drover is writing right now at the end of
 // the running turn.
+//
+// A card he answered doesn't stand on its own: it folds into its call's
+// tool line, which counts what he allowed. Only a card still waiting shows.
 func View(evs []Event, state State, draft string) []Block {
 	var out []Block
 	var turn *Turn
 	calls := map[string]*Call{}
-	cards := map[string]*Card{}
+	var order []*Call
+	cardCall := map[string]*Call{}
+	answered := map[string]bool{}
+	for _, ev := range evs {
+		if ev.Kind == KindDecided {
+			answered[ev.ID] = true
+		}
+	}
 	lastYou := 0
 	open := func() *Turn {
 		if turn == nil {
@@ -109,39 +132,44 @@ func View(evs []Event, state State, draft string) []Block {
 			if skipTool(ev.Tool) {
 				continue
 			}
-			t := open()
-			var g *Tools
-			if n := len(t.Parts); n > 0 && t.Parts[n-1].Tools != nil {
-				g = t.Parts[n-1].Tools
-			} else {
-				g = &Tools{}
-				t.Parts = append(t.Parts, Part{Tools: g})
-			}
+			g := group(open())
 			c := &Call{id: ev.ID, Tool: toolName(ev.Tool), Detail: detail(ev.Input)}
 			calls[ev.ID] = c
+			order = append(order, c)
 			g.Calls = append(g.Calls, c)
 		case KindResult:
 			if c := calls[ev.ID]; c != nil {
 				c.Done, c.Output, c.IsError, c.Waiting = true, ev.Text, ev.IsError, false
 			}
 		case KindPermit:
+			c := cardFor(ev, calls, order)
+			if answered[ev.ID] {
+				if c == nil {
+					// No call to fold into: the card stands in for it.
+					c = &Call{id: "card-" + ev.ID, Tool: toolName(ev.Tool), Detail: detail(ev.Input), standIn: true}
+					g := group(open())
+					g.Calls = append(g.Calls, c)
+				}
+				c.card = true
+				cardCall[ev.ID] = c
+				continue
+			}
 			t := open()
-			card := newCard(ev)
-			cards[ev.ID] = card
-			t.Parts = append(t.Parts, Part{Card: card})
-			if c := calls[ev.Text]; c != nil {
-				c.Waiting = true
+			t.Parts = append(t.Parts, Part{Card: newCard(ev)})
+			if c != nil {
+				c.card, c.Waiting = true, true
+				cardCall[ev.ID] = c
 			}
 		case KindDecided:
-			if card := cards[ev.ID]; card != nil {
-				card.Decision = ev.Decision
-				if ev.Decision != Allow {
-					for _, c := range calls {
-						if c.Waiting {
-							c.Waiting, c.Denied = false, true
-						}
-					}
-				}
+			c := cardCall[ev.ID]
+			if c == nil {
+				continue
+			}
+			c.Waiting, c.Answer = false, ev.Decision
+			if ev.Decision != Allow {
+				c.Denied = true
+			} else if c.standIn {
+				c.Done = true // allowed; its result has no call to land on
 			}
 		case KindEnd:
 			if ev.Text == "stopped" || ev.Text == "restarted" {
@@ -166,6 +194,7 @@ func View(evs []Event, state State, draft string) []Block {
 		for _, p := range b.Turn.Parts {
 			if p.Tools != nil {
 				p.Tools.Summary = summarize(p.Tools.Calls)
+				p.Tools.Yours = yours(p.Tools.Calls)
 				for _, c := range p.Tools.Calls {
 					if !c.Done && !c.Denied {
 						p.Tools.Running = running && b.Turn == turn
@@ -188,9 +217,49 @@ func View(evs []Event, state State, draft string) []Block {
 	return out
 }
 
+// group is the turn's tool line to add a call to: its last part if that's
+// one, else a new one.
+func group(t *Turn) *Tools {
+	if n := len(t.Parts); n > 0 && t.Parts[n-1].Tools != nil {
+		return t.Parts[n-1].Tools
+	}
+	g := &Tools{}
+	t.Parts = append(t.Parts, Part{Tools: g})
+	return g
+}
+
+// cardFor is the call a card asks about: the one its tool_use id names,
+// else the latest call of that tool still waiting to run.
+func cardFor(ev Event, calls map[string]*Call, order []*Call) *Call {
+	if c := calls[ev.Text]; c != nil {
+		return c
+	}
+	name := toolName(ev.Tool)
+	for i := len(order) - 1; i >= 0; i-- {
+		if c := order[i]; c.Tool == name && !c.Done && !c.card {
+			return c
+		}
+	}
+	return nil
+}
+
+// yours counts the calls in a fold he allowed.
+func yours(calls []*Call) string {
+	n := 0
+	for _, c := range calls {
+		if c.Answer == Allow {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d you allowed", n)
+}
+
 func waiting(t *Turn) bool {
 	for _, p := range t.Parts {
-		if p.Card != nil && p.Card.Decision == "" {
+		if p.Card != nil {
 			return true
 		}
 	}
@@ -314,6 +383,9 @@ func summarizeTop(calls []*Call, top int) string {
 		case c.Waiting:
 			pending = append(pending, "waiting on you to allow "+what)
 			continue
+		case c.Denied && c.Answer == Why:
+			pending = append(pending, "didn't run "+what+" yet: you asked why")
+			continue
 		case c.Denied:
 			pending = append(pending, "didn't run "+what)
 			continue
@@ -424,6 +496,7 @@ type Summary struct {
 	Meta
 	Status string // what it's doing, or what it last said
 	Card   string // the open card's question and what it does
+	Cards  int    // cards waiting on him
 	Failed bool   // its last turn ended in an error
 }
 
@@ -431,6 +504,16 @@ type Summary struct {
 func Summarize(m Meta, evs []Event) Summary {
 	s := Summary{Meta: m}
 	blocks := Blocks(evs, m.State)
+	for _, b := range blocks {
+		if b.Turn == nil {
+			continue
+		}
+		for _, p := range b.Turn.Parts {
+			if p.Card != nil {
+				s.Cards++
+			}
+		}
+	}
 	for i := len(blocks) - 1; i >= 0 && s.Status == ""; i-- {
 		t := blocks[i].Turn
 		if t == nil {
@@ -442,7 +525,7 @@ func Summarize(m Meta, evs []Event) Summary {
 		for j := len(t.Parts) - 1; j >= 0 && s.Status == ""; j-- {
 			p := t.Parts[j]
 			switch {
-			case p.Card != nil && p.Card.Decision == "":
+			case p.Card != nil:
 				s.Card = strings.TrimSuffix(p.Card.Question, "?")
 				if p.Card.Show != "" {
 					s.Card += ": " + clipRunes(strings.Join(strings.Fields(p.Card.Show), " "), 80)
@@ -455,7 +538,7 @@ func Summarize(m Meta, evs []Event) Summary {
 			case p.End == "restarted":
 				s.Status = "ox restarted before Drover finished"
 			case p.Tools != nil:
-				s.Status = p.Tools.Summary
+				s.Status = p.Tools.Line()
 			case p.Text != "":
 				s.Status = plainLine(p.Text)
 			}

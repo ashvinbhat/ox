@@ -5,7 +5,8 @@
 #   hello    replays $FAKE_HELLO (a scrubbed live turn), @SESSION@ standing
 #            for the session it was given
 #   permit   asks ox's permit tool over HTTP (the URL and token from the
-#            --mcp-config file) to run `touch probe`, then says what it heard
+#            --mcp-config file) to run `touch probe`, then says what it heard:
+#            allowed, denied, or asked why
 #   slow     writes part of a message, then waits for an interrupt
 #   stuck    starts a turn and never ends it, ignoring an interrupt
 #   authfail replays $FAKE_AUTH (Claude Code signed out)
@@ -64,6 +65,9 @@ while IFS= read -r line; do
         *'\"behavior\":\"allow\"'*)
           printf '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_fake1","type":"tool_result","content":"made it","is_error":false}]},"session_id":"%s"}\n' "$session"
           say "allowed"; result "allowed" ;;
+        *'Why do you want to run that?'*)
+          printf '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_fake1","type":"tool_result","content":"he asked why","is_error":true}]},"session_id":"%s"}\n' "$session"
+          say "asked why"; result "asked why" ;;
         *)
           printf '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_fake1","type":"tool_result","content":"denied by ox","is_error":true}]},"session_id":"%s"}\n' "$session"
           say "denied"; result "denied" ;;

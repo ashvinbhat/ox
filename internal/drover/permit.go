@@ -62,6 +62,8 @@ func answer(decision string, input map[string]any) *mcp.CallToolResult {
 		out = map[string]any{"behavior": "allow", "updatedInput": input}
 	case Ended:
 		out = map[string]any{"behavior": "deny", "message": "Ashvin stopped this turn before answering. Don't retry it."}
+	case Why:
+		out = map[string]any{"behavior": "deny", "message": "Ashvin hasn't said no. He asks: " + WhyText + " Answer him in a sentence or two, then make the same call again so he can allow it."}
 	default:
 		out = map[string]any{"behavior": "deny", "message": "Ashvin denied this in the ox chat. Don't retry it; say what you'd do instead, or ask him."}
 	}
@@ -122,9 +124,11 @@ func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input j
 	return decision
 }
 
-// Decide answers a card: Allow once or Deny.
+// Decide answers a card: Allow once, Deny, or Ask Drover why. Why doesn't
+// run the call: Claude can't speak while its call waits on the card, so
+// the card closes with his question, and Drover answers and asks again.
 func (m *Manager) Decide(chat, card, decision string) error {
-	if decision != Allow && decision != Deny {
+	if decision != Allow && decision != Deny && decision != Why {
 		return ErrGone
 	}
 	m.mu.Lock()
@@ -136,6 +140,9 @@ func (m *Manager) Decide(chat, card, decision string) error {
 	delete(m.permits, card)
 	m.mu.Unlock()
 	m.log(chat, Event{Time: m.cfg.Now(), Kind: KindDecided, ID: card, Decision: decision})
+	if decision == Why {
+		m.log(chat, Event{Time: m.cfg.Now(), Kind: KindYou, Text: WhyText})
+	}
 	pm.answer <- decision
 	return nil
 }

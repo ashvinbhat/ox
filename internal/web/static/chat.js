@@ -1,7 +1,10 @@
 // A Drover chat. The server streams the chat as blocks (his messages and
 // Drover's turns) and swaps each in by id as it changes; this sends his
 // messages and the buttons' actions, keeps open folds open, and follows
-// the bottom while he's there.
+// the bottom while he's there. Home's version rides the same stream and
+// goes on to the rail (rail.js) as an ox:version event. What he's typed and
+// not sent is kept per chat in this tab, so moving away and back loses
+// nothing.
 (() => {
   'use strict';
   const body = document.body;
@@ -18,6 +21,20 @@
   const threadID = body.dataset.thread || '';
   let chat = body.dataset.chat || '';
   let events = null;
+
+  const draftKey = () => 'ox.draft.' + (threadID ? 'thread:' + threadID : chat || 'new');
+  function keepDraft() {
+    try {
+      if (box.value.trim()) sessionStorage.setItem(draftKey(), box.value);
+      else sessionStorage.removeItem(draftKey());
+    } catch (e) { /* not kept */ }
+  }
+  function restoreDraft() {
+    try {
+      const kept = sessionStorage.getItem(draftKey());
+      if (kept) box.value = kept;
+    } catch (e) { /* nothing kept */ }
+  }
 
   async function post(url, data) {
     const res = await fetch(url, {
@@ -86,6 +103,10 @@
     if (!url) return;
     if (events) events.close();
     events = new EventSource(url);
+    document.dispatchEvent(new CustomEvent('ox:stream'));
+    events.addEventListener('version', (e) => {
+      document.dispatchEvent(new CustomEvent('ox:version', { detail: e.data }));
+    });
     events.addEventListener('block', (e) => {
       const d = JSON.parse(e.data);
       put(d.id, d.html);
@@ -125,6 +146,7 @@
         body.dataset.chat = chat;
         hidePin();
         box.value = '';
+        keepDraft();
         autosize();
         if (res.queued) showHeld(text);
         else setState('working');
@@ -133,6 +155,8 @@
       }
       if (!chat) {
         const res = await post('/chats', { text });
+        box.value = '';
+        keepDraft();
         chat = res.id;
         body.dataset.chat = chat;
         history.replaceState(null, '', res.url);
@@ -141,6 +165,7 @@
         await post('/chats/' + encodeURIComponent(chat) + '/send', { text });
       }
       box.value = '';
+      keepDraft();
       autosize();
       setState('working');
       toBottom();
@@ -159,7 +184,10 @@
       send();
     }
   });
-  box.addEventListener('input', autosize);
+  box.addEventListener('input', () => {
+    autosize();
+    keepDraft();
+  });
 
   // The pinned decision's own actions: snooze it, or drop it as not needed
   // with an optional reason, each with Undo.
@@ -260,7 +288,7 @@
     b.disabled = true;
     showError(null);
     try {
-      if (action === 'allow' || action === 'deny') {
+      if (action === 'allow' || action === 'deny' || action === 'why') {
         await post('/chats/' + encodeURIComponent(chat) + '/permits/' + encodeURIComponent(b.dataset.card), { decision: action });
       } else {
         await post('/chats/' + encodeURIComponent(chat) + '/' + action);
@@ -274,7 +302,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
     const typing = e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (typing) {
       e.target.blur();
@@ -283,6 +311,7 @@
     location.href = '/';
   });
 
+  restoreDraft();
   markEmpty();
   autosize();
   toBottom();

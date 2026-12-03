@@ -42,6 +42,7 @@ type Thread struct {
 	State      desktop.State
 	Recap      string
 	LastActive time.Time
+	Started    time.Time // when it began, so the rail's order holds still
 	PRs        []PRLink
 }
 
@@ -84,6 +85,8 @@ type Item struct {
 	// Waited is the age in words. It's left out of the page's version, so
 	// a minute passing doesn't push a refresh.
 	Waited string `json:"-"`
+	// Since is when it started waiting, for ranking ⌘K's results.
+	Since time.Time `json:"-"`
 }
 
 // Line is one fact in a peek, a link when URL is set.
@@ -240,7 +243,7 @@ func (ix lookup) unforked(threads []Thread) []Thread {
 
 // chatItem is a chat waiting on him: a permission card, or his reply.
 func chatItem(c drover.Summary, now time.Time) Item {
-	it := Item{ID: chatPrefix + c.ID, Waited: waited(now.Sub(c.Updated)), Actions: openChat(c.Meta)}
+	it := Item{ID: chatPrefix + c.ID, Waited: waited(now.Sub(c.Updated)), Since: c.Updated, Actions: openChat(c.Meta)}
 	switch {
 	case c.State == drover.StatePermit:
 		it.Kind, it.Tone, it.Text, it.Where = "Allow", tonePeach, sentence(c.Card), c.Title
@@ -273,7 +276,7 @@ func openChat(m drover.Meta) []Action {
 }
 
 func (ix lookup) item(a asks.Ask, now time.Time) Item {
-	it := Item{ID: a.ID, Where: a.Where, Stale: a.Stale, Waited: waited(now.Sub(a.Since)), Thread: a.Thread}
+	it := Item{ID: a.ID, Where: a.Where, Stale: a.Stale, Waited: waited(now.Sub(a.Since)), Since: a.Since, Thread: a.Thread}
 	if isWeb(a.Link) {
 		it.Link = a.Link
 	}
@@ -627,10 +630,10 @@ func threadURL(id string) string {
 	return threadPath + id
 }
 
-// isLink says whether a URL is one home links to: an https page, or a
-// chat's or a thread's page on this server.
+// isLink says whether a URL is one home links to: an https page, a chat's
+// or a thread's page on this server, or home with an item open.
 func isLink(u string) bool {
-	if isWeb(u) || chatPath.MatchString(u) {
+	if isWeb(u) || chatPath.MatchString(u) || homeAtPath.MatchString(u) {
 		return true
 	}
 	id, ok := strings.CutPrefix(u, threadPath)

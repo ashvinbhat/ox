@@ -55,7 +55,7 @@ func TestHomePageShowsLayoutA(t *testing.T) {
 	}
 	body := rec.Body.String()
 	order := []string{
-		`<svg class="mark"`, ">Home<", `placeholder="Jump to a chat, task or memory"`, "⌘K",
+		`<svg class="mark"`, ">Home<", `<button type="button" class="find" data-jump><span>Jump to a chat or an ask</span>`, "⌘K",
 		"YOUR MOVE", `<span class="chip peach">Send</span>`, "from Weekly release",
 		"Post the text below in #releases?", `<blockquote class="quote">Release 48 is live in prod. Full notes in Notion.</blockquote>`,
 		"ALSO NEEDS YOU", `<span class="chip lavender">Call</span>`, `<span class="where">Segment export review</span>`,

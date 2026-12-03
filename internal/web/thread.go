@@ -230,7 +230,7 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 	now := s.Now()
 	td, turns := s.threadView(sess, r.URL.Query().Get("all") == "1", now)
 	s.blocks(&td, turns)
-	d := chatData{Token: s.csrf(), Title: sess.Title, State: drover.StateYours, ThreadID: id, Thread: &td}
+	d := chatData{Token: s.csrf(), Title: sess.Title, State: drover.StateYours, ThreadID: id, Thread: &td, Rail: s.rail(threadURL(id))}
 	if d.Title == "" {
 		d.Title = "Untitled chat"
 	}
@@ -246,7 +246,8 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 
 // threadEvents streams a thread's page: its turns as the transcript grows,
 // then the chat that continues it, and the page's state when it changes.
-// Blocks are swapped in by id, as on a chat's page.
+// Blocks are swapped in by id, as on a chat's page. Home's version rides
+// along for the rail.
 func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, ok := s.thread(id); !ok {
@@ -338,6 +339,12 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 	if push(true) != nil {
 		return
 	}
+	versions := s.subscribe()
+	defer s.unsubscribe(versions)
+	if send("version", s.version()) != nil {
+		return
+	}
+	fl.Flush()
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
 	ping := time.NewTicker(keepAlive)
@@ -359,6 +366,11 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 			if push(false) != nil {
 				return
 			}
+		case ver := <-versions:
+			if send("version", ver) != nil {
+				return
+			}
+			fl.Flush()
 		case <-ping.C:
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 				return
