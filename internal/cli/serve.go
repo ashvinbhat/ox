@@ -34,6 +34,10 @@ const AddrEnv = "OX_ADDR"
 // starts in by default.
 const DroverDirEnv = "OX_DROVER_DIR"
 
+// QuietEnv changes how long a goal's run may go quiet before the engine
+// restarts it (20 minutes); live checks shorten it.
+const QuietEnv = "OX_ENGINE_QUIET"
+
 var serveAllowRemote bool
 
 var serveCmd = &cobra.Command{
@@ -144,7 +148,14 @@ func goalEngine(ctx context.Context, cfg *config.Config, chats *drover.Manager, 
 	if err != nil {
 		return nil, err
 	}
+	var quiet time.Duration
+	if q := os.Getenv(QuietEnv); q != "" {
+		if quiet, err = time.ParseDuration(q); err != nil || quiet < 10*time.Second {
+			return nil, fmt.Errorf("%s=%q: give a duration of 10s or more, like 90s", QuietEnv, q)
+		}
+	}
 	return engine.New(ctx, engine.Config{
+		Quiet:    quiet,
 		Home:     cfg.Home,
 		Agent:    func(name string) (crew.Agent, error) { return crew.FromConfig(name, cfg.Crew, secrets) },
 		Policy:   crew.PolicyFrom(cfg.Crew),

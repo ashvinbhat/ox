@@ -426,7 +426,11 @@ func (s *Server) goalRunPage(w http.ResponseWriter, r *http.Request, sh shot, g 
 	if run.Crew != "" && s.OxHome != "" {
 		if e, err := crew.NewStore(s.OxHome).Get(run.Crew); err == nil {
 			evs, _ := e.Events()
-			rd.Touched = touchedBy(evs, e.Worktree)
+			var changed []string
+			if e.Report != nil {
+				changed = e.Report.Changed
+			}
+			rd.Touched = touchedBy(evs, e.Worktree, changed)
 		}
 	}
 	d := s.pageData(sh, clip(run.Title, 60), runURL(run.ID))
@@ -565,33 +569,39 @@ type touched struct {
 // touchedMax keeps each list to a page.
 const touchedMax = 60
 
-// touchedBy reads a run's events: an edit's path inside the worktree shows
-// relative; one outside it is a write outside.
-func touchedBy(evs []crew.Event, worktree string) touched {
+// touchedBy reads a run's events and the files its report says changed
+// against the base, which holds what a shell command wrote: an edit's path
+// inside the worktree shows relative; one outside it is a write outside.
+func touchedBy(evs []crew.Event, worktree string, changed []string) touched {
 	var t touched
 	seen := map[string]bool{}
+	add := func(p string) {
+		if rel, ok := strings.CutPrefix(p, worktree+"/"); ok && worktree != "" {
+			p = rel
+		}
+		if seen[p] || p == "" {
+			return
+		}
+		seen[p] = true
+		if filepath.IsAbs(p) {
+			t.Outside = append(t.Outside, p)
+		} else if len(t.Files) < touchedMax {
+			t.Files = append(t.Files, p)
+		}
+	}
 	for _, ev := range evs {
 		text := strings.TrimSpace(ev.Text)
 		switch ev.Kind {
 		case crew.KindEdit:
-			p := text
-			if rel, ok := strings.CutPrefix(p, worktree+"/"); ok && worktree != "" {
-				p = rel
-			}
-			if seen[p] || p == "" {
-				continue
-			}
-			seen[p] = true
-			if filepath.IsAbs(p) {
-				t.Outside = append(t.Outside, p)
-			} else if len(t.Files) < touchedMax {
-				t.Files = append(t.Files, p)
-			}
+			add(text)
 		case crew.KindRun:
 			if text != "" && len(t.Commands) < touchedMax {
 				t.Commands = append(t.Commands, clip(text, 160))
 			}
 		}
+	}
+	for _, f := range changed {
+		add(f)
 	}
 	sort.Strings(t.Files)
 	return t

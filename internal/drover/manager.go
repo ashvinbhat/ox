@@ -286,9 +286,13 @@ func (m *Manager) send(id, text, context string) error {
 		return ErrBusy
 	}
 	you := Event{Time: m.cfg.Now(), Kind: KindYou, Text: text, Context: strings.TrimSpace(context)}
-	if meta.Ask != nil && !meta.Started && !m.sent(id) {
+	switch {
+	case m.sent(id):
+	case meta.Ask != nil && !meta.Started:
 		you.Context = AskContext(*meta.Ask)
-	} else if meta.Brief != "" && !meta.Started && !m.sent(id) {
+	case meta.Run != "":
+		you.Context = strings.TrimSpace(FlyNote + "\n\n" + meta.Brief)
+	case meta.Brief != "" && !meta.Started:
 		you.Context = meta.Brief
 	}
 	if _, err := m.cfg.Store.Append(id, you); err != nil {

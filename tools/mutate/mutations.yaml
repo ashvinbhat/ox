@@ -615,8 +615,8 @@
 
 - why: no dead ends, every track on the side list opens Today on that track
   file: internal/web/side.go
-  from: "URL: trackURL(tr.Label)})"
-  to: "URL: \"\"})"
+  from: "URL: trackURL(tr.Label), Goals: byTrack[tr.Label]})"
+  to: "URL: \"\", Goals: byTrack[tr.Label]})"
 
 - why: no dead ends, every ⌘K result goes somewhere
   file: internal/web/jump.go

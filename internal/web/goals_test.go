@@ -3,11 +3,13 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ashvinbhat/ox/internal/cards"
+	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/engine"
 	"github.com/ashvinbhat/ox/internal/goals"
 )
@@ -297,5 +299,19 @@ func TestStopWords(t *testing.T) {
 		if got := stopWords(in); got != want {
 			t.Errorf("stopWords(%q) = %v", in, got)
 		}
+	}
+}
+
+// What a run touched counts the files its report says changed, so a file a
+// shell command wrote shows with the ones the agent edited.
+func TestWhatARunTouched(t *testing.T) {
+	evs := []crew.Event{{Kind: crew.KindEdit, Text: "/wt/greet.go"}, {Kind: crew.KindEdit, Text: "/etc/hosts"},
+		{Kind: crew.KindRun, Text: "cat >> README.md <<'EOF'"}, {Kind: crew.KindEdit, Text: "greet.go"}}
+	got := touchedBy(evs, "/wt", []string{"greet.go", "README.md"})
+	if !slices.Equal(got.Files, []string{"README.md", "greet.go"}) || !slices.Equal(got.Outside, []string{"/etc/hosts"}) || len(got.Commands) != 1 {
+		t.Errorf("touched = %+v", got)
+	}
+	if want := "What it touched · 2 files, 1 command, 1 write outside its worktree"; got.Line() != want {
+		t.Errorf("line = %q, want %q", got.Line(), want)
 	}
 }

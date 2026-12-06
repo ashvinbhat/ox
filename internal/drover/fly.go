@@ -14,6 +14,10 @@ type FlyRef struct {
 
 var runRef = regexp.MustCompile(`^g[0-9]{1,9}-[0-9]{1,6}$`)
 
+// FlyNote leads his first message in a chat flying a run: the run's brief
+// asked for ox's blocks, and a chat with him wants plain words.
+const FlyNote = "He flies this run himself now, in this chat: talk to him in plain words. Until he hands it back, write no <ox-step>, <ox-ask> or <ox-report> blocks; ask him here instead."
+
 // Fly opens his own chat with a run: in its worktree, resuming the run's
 // Claude session, which is ox's own (no desktop thread to fork). A run with
 // no session gets a fresh chat that sends its brief with his first

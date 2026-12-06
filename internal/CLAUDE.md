@@ -238,12 +238,14 @@ It sits here so threads that aren't about ox don't load it.
 - `internal/engine` — moves goals' runs along inside ox serve (`New`,
   `Run`, `Tick` every 5s), with no model. The rules: every start is a Start
   card (`raiseStart`, `waitCard`); a quiet run (`Quiet`, 20 minutes)
-  restarts fresh at its step with its brief at most `MaxRestarts` (2)
+  (`OX_ENGINE_QUIET` changes it for a live check) restarts fresh at its
+  step with its brief at most `MaxRestarts` (2)
   times, then raises a card; every wait has a card (`ensureCard`, and
   `ThreadCards` for desktop threads waiting on him); before a run closes a
   fresh check runs on Codex when `Policy.CodexReady`, else a fresh Claude,
-  from `CheckPrompt`, which gets only the goal, the run's brief and steps
-  and the diff's base, never the builder's notes; a failed check goes back
+  from `CheckPrompt`, which gets only the run's steps and brief, the goal
+  as background and the diff's base, never the builder's notes, and runs
+  the whole suite; a failed check goes back
   to the builder `MaxFixes` (2) times, then a card; it ends with the PR up
   (`GH`, which runs only `gh pr view|create`: `neverMerges`) and a Merge
   card that opens GitHub. The off switch pauses each run at its next
@@ -251,7 +253,9 @@ It sits here so threads that aren't about ox don't load it.
   ox serve stopping records nothing and is picked up again without
   counting as a restart. You fly hands the run to a Drover chat in its
   worktree (`Flyer`, `drover.Manager.Fly`, resuming its Claude session
-  without a fork); Autopilot lands it. `slowChecks` (every 3 minutes)
+  without a fork; his first message carries `drover.FlyNote`: plain words,
+  no ox blocks); Autopilot lands it. A run starts from `origin/<base>`
+  fetched fresh (`freshBase`). `slowChecks` (every 3 minutes)
   follows PRs to merged or closed and yoke tasks to done (withdrawing the
   goal's cards; `task:<n>` cards too). `api.go` is the Go API pages and
   Drover's tools (slice 2b) call: `NewGoal`, `ChangeBrief`, `StartRun`,

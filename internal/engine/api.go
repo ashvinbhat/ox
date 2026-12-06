@@ -101,6 +101,22 @@ func (e *Engine) Message(runID, text string) (string, error) {
 			r.Card, r.Wait, r.Does, r.State = "", "", "", goals.Working
 			r.Inbox = append(r.Inbox, msg)
 			said = "Sent. It takes your message as the answer to its question."
+		case r.State == goals.Waiting && (r.Does == doesFailed || r.Does == doesStuck || r.Does == doesCheck):
+			// a run stalled on "try again?": his message is his go, with what to do
+			if r.Card != "" {
+				_, _ = cards.Withdraw(e.cfg.Home, r.Card, "you messaged the run instead", now)
+			}
+			switch r.Does {
+			case doesStuck:
+				r.Restarts, r.Session = 0, ""
+				r.Inbox = append(r.Inbox, restartNote(*r))
+			case doesCheck:
+				r.Fixes = 0
+				r.Inbox = append(r.Inbox, fixNote(*r))
+			}
+			r.Card, r.Wait, r.Does, r.State = "", "", "", goals.Working
+			r.Inbox = append(r.Inbox, msg)
+			said = "Sent. It carries on with your message."
 		case r.State == goals.Working && e.live[r.ID] != nil:
 			r.Inbox = append(r.Inbox, msg)
 			said = "It reads your message when this turn ends."

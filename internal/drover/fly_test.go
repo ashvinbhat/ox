@@ -23,6 +23,9 @@ func TestFlyResumesTheRunsSessionInItsWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitState(meta.ID, StateYours)
+	if you := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindYou }); you.Context != FlyNote {
+		t.Errorf("his first message to the run's session went without the fly note: %q", you.Context)
+	}
 	args := r.spawns()[0]
 	if flagValue(args, "--resume") != ref.Session || slices.Contains(args, "--fork-session") || slices.Contains(args, "--session-id") {
 		t.Errorf("his chat didn't carry the run's session on: %v", args)
@@ -68,8 +71,8 @@ func TestFlyARunWithoutASessionSendsItsBrief(t *testing.T) {
 		t.Fatal(err)
 	}
 	you := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindYou })
-	if you.Context != "Goal: Keep roles" {
-		t.Errorf("his first message went without the run's brief: %q", you.Context)
+	if you.Context != FlyNote+"\n\nGoal: Keep roles" {
+		t.Errorf("his first message went without the fly note and the run's brief: %q", you.Context)
 	}
 	for _, bad := range []FlyRef{{Run: "x", Dir: t.TempDir()}, {Run: "g1-1", Dir: "/nope"}, {Run: "g1-1", Dir: t.TempDir(), Session: "not-a-session"}} {
 		if _, err := r.m.Fly(bad); err == nil {

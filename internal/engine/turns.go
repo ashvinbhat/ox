@@ -3,12 +3,15 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/crew"
+	"github.com/ashvinbhat/ox/internal/gitutil"
 	"github.com/ashvinbhat/ox/internal/goals"
 )
 
@@ -115,9 +118,12 @@ func (e *Engine) launchBuild(g *goals.Goal, r *goals.Run, now time.Time) {
 	}
 	var ent crew.Entry
 	if r.Crew == "" {
-		ent, err = crew.Prepare(crew.Job{Store: e.store(), Agent: agent, Policy: e.cfg.Policy, Brief: runBrief(*g, *r)})
+		b := runBrief(*g, *r)
+		b.BaseBranch = freshBase(g.Repo, g.Base)
+		ent, err = crew.Prepare(crew.Job{Store: e.store(), Agent: agent, Policy: e.cfg.Policy, Brief: b})
 		if err == nil {
 			r.Crew = ent.ID
+			r.Logf(now, "its worktree starts from %s at %s", ent.Base, shortSHA(ent.BaseSHA))
 		}
 	} else {
 		ent, err = e.entry(r)
@@ -215,6 +221,9 @@ func (e *Engine) built(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Run,
 		e.launchCheck(g, r, now)
 	default:
 		why := firstLine(rep.Error)
+		if rep.Status == crew.StatusFailed && strings.TrimSpace(rep.Summary) != "" {
+			why = strings.TrimSuffix(clipText(rep.Summary, 300), ".") // its own account says what's in the way
+		}
 		if why == "" {
 			why = string(rep.Status)
 		}
@@ -270,7 +279,7 @@ func fixNote(r goals.Run) string {
 // runBrief is a run's brief as its agent reads it: what the run does, its
 // steps, and the goal around it.
 func runBrief(g goals.Goal, r goals.Run) crew.Brief {
-	ctx := fmt.Sprintf("This is run %d of the goal %q.\nEnd state: %s\nDone when: %s\n\nThe goal's brief:\n%s", r.N, g.Title, g.EndState, g.DoneWhen, g.Brief)
+	ctx := fmt.Sprintf("This is run %d of the goal %q. Do only this run's steps: earlier runs did other parts of the goal, and later runs will do the rest.\nThe goal's end state: %s\nDone when: %s\n\nThe goal's brief, for background:\n%s", r.N, g.Title, g.EndState, g.DoneWhen, g.Brief)
 	if r.Brief != "" {
 		ctx += "\n\nThis run's brief:\n" + r.Brief
 	}
@@ -370,7 +379,7 @@ func (e *Engine) launchPublish(g *goals.Goal, r *goals.Run, now time.Time) {
 		e.wait(g, r, now, doesPublish, fmt.Sprintf("Couldn't put run %d's PR up: %s. Try again?", r.N, firstLine(err.Error())), optRetry, optStop)
 		return
 	}
-	pr := PR{Repo: ent.Repo, Worktree: ent.Worktree, Branch: ent.Branch, Base: ent.Base, Title: r.Title, Body: prBody(*g, *r)}
+	pr := PR{Repo: ent.Repo, Worktree: ent.Worktree, Branch: ent.Branch, Base: strings.TrimPrefix(ent.Base, "origin/"), Title: r.Title, Body: prBody(*g, *r)}
 	e.start(r.ID, kindPublish, func(ctx context.Context, a *attempt) {
 		url, err := e.cfg.Publish.Publish(ctx, pr)
 		e.settle(a, func(g *goals.Goal, r *goals.Run, now time.Time) {
@@ -434,11 +443,53 @@ func clipText(s string, n int) string {
 }
 
 func shortDur(d time.Duration) string {
+	n, unit := int(d.Seconds()), "second"
 	switch {
-	case d >= time.Hour:
-		return fmt.Sprintf("%d hours", int(d.Hours()))
-	case d >= time.Minute:
-		return fmt.Sprintf("%d minutes", int(d.Minutes()))
+	case d >= time.Hour && d%time.Hour == 0:
+		n, unit = int(d.Hours()), "hour"
+	case d >= time.Minute && d%time.Minute == 0:
+		n, unit = int(d.Minutes()), "minute"
 	}
-	return fmt.Sprintf("%d seconds", int(d.Seconds()))
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
+}
+
+// fetchFor bounds the fetch before a run's worktree is cut.
+const fetchFor = 20 * time.Second
+
+// freshBase is the ref a run's worktree starts from: origin's copy of the
+// base branch, fetched now, so a run starts from what earlier runs merged
+// on GitHub; the local branch when the repo has no origin or the fetch
+// fails. An empty base is the repo's current branch.
+func freshBase(repo, base string) string {
+	if base == "" {
+		b, err := gitutil.CurrentBranch(repo)
+		if err != nil {
+			return ""
+		}
+		base = b
+	}
+	if strings.HasPrefix(base, "origin/") {
+		return base
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), fetchFor)
+	defer cancel()
+	fetch := exec.CommandContext(ctx, "git", "-C", repo, "fetch", "--quiet", "origin", base)
+	fetch.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if fetch.Run() != nil {
+		return base
+	}
+	if _, err := gitutil.RunOutput(repo, "rev-parse", "--verify", "--quiet", "origin/"+base+"^{commit}"); err != nil {
+		return base
+	}
+	return "origin/" + base
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }

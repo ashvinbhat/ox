@@ -364,7 +364,7 @@ func TestARunAsksAndCarriesOnWithHisAnswer(t *testing.T) {
 
 func TestTheCheckerNeverGetsTheBuildersNotes(t *testing.T) {
 	g := goals.Goal{Title: "Roles", EndState: "end", DoneWhen: "done", Brief: "brief"}
-	run := goals.Run{Title: "Keep roles", Brief: "run brief", Steps: []string{"one", "two"},
+	run := goals.Run{N: 2, Title: "Keep roles", Brief: "run brief", Steps: []string{"one", "two"},
 		Results: []string{"RESULT-MARK"}, Answers: []goals.Answer{{Question: "QUESTION-MARK", Answer: "ANSWER-MARK"}},
 		Inbox: []string{"INBOX-MARK"}, Log: []goals.Line{{Text: "LOG-MARK"}}, Wait: "WAIT-MARK",
 		Checks: []goals.Check{{Summary: "CHECK-MARK"}}}
@@ -374,7 +374,7 @@ func TestTheCheckerNeverGetsTheBuildersNotes(t *testing.T) {
 			t.Errorf("the checker's prompt carries %s", m)
 		}
 	}
-	for _, want := range []string{"brief", "run brief", "1. one", "2. two", "git diff abc123..HEAD", "Don't fix anything"} {
+	for _, want := range []string{"run 2 of the goal \"Roles\": Keep roles", "for background only", "brief", "run brief", "1. one", "2. two", "git diff abc123..HEAD", "whole test suite", "with no filter", "Don't fix anything"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the checker's prompt lacks %q", want)
 		}
@@ -818,4 +818,86 @@ func copyFile(t *testing.T, from, to string) {
 		t.Fatal(err)
 	}
 	writeFile(t, to, string(b))
+}
+
+func TestShortDur(t *testing.T) {
+	for d, want := range map[time.Duration]string{20 * time.Minute: "20 minutes", time.Minute: "1 minute", 75 * time.Second: "75 seconds", 2 * time.Hour: "2 hours", 90 * time.Minute: "90 minutes"} {
+		if got := shortDur(d); got != want {
+			t.Errorf("shortDur(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// A run starts from origin's base, fetched now, so it builds on what the
+// goal's earlier runs merged on GitHub; without an origin, the local one.
+func TestARunStartsFromWhatOriginMerged(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repo := newRepo(t)
+	if got := freshBase(repo, ""); got != "main" {
+		t.Errorf("no origin: base = %q, want main", got)
+	}
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	git(t, repo, "init", "-q", "--bare", "-b", "main", origin)
+	git(t, repo, "remote", "add", "origin", origin)
+	git(t, repo, "push", "-q", "origin", "main")
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, repo, "clone", "-q", origin, other)
+	git(t, other, "config", "user.email", "test@example.com")
+	git(t, other, "config", "user.name", "Test")
+	writeFile(t, filepath.Join(other, "merged.txt"), "run 1's work\n")
+	git(t, other, "add", ".")
+	git(t, other, "commit", "-q", "-m", "run 1 merged")
+	git(t, other, "push", "-q", "origin", "main")
+	if got := freshBase(repo, ""); got != "origin/main" {
+		t.Fatalf("base = %q, want origin/main", got)
+	}
+	if git(t, repo, "rev-parse", "origin/main") != git(t, other, "rev-parse", "HEAD") {
+		t.Error("origin/main wasn't fetched")
+	}
+	if got := freshBase(repo, "nope"); got != "nope" {
+		t.Errorf("a base origin lacks = %q, want it as given", got)
+	}
+}
+
+// A builder that reports it couldn't finish raises a card with its own
+// account of what's in the way, not a generic error.
+func TestAFailedTurnsCardSaysWhatTheAgentSaid(t *testing.T) {
+	r := newRig(t, []turn{{stream: checkFail}})
+	g := r.goal()
+	r.answer(g.Card, "Start")
+	f := r.until("a card for the failed turn", r.waiting(g.ID+"-1"))
+	run := r.run(f, g.ID+"-1")
+	all, _ := cards.Load(r.home)
+	for _, c := range all {
+		if c.ID == run.Card && !strings.Contains(c.Question, "Run 1 stopped short: TestRoles fails: the second page loses its role. Try again?") {
+			t.Errorf("the card = %q", c.Question)
+		}
+	}
+	if logged(run, "its turn ended short: TestRoles fails") != 1 {
+		t.Errorf("log = %+v", run.Log)
+	}
+}
+
+// His message to a run stalled on "Try again?" is his go: its card goes
+// and the next turn carries his words.
+func TestAMessageCarriesAStalledRunOn(t *testing.T) {
+	r := newRig(t, []turn{{stream: checkFail}, {stream: checkFail}})
+	g := r.goal()
+	r.answer(g.Card, "Start")
+	f := r.until("a card for the failed turn", r.waiting(g.ID+"-1"))
+	card := r.run(f, g.ID+"-1").Card
+	said, err := r.eng.Message(g.ID+"-1", "That test isn't yours: leave it and report done.")
+	if err != nil || said != "Sent. It carries on with your message." {
+		t.Fatalf("Message = %q, %v", said, err)
+	}
+	r.until("the second turn", func(goals.File) bool { return r.calls() == 2 })
+	if in := r.recorded("stdin", 2) + r.recorded("args", 2); !strings.Contains(in, "That test isn't yours: leave it and report done.") {
+		t.Errorf("the next turn lacks his message:\n%s", in)
+	}
+	all, _ := cards.Load(r.home)
+	for _, c := range all {
+		if c.ID == card && c.State != cards.Withdrawn {
+			t.Errorf("the Try again card is %s", c.State)
+		}
+	}
 }

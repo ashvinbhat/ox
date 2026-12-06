@@ -25,15 +25,16 @@ mission harness is frozen.
   start is a Start card; a quiet run restarts at its step with its brief
   twice, then asks you; every wait has a card, a desktop thread waiting on
   you included; before a run closes, a fresh check (Codex on your ChatGPT
-  sign-in, else a fresh Claude) runs the tests and a live check from the
-  brief and the diff alone, never the builder's notes, and a failure goes
-  back to the builder twice before it asks you; it ends with the PR up and
+  sign-in, else a fresh Claude) runs the whole test suite and a live check
+  from the run's steps, the goal's brief and the diff alone, never the
+  builder's notes, and a failure goes back to the builder twice before it
+  asks you; it ends with the PR up and
   a Merge card that opens GitHub. ox never merges. A goal's yoke task
   finishing withdraws its cards. It picks runs up where they were after ox
   serve restarts.
 - You fly: take a run's controls in its own chat, in its worktree, carrying
-  its Claude session on; the engine and Drover leave it alone until you hand
-  it back with Autopilot.
+  its Claude session on and talking in plain words; the engine and Drover
+  leave it alone until you hand it back with Autopilot.
 - Stop everything, on Today, a goal's page and a run's, or the words "stop
   everything" to Drover (`ox goal stop-everything` from a thread): every run
   pauses at its next step and nothing new starts; your cards stay. Today
