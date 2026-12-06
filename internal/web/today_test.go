@@ -190,6 +190,24 @@ func TestRunsAndWhatFinishedToday(t *testing.T) {
 	}
 }
 
+// A thread whose question he set aside has no card: its run doesn't say
+// it's waiting on one.
+func TestASetAsideQuestionIsntWaitingOnACard(t *testing.T) {
+	in := fixture()
+	in.Threads = append(in.Threads, Thread{ID: "local_dropped", Title: "Talk deck", State: desktop.StateNeedsYou, LastActive: now.Add(-time.Hour)})
+	td := BuildToday(in, "", now)
+	got := map[string]string{}
+	for _, r := range td.Runs {
+		got[r.ID] = r.State + "=" + r.Dot
+	}
+	if got["thread:local_dropped"] != "its question was set aside="+dotQuiet {
+		t.Errorf("set-aside run = %q", got["thread:local_dropped"])
+	}
+	if got["thread:local_call"] != "waiting on your card="+dotWaiting {
+		t.Errorf("run with an open card = %q", got["thread:local_call"])
+	}
+}
+
 func TestTodayPageInOrder(t *testing.T) {
 	s, _ := newServer(withChats(fixture()))
 	rec := get(t, s.Handler(), "/")

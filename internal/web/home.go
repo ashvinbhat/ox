@@ -294,8 +294,9 @@ func chatView(c drover.Summary, track string, names map[string]string, now time.
 	return v
 }
 
-// buildRuns lists what's running: desktop threads at work, waiting on him,
-// quiet, parked or with a PR in review; chats at work or answered today;
+// buildRuns lists what's running: desktop threads at work, waiting on his
+// card (quiet once its question was set aside), quiet, parked or with a PR
+// in review; chats at work or answered today;
 // crew runs; his open PRs no thread owns. Finished is what ended today.
 func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finished []Run) {
 	chats := map[string]drover.Summary{}
@@ -306,7 +307,12 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 	}
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
-	owned := map[string]bool{}
+	owned, asked := map[string]bool{}, map[string]bool{}
+	for _, c := range in.Cards {
+		if c.State == cards.Open && c.Thread != "" {
+			asked[c.Thread] = true
+		}
+	}
 	for _, t := range in.Threads {
 		for _, p := range t.PRs {
 			owned[p.Ref] = true
@@ -333,6 +339,9 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 			r.State, r.Dot = orDefault(clip(t.Recap, statusMax), "working on it"), dotWorking
 		case desktop.StateNeedsYou:
 			r.State, r.Dot = "waiting on your card", dotWaiting
+			if !asked[t.ID] {
+				r.State, r.Dot = "its question was set aside", dotQuiet
+			}
 		case desktop.StateStuck:
 			r.State, r.Dot = "went quiet mid-turn", dotQuiet
 		case desktop.StateParked:

@@ -717,3 +717,8 @@
   file: internal/drover/settings.go
   from: "\t\"Bash(ox card *answer*)\",\n"
   to: ""
+
+- why: a run waits on his card only while one is open
+  file: internal/web/home.go
+  from: "if !asked[t.ID] {"
+  to: "if false {"
