@@ -37,6 +37,10 @@ const (
 	StateClosed  State = "closed"  // he closed it
 )
 
+// ChatEnv names the chat in every command Drover runs, so a card it
+// raises with ox card add comes back to this chat when he answers.
+const ChatEnv = "OX_DROVER_CHAT"
+
 // Ask is the home ask a chat was opened from.
 type Ask struct {
 	ID     string   `json:"id"`
@@ -62,12 +66,15 @@ type Meta struct {
 	// the thread's own transcript is never written. Dir, Model and Effort
 	// are the thread's. Queued is his reply, held until the thread's turn
 	// ends.
-	Thread  string    `json:"thread,omitempty"`
-	Fork    string    `json:"fork,omitempty"`
-	Dir     string    `json:"dir,omitempty"`
-	Model   string    `json:"model,omitempty"`
-	Effort  string    `json:"effort,omitempty"`
-	Queued  string    `json:"queued,omitempty"`
+	Thread string `json:"thread,omitempty"`
+	Fork   string `json:"fork,omitempty"`
+	Dir    string `json:"dir,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Queued string `json:"queued,omitempty"`
+	// Main marks the one Drover chat docked beside Today: every track's,
+	// and where cards Drover raises and the answers to them go.
+	Main    bool      `json:"main,omitempty"`
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
 	Closed  time.Time `json:"closed,omitzero"`

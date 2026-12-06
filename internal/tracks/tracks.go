@@ -59,6 +59,56 @@ func (t Track) Label() string {
 	return ""
 }
 
+// ByLabel is the track whose Label is label, or nil.
+func ByLabel(tracks []Track, label string) *Track {
+	if label == "" {
+		return nil
+	}
+	for i := range tracks {
+		if tracks[i].Label() == label {
+			return &tracks[i]
+		}
+	}
+	return nil
+}
+
+// Pick is the track one thing belongs to: the one he filed it under, else
+// the track named like its sidebar group in the desktop app, else the first
+// whose match term starts a word in texts. filed is a track's label and
+// group a group's name; either may be empty.
+func Pick(tracks []Track, filed, group string, texts ...string) *Track {
+	if t := ByLabel(tracks, filed); t != nil {
+		return t
+	}
+	if group = strings.TrimSpace(group); group != "" {
+		for i := range tracks {
+			if strings.EqualFold(tracks[i].Name, group) {
+				return &tracks[i]
+			}
+		}
+		if t := Of(tracks, group); t != nil {
+			return t
+		}
+	}
+	return Of(tracks, texts...)
+}
+
+// All returns every track with a match term starting a word in texts, in
+// the file's order.
+func All(tracks []Track, texts ...string) []*Track {
+	hay := strings.ToLower(strings.Join(texts, "\n"))
+	var out []*Track
+	for i := range tracks {
+		for _, term := range tracks[i].Match {
+			if term != "" && startsWord(hay, strings.ToLower(term)) {
+				out = append(out, &tracks[i])
+				break
+			}
+		}
+	}
+	return out
+}
+
 // Of returns the first track with a match term starting a word,
 // case-insensitively, in any of texts, or nil when none fits. Anchoring at a
 // word start keeps a short term like "ox" from matching "inbox".

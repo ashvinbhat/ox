@@ -8,10 +8,11 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strings"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/desktop"
 	"github.com/ashvinbhat/ox/internal/drover"
 )
@@ -43,11 +44,11 @@ const queueEvery = 3 * time.Second
 // threadData is what a thread's page adds to a chat page.
 type threadData struct {
 	History []histBlock
-	Earlier int    // turns left out above
-	All     bool   // every turn is shown
-	Pin     *Item  // the decision waiting on him
-	Busy    bool   // the thread is in the middle of a turn
-	Queued  string // his reply, held until the turn ends
+	Earlier int       // turns left out above
+	All     bool      // every turn is shown
+	Pin     *CardView // the card waiting on him
+	Busy    bool      // the thread is in the middle of a turn
+	Queued  string    // his reply, held until the turn ends
 }
 
 // histBlock is one turn of a thread's history as the page draws it.
@@ -204,17 +205,12 @@ func (s *Server) report(r drover.Report, at time.Time) reportView {
 	return v
 }
 
-// pin is the decision a thread waits on, as home shows it.
-func (s *Server) pin(id string, now time.Time) *Item {
-	h, _ := s.view(now)
-	items := h.Also
-	if h.Top != nil {
-		items = append([]Item{*h.Top}, items...)
-	}
-	for _, it := range items {
-		if it.Thread == id && strings.HasPrefix(it.ID, "question:") {
-			it := it
-			return &it
+// pin is the card a thread waits on, as Today shows it.
+func (s *Server) pin(id string, now time.Time) *CardView {
+	for _, v := range s.cached(now).today.cards() {
+		if v.Thread == id && !v.Chat {
+			v := v
+			return &v
 		}
 	}
 	return nil
@@ -224,13 +220,13 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sess, ok := s.thread(id)
 	if !ok {
-		http.Error(w, "There's no such chat. Home lists the open ones: /", http.StatusNotFound)
+		http.Error(w, "There's no such chat. Today lists the open ones: /", http.StatusNotFound)
 		return
 	}
 	now := s.Now()
 	td, turns := s.threadView(sess, r.URL.Query().Get("all") == "1", now)
 	s.blocks(&td, turns)
-	d := chatData{Token: s.csrf(), Title: sess.Title, State: drover.StateYours, ThreadID: id, Thread: &td, Rail: s.rail(threadURL(id))}
+	d := chatData{Token: s.csrf(), Title: sess.Title, State: drover.StateYours, ThreadID: id, Thread: &td, Side: s.side(threadURL(id))}
 	if d.Title == "" {
 		d.Title = "Untitled chat"
 	}
@@ -249,8 +245,8 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 
 // threadEvents streams a thread's page: its turns as the transcript grows,
 // then the chat that continues it, and the page's state when it changes.
-// Blocks are swapped in by id, as on a chat's page. Home's version rides
-// along for the rail.
+// Blocks are swapped in by id, as on a chat's page. Today's version rides
+// along for the side list.
 func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, ok := s.thread(id); !ok {
@@ -396,34 +392,41 @@ func (s *Server) threadReply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	sess, ok := s.thread(id)
-	if !ok {
+	meta, held, err := s.continueThread(id, in.Text, in.Queue, s.Now())
+	switch {
+	case errors.Is(err, os.ErrNotExist):
 		http.Error(w, "There's no such chat.", http.StatusNotFound)
 		return
-	}
-	if sess.CLISessionID == "" {
-		http.Error(w, "This chat has no Claude session yet, so there's nothing to continue.", http.StatusConflict)
+	case errors.Is(err, errNoSession), errors.Is(err, errThreadBusy):
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
-	}
-	now := s.Now()
-	meta, forked := s.fork(id)
-	held := false
-	if !forked || !meta.Started {
-		td, _ := s.threadView(sess, false, now)
-		if td.Busy && !in.Queue {
-			http.Error(w, "It's still working on its last message. Reply when it stops?", http.StatusConflict)
-			return
-		}
-		held = td.Busy
-	}
-	ref := drover.ThreadRef{ID: id, Title: sess.Title, Session: sess.CLISessionID, Dir: sess.Cwd, Model: sess.Model, Effort: sess.Effort}
-	meta, err := s.Chats.Continue(ref, in.Text, held)
-	if err != nil {
+	case err != nil:
 		answerErr(w, err)
 		return
 	}
+	s.replied(id, s.Now())
 	s.Changed()
 	writeJSON(w, map[string]any{"chat": meta.ID, "queued": held})
+}
+
+// replied withdraws the cards a thread raised once he replies to it in ox:
+// his reply is the answer they waited on. A Merge card stays: a reply
+// never merges.
+func (s *Server) replied(thread string, now time.Time) {
+	if s.OxHome == "" {
+		return
+	}
+	all, err := cards.Load(s.OxHome)
+	if err != nil {
+		return
+	}
+	for _, c := range all {
+		if c.State == cards.Open && c.Thread == thread && c.Raised() && c.Kind != cards.Merge {
+			if _, err := cards.Withdraw(s.OxHome, c.ID, "you replied to the thread in ox", now); err != nil {
+				log.Printf("ox serve: withdraw card %s: %v", c.ID, err)
+			}
+		}
+	}
 }
 
 // threadUnqueue takes back a held reply.

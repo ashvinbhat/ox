@@ -52,6 +52,9 @@ type Ask struct {
 	// Resolved names what settled it for good: every PR the ask names merged
 	// or closed ("api-automation#960 merged"). It no longer waits on Ashvin.
 	Resolved string `json:"resolved,omitempty"`
+	// Card is the card that stands for the ask: answer it on Today or with
+	// ox card answer.
+	Card string `json:"card,omitempty"`
 }
 
 // Queue is the ranked list for Ashvin and the fixes left to threads.

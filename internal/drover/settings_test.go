@@ -249,3 +249,19 @@ func TestBrokenSettingsOfferTheFix(t *testing.T) {
 	}
 	r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindDrover && ev.Text == "ok" })
 }
+
+// Drover raises and reads cards on its own, but answers, edits, withdraws
+// or snoozes one only after a permission card: his answer is his.
+func TestDroverChangesACardOnlyWithHisSay(t *testing.T) {
+	allow, ask, _ := Rules()
+	for _, w := range []string{"answer", "edit", "withdraw", "snooze"} {
+		if !slices.Contains(ask, "Bash(ox card *"+w+"*)") {
+			t.Errorf("ox card %s doesn't always ask", w)
+		}
+	}
+	for _, want := range []string{"Bash(ox card add *)", "Bash(ox card show *)", "Bash(ox card list)"} {
+		if !slices.Contains(allow, want) {
+			t.Errorf("%s isn't allowed", want)
+		}
+	}
+}

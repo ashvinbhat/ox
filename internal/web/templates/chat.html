@@ -15,16 +15,17 @@
 <script src="/static/railpref.js"></script>
 <script src="/static/jump.js" defer></script>
 <script src="/static/rail.js" defer></script>
+<script src="/static/cards.js" defer></script>
 <script src="/static/chat.js" defer></script>
 </head>
 <body class="chat-page" data-chat="{{.ID}}" data-state="{{.State}}"{{with .Thread}} data-thread="{{$.ThreadID}}" data-busy="{{if .Busy}}1{{end}}" data-all="{{if .All}}1{{end}}"{{end}}>
 <div class="shell">
-{{template "railside" .Rail}}
+{{template "side" .Side}}
 <div class="scrim" data-rail="close" hidden></div>
 <div class="page chat-shell">
 <header class="top">
 <button type="button" class="rail-show" data-rail="show" aria-controls="rail" aria-expanded="false" title="Show the list (⌘\)">{{template "mark"}}<span class="sr">Show the list</span></button>
-<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Home</a><span class="slash" aria-hidden="true">/</span><b id="chat-title">{{if .Title}}{{.Title}}{{else}}New chat{{end}}</b></nav>
+<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a><span class="slash" aria-hidden="true">/</span><b id="chat-title">{{if .Title}}{{.Title}}{{else}}New chat{{end}}</b></nav>
 <span class="chip grey">chat</span>
 <span class="head-actions">
 <button type="button" class="btn soft sm when-open when-chat" data-action="close">Close chat</button>
@@ -38,11 +39,8 @@
 {{- end}}
 {{- with .Thread}}{{with .Pin}}
 <section class="pin" id="pin" data-id="{{.ID}}" aria-label="Waiting on you">
-<div class="pin-head"><span class="chip {{.Tone}}">{{.Kind}}</span><b class="pin-text">{{.Text}}</b></div>
-{{- with .Quote}}<blockquote class="quote">{{.}}</blockquote>{{end}}
-<div class="actions small"><span class="pin-hint">Reply below to answer.</span>
-{{- range .Actions}}{{if .Do}}<button type="button" class="btn act" data-pin="{{.Do}}"{{if .Why}} data-why=""{{end}}>{{.Label}}</button>{{end}}{{end -}}
-</div>
+<div class="pin-head"><span class="chip {{.Tone}}">{{.Kind}}</span><b class="pin-text">{{.Question}}</b></div>
+{{template "cardfull" (cardIn . "today" false)}}
 </section>
 {{- end}}{{end}}
 <div id="thread" class="thread" aria-live="polite">
@@ -53,7 +51,7 @@
 {{- range .Blocks}}{{template "block" .}}{{end}}
 </div>
 <p class="hello when-empty">Ask Drover anything. It works in the ox checkout with your settings, memory and skills, and asks here before anything your settings don't allow.</p>
-<div class="closed when-closed"><span>This chat is closed.</span><button type="button" class="btn soft sm" data-action="reopen">Reopen</button><a class="btn soft sm" href="/">Back to home</a></div>
+<div class="closed when-closed"><span>This chat is closed.</span><button type="button" class="btn soft sm" data-action="reopen">Reopen</button><a class="btn soft sm" href="/">Back to Today</a></div>
 {{- with .Thread}}
 <p class="held" id="held"{{if not .Queued}} hidden{{end}}><span>Your reply goes when it finishes: <q id="held-text">{{.Queued}}</q></span><button type="button" class="btn soft sm" data-action="unqueue">Take it back</button></p>
 <p class="busy-note">It's still working on its last message. You can write now; your reply goes when it finishes.</p>
@@ -76,6 +74,7 @@
 </main>
 </div>
 </div>
+{{template "toast"}}
 {{template "jump"}}
 </body>
 </html>

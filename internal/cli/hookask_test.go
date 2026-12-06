@@ -80,3 +80,19 @@ func TestStopsTodayCountsOnlyToday(t *testing.T) {
 		t.Fatalf("stopsToday = %+v, want 1 asked and 2 sent back today", got)
 	}
 }
+
+// A question sent back says how to raise it as a full card: the pick, what
+// Go does and the undo, with a command that names every one.
+func TestSendBackSaysHowToRaiseACard(t *testing.T) {
+	text := sendBack(stops.Parse("- Send: x\n- Call: y\n"))
+	for _, want := range []string{"ox card add --kind", "--pick", "--go", "--undo", "--text", "--option", "Send: post this reply"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("send-back leaves out %q:\n%s", want, text)
+		}
+	}
+	for _, flag := range []string{"kind", "question", "pick", "go", "undo", "text", "option"} {
+		if cardAddCmd.Flags().Lookup(flag) == nil {
+			t.Errorf("the send-back names --%s, which ox card add doesn't take", flag)
+		}
+	}
+}

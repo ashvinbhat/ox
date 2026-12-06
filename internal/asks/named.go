@@ -86,6 +86,9 @@ func NamedPRs(text string) []PRRef {
 	return out
 }
 
+// Closed says whether a PR is merged or closed, and when, from the cache.
+func Closed(ref string, in Inputs) (state string, at time.Time, known bool) { return closed(ref, in) }
+
 // closed says whether a PR is merged or closed, and when, from what the
 // cache holds: Ashvin's open PRs, his merged ones, and the PRs asks name.
 func closed(ref string, in Inputs) (state string, at time.Time, known bool) {

@@ -1,7 +1,9 @@
-// The rail beside a chat. ⌘\ or « hides it, and this browser remembers;
-// on a phone it's a drawer behind the ox mark. It follows home: the page's
-// own stream says when home's version moves (an ox:version event from
-// chat.js), and this swaps the lists in.
+// The side list beside every page: Today and the tracks. ⌘\ or « hides
+// it, and this browser remembers; on a phone it's a drawer behind the ox
+// mark. It follows Today: the page's own stream says when Today's version
+// moves (an ox:version event from chat.js or dock.js; a page with no stream
+// of its own gets one here), and this swaps the lines in. + New track opens
+// a small form that adds a track to tracks.yaml.
 (() => {
   'use strict';
   const rail = document.getElementById('rail');
@@ -54,14 +56,10 @@
       toggle(b.dataset.rail === 'close' ? 'hide' : b.dataset.rail);
       return;
     }
-    const t = e.target.closest('.rail [data-talk]');
-    if (t && window.oxTalk) {
-      e.preventDefault();
-      t.disabled = true;
-      window.oxTalk(t.dataset.talk).catch((err) => {
-        t.disabled = false;
-        t.title = "Couldn't open a chat: " + err.message;
-      });
+    if (e.target.closest('[data-newtrack="cancel"]')) {
+      const nt = document.getElementById('newtrack');
+      nt.open = false;
+      nt.querySelector('summary').focus();
     }
   });
 
@@ -90,15 +88,14 @@
     try {
       while (want && want !== lists.dataset.v) {
         const asked = want;
-        const res = await fetch('/rail?here=' + encodeURIComponent(location.pathname), { cache: 'no-store' });
+        const res = await fetch('/side?here=' + encodeURIComponent(location.pathname + location.search), { cache: 'no-store' });
         if (!res.ok) break;
         const html = await res.text();
-        const focused = rail.contains(document.activeElement) && lists.contains(document.activeElement)
-          ? document.activeElement.getAttribute('href') || document.activeElement.dataset.talk : null;
+        const focused = lists.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
         lists.innerHTML = html;
         lists.dataset.v = res.headers.get('X-Ox-Version') || asked;
         if (focused) {
-          const again = Array.from(lists.querySelectorAll('.rl')).find((el) => (el.getAttribute('href') || el.dataset.talk) === focused);
+          const again = Array.from(lists.querySelectorAll('.rl')).find((el) => el.getAttribute('href') === focused);
           if (again) again.focus({ preventScroll: true });
         }
         if (lists.dataset.v !== want && asked === want) break; // the server is behind; the next event catches up
@@ -113,6 +110,44 @@
     want = e.detail;
     refresh();
   });
+  document.addEventListener('ox:changed', (e) => {
+    if (e.detail) {
+      want = e.detail;
+      refresh();
+    }
+  });
+
+  // + New track: name, the words that put a thread in it, a goal.
+  const ntForm = document.getElementById('newtrack-form');
+  if (ntForm) {
+    const ntErr = document.getElementById('nt-error');
+    const nt = document.getElementById('newtrack');
+    nt.addEventListener('toggle', () => { if (nt.open) document.getElementById('nt-name').focus(); });
+    ntForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      ntErr.hidden = true;
+      const btn = ntForm.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      try {
+        const meta = document.querySelector('meta[name="ox-token"]');
+        const res = await fetch('/tracks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Ox-Token': meta ? meta.content : '' },
+          body: JSON.stringify({
+            name: ntForm.elements.name.value,
+            terms: ntForm.elements.terms.value,
+            goal: ntForm.elements.goal.value,
+          }),
+        });
+        if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
+        location.href = (await res.json()).url;
+      } catch (err) {
+        ntErr.textContent = err.message;
+        ntErr.hidden = false;
+        btn.disabled = false;
+      }
+    });
+  }
 
   // A page with no stream of its own yet (a new chat) follows home's.
   let own = null;

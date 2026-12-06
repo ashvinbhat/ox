@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/desktop"
 )
 
-// homeInputs reads the desktop threads and the PR cache it's pointed at, and
-// never GitHub.
-func TestHomeInputsFromThreadsAndCache(t *testing.T) {
+// todayInputs reads the desktop threads and the PR cache it's pointed at,
+// never GitHub, and brings the cards in line with what waits on him.
+func TestTodayInputsFromThreadsAndCache(t *testing.T) {
 	oxHome, dir := t.TempDir(), t.TempDir()
 	now := time.Now()
 	ms := func(at time.Time) float64 { return float64(at.UnixMilli()) }
@@ -42,13 +43,19 @@ func TestHomeInputsFromThreadsAndCache(t *testing.T) {
 	}
 	before, _ := os.ReadFile(filepath.Join(asks.Dir(oxHome), "prs.json"))
 
-	in := homeInputs(oxHome, dir, now)
+	in := todayInputs(oxHome, dir, now)
 
-	if len(in.Queue.Waiting) != 1 || in.Queue.Waiting[0].ID != "question:local_ask" {
-		t.Fatalf("waiting = %+v, want the thread's question", in.Queue.Waiting)
+	var open []cards.Card
+	for _, c := range in.Cards {
+		if c.State == cards.Open {
+			open = append(open, c)
+		}
 	}
-	if len(in.Queue.Fixes) != 1 || in.Queue.Fixes[0].ID != "fix:backend#7300" {
-		t.Errorf("fixes = %+v, want the failing PR from the cache", in.Queue.Fixes)
+	if len(open) != 1 || open[0].Source != cards.SourceAsk+"question:local_ask" || open[0].Kind != cards.Send || open[0].Thread != "local_ask" {
+		t.Fatalf("cards = %+v, want the thread's Send", in.Cards)
+	}
+	if stored, _ := cards.Load(oxHome); len(stored) != 1 {
+		t.Errorf("the card store holds %d cards, want the one", len(stored))
 	}
 	if len(in.Threads) != 2 {
 		t.Fatalf("threads = %+v", in.Threads)
@@ -61,11 +68,11 @@ func TestHomeInputsFromThreadsAndCache(t *testing.T) {
 			t.Errorf("local_work state = %s", th.State)
 		}
 	}
-	if len(in.PRs) != 1 || len(in.Stops) == 0 {
-		t.Errorf("PRs = %d, stops = %d", len(in.PRs), len(in.Stops))
+	if len(in.PRs) != 1 || len(in.Connections) == 0 {
+		t.Errorf("PRs = %d, connections = %d", len(in.PRs), len(in.Connections))
 	}
 	after, _ := os.ReadFile(filepath.Join(asks.Dir(oxHome), "prs.json"))
 	if string(before) != string(after) {
-		t.Error("homeInputs rewrote the PR cache")
+		t.Error("todayInputs rewrote the PR cache")
 	}
 }

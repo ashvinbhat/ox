@@ -225,7 +225,49 @@ func isDir(p string) bool {
 
 // Send writes his message to the chat's claude, starting it if it isn't up.
 // The chat's first message carries the ask it was opened from.
-func (m *Manager) Send(id, text string) error {
+func (m *Manager) Send(id, text string) error { return m.send(id, text, "") }
+
+// MainTitle is the docked chat's title.
+const MainTitle = "Drover"
+
+// Main is the docked Drover chat, if it was ever started.
+func (m *Manager) Main() (Meta, bool) {
+	metas, _ := m.cfg.Store.List()
+	var out Meta
+	found := false
+	for _, c := range metas {
+		if c.Main && (!found || c.Created.After(out.Created)) {
+			out, found = c, true
+		}
+	}
+	return out, found
+}
+
+// Say sends his message to the docked chat, making it the first time and
+// reopening it if he closed it. context goes to Claude after his words: the
+// card he asked about, say.
+func (m *Manager) Say(text, context string) (Meta, error) {
+	if strings.TrimSpace(text) == "" {
+		return Meta{}, errors.New("the message is empty")
+	}
+	m.forkMu.Lock()
+	meta, ok := m.Main()
+	if !ok {
+		var err error
+		meta, err = m.cfg.Store.Create(MainTitle, nil, "", m.cfg.Now())
+		if err == nil {
+			meta, err = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) { c.Main = true })
+		}
+		if err != nil {
+			m.forkMu.Unlock()
+			return Meta{}, err
+		}
+	}
+	m.forkMu.Unlock()
+	return meta, m.send(meta.ID, text, context)
+}
+
+func (m *Manager) send(id, text, context string) error {
 	m.sendMu.Lock()
 	defer m.sendMu.Unlock()
 	text = strings.TrimSpace(text)
@@ -239,7 +281,7 @@ func (m *Manager) Send(id, text string) error {
 	if meta.State == StateWorking || meta.State == StatePermit {
 		return ErrBusy
 	}
-	you := Event{Time: m.cfg.Now(), Kind: KindYou, Text: text}
+	you := Event{Time: m.cfg.Now(), Kind: KindYou, Text: text, Context: strings.TrimSpace(context)}
 	if meta.Ask != nil && !meta.Started && !m.sent(id) {
 		you.Context = AskContext(*meta.Ask)
 	}
@@ -370,7 +412,7 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	}
 	// No Anthropic key or token, and none of a desktop thread's Claude
 	// variables: Drover runs on the CLI's own login only.
-	cmd.Env = crew.CleanEnv(m.cfg.Env, nil)
+	cmd.Env = append(crew.CleanEnv(m.cfg.Env, nil), ChatEnv+"="+meta.ID)
 	cmd.Stderr = io.MultiWriter(stderr, p.errTail)
 	// Its own process group: Ctrl-C in ox serve's terminal doesn't reach
 	// it, and ending it reaches every command it ran.

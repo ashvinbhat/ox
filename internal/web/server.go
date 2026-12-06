@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ashvinbhat/ox/internal/asks"
 	"github.com/ashvinbhat/ox/internal/drover"
 )
 
@@ -28,7 +27,7 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown, "railLine": railLine}).ParseFS(templateFS, "templates/*.html"))
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown, "sideLine": sideLine, "short": short, "cardIn": cardIn}).ParseFS(templateFS, "templates/*.html"))
 
 // href lets a link through to the page only when home makes links like it:
 // https pages, chats' and threads' pages on this server; anything else
@@ -54,16 +53,16 @@ const csp = "default-src 'self'; script-src 'self'; style-src 'self' https://fon
 	"font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// Server serves home. Load is called for every page and every check for
-// changes; Refresh, when set, starts the PR state refresh if it's due; Act,
-// when set, snoozes or drops an ask, or undoes either. Chats, when set, runs
-// Drover chats: their pages, home's New chat and Drover box, and Talk to
-// Drover on each ask. Desktop, when set, opens desktop threads in ox: their
-// pages, and with Chats a reply that continues one.
+// Server serves Today. Load is called for every check for changes; Refresh,
+// when set, starts the PR state refresh if it's due. OxHome is where the
+// cards and tracks.yaml are: answering a card and + New track write there.
+// Chats, when set, runs Drover chats: their pages, the docked Drover chat,
+// and the answers that go back to a chat. Desktop, when set, opens desktop
+// threads in ox: their pages, and with Chats a reply that continues one.
 type Server struct {
 	Load        func(now time.Time) Inputs
 	Refresh     func(now time.Time)
-	Act         func(do, id, reason string, now time.Time) error
+	OxHome      string
 	Now         func() time.Time
 	Every       time.Duration
 	AllowRemote bool
@@ -75,9 +74,12 @@ type Server struct {
 
 	mu    sync.Mutex
 	ver   string
-	last  *shot // the last build, for checking an action and drawing the rail
+	last  *shot // the last build, for the side list, ⌘K and the pages
 	subs  map[chan string]struct{}
 	nudge *time.Timer
+
+	deliverMu     sync.Mutex
+	deliverLogged map[string]bool
 
 	tokenOnce sync.Once
 	token     string
@@ -93,16 +95,18 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /home", s.fragment)
+	mux.HandleFunc("GET /dock", s.dockFragment)
 	mux.HandleFunc("GET /events", s.events)
 	mux.HandleFunc("GET /jump", s.jump)
-	mux.HandleFunc("GET /rail", s.railFragment)
+	mux.HandleFunc("GET /side", s.sideFragment)
+	s.pageRoutes(mux)
+	s.cardRoutes(mux)
 	if s.Chats != nil {
 		s.chatRoutes(mux)
 	}
 	if s.Desktop != nil {
 		s.threadRoutes(mux)
 	}
-	mux.HandleFunc("POST /act", s.mutating(s.act))
 	files := http.FileServerFS(staticFS)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") {
@@ -174,7 +178,8 @@ func (s *Server) Changed() {
 	})
 }
 
-// Tick is one round of Watch.
+// Tick is one round of Watch: the refresh, a rebuild, and any answer that
+// hasn't reached its asker yet.
 func (s *Server) Tick() {
 	now := s.Now()
 	if s.Refresh != nil {
@@ -182,6 +187,7 @@ func (s *Server) Tick() {
 	}
 	_, ver := s.view(now)
 	s.publish(ver)
+	s.DeliverPending(now)
 }
 
 // guard refuses requests addressed to another host name and sets the
@@ -201,104 +207,68 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	})
 }
 
-// pageData is what the templates render. Token goes in the page's head for
-// the script to send with each action. Chats turns on New chat, the Drover
-// box and Talk to Drover.
+// pageData is what the page template renders: the side list, then one of
+// Today (with the Drover dock), the archive, levels, connections or a
+// run. Token goes in the page's head for the script to send with each
+// action.
 type pageData struct {
-	Home  Home
-	Ver   string
-	Token string
-	Chats bool
+	Page        string // today, archive, levels, connections or run
+	Title       string
+	Token       string
+	Ver         string
+	Side        sideData
+	Today       *Today
+	Dock        *dockData
+	Chats       bool
+	Archive     *archiveData
+	Levels      bool
+	Connections []Connection
+	Run         *runData
+}
+
+// pageData starts a page: its title, the side list marking here.
+func (s *Server) pageData(sh shot, title, here string) pageData {
+	return pageData{Title: title, Token: s.csrf(), Ver: sh.ver, Side: sideData{Side: sh.side, Here: here, Ver: sh.ver}, Chats: s.Chats != nil}
+}
+
+// trackOf is the track ?track= names, or "" for all of Today.
+func trackOf(r *http.Request, in Inputs) string {
+	t := r.URL.Query().Get("track")
+	for _, tr := range in.Tracks {
+		if tr.Label == t {
+			return t
+		}
+	}
+	return ""
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
-	h, ver := s.view(s.Now())
-	s.render(w, "page", pageData{Home: h, Ver: ver, Token: s.csrf(), Chats: s.Chats != nil})
-}
-
-// actMax bounds an action's body.
-const actMax = 4 << 10
-
-type actRequest struct {
-	ID     string `json:"id"`
-	Do     string `json:"do"`
-	Reason string `json:"reason"`
-}
-
-// act snoozes or drops an ask shown on home, or undoes that; mutating has
-// checked the request came from home. A snooze or drop must be one the item
-// offers.
-func (s *Server) act(w http.ResponseWriter, r *http.Request) {
-	if s.Act == nil {
-		http.NotFound(w, r)
-		return
-	}
-	var req actRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, actMax)).Decode(&req); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-	if !asks.ValidID(req.ID) {
-		http.Error(w, "unknown ask", http.StatusBadRequest)
-		return
-	}
 	now := s.Now()
-	switch req.Do {
-	case asks.DoSnooze, asks.DoDrop:
-		if !offers(s.shown(now), req.ID, req.Do) {
-			http.Error(w, "that ask isn't on home any more", http.StatusConflict)
-			return
-		}
-	case asks.DoUnsnooze, asks.DoUndrop:
-	default:
-		http.Error(w, "unknown action", http.StatusBadRequest)
-		return
+	sh := s.build(now)
+	track := trackOf(r, sh.in)
+	t := BuildToday(sh.in, track, now)
+	here := "/"
+	title := "Today"
+	if track != "" {
+		here, title = trackURL(track), t.TrackName
 	}
-	if err := s.Act(req.Do, req.ID, req.Reason, now); err != nil {
-		log.Printf("ox serve: %s %s: %v", req.Do, req.ID, err)
-		http.Error(w, "couldn't save that", http.StatusInternalServerError)
-		return
-	}
-	_, ver := s.view(now)
-	s.publish(ver)
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]string{"ver": ver})
+	d := s.pageData(sh, title, here)
+	d.Page, d.Today = "today", &t
+	d.Dock = s.dock(sh, now)
+	s.render(w, "page", d)
 }
 
-// offers says whether an item on home offers the action.
-func offers(h Home, id, do string) bool {
-	has := func(acts []Action) bool {
-		for _, a := range acts {
-			if a.Do == do {
-				return true
-			}
-		}
-		return false
-	}
-	if h.Top != nil && h.Top.ID == id && has(h.Top.Actions) {
-		return true
-	}
-	for _, it := range h.Also {
-		if it.ID == id && has(it.Actions) {
-			return true
-		}
-	}
-	for _, d := range h.Done {
-		if d.ID == id && has(d.Actions) {
-			return true
-		}
-	}
-	return false
-}
-
-// fragment is the part of the page that changes, for the script to swap in.
+// fragment is Today's main column, for the script to swap in.
 func (s *Server) fragment(w http.ResponseWriter, r *http.Request) {
-	h, ver := s.view(s.Now())
-	s.render(w, "main", pageData{Home: h, Ver: ver, Token: s.csrf(), Chats: s.Chats != nil})
+	now := s.Now()
+	sh := s.cached(now)
+	t := BuildToday(sh.in, trackOf(r, sh.in), now)
+	d := s.pageData(sh, "Today", "")
+	d.Today = &t
+	s.render(w, "today", d)
 }
 
-func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
+func (s *Server) render(w http.ResponseWriter, name string, data any) {
 	var buf bytes.Buffer
 	if err := pages.ExecuteTemplate(&buf, name, data); err != nil {
 		log.Printf("ox serve: render %s: %v", name, err)
@@ -310,30 +280,31 @@ func (s *Server) render(w http.ResponseWriter, name string, data pageData) {
 	_, _ = buf.WriteTo(w)
 }
 
-// shot is one build of what the pages show: home, the rail beside each
-// chat, the threads ⌘K searches, and their version.
+// shot is one build of what the pages show: Today unfiltered, the side
+// list, what they were built from, and their version.
 type shot struct {
-	home    Home
-	rail    Rail
-	threads []Thread
-	ver     string
+	today Today
+	side  Side
+	in    Inputs
+	ver   string
 }
 
-// view builds home and its version: a hash of what home and the rail show,
-// ages aside, so a page refreshes only when something on it changed.
-func (s *Server) view(now time.Time) (Home, string) {
+// view builds Today and its version: a hash of what Today and the side
+// list show, ages aside, so a page refreshes only when something on it
+// changed.
+func (s *Server) view(now time.Time) (Today, string) {
 	sh := s.build(now)
-	return sh.home, sh.ver
+	return sh.today, sh.ver
 }
 
 func (s *Server) build(now time.Time) shot {
 	in := s.inputs(now)
-	h := BuildHome(in, now)
-	sh := shot{home: h, rail: BuildRail(h, in), threads: in.Threads}
+	t := BuildToday(in, "", now)
+	sh := shot{today: t, side: BuildSide(t, in.Tracks), in: in}
 	b, _ := json.Marshal(struct {
-		Home Home
-		Rail Rail
-	}{sh.home, sh.rail})
+		Today Today
+		Side  Side
+	}{sh.today, sh.side})
 	sum := sha256.Sum256(b)
 	sh.ver = hex.EncodeToString(sum[:8])
 	s.mu.Lock()
@@ -343,7 +314,7 @@ func (s *Server) build(now time.Time) shot {
 }
 
 // cached is the last build, or a new one if there's none yet. Building
-// reads every thread file, so moving between chats draws from this; the
+// reads every thread file, so moving between pages draws from this; the
 // version stream says when it's out of date.
 func (s *Server) cached(now time.Time) shot {
 	s.mu.Lock()
@@ -355,7 +326,7 @@ func (s *Server) cached(now time.Time) shot {
 	return s.build(now)
 }
 
-// inputs is what home is built from: the loaded data and the chats.
+// inputs is what Today is built from: the loaded data and the chats.
 func (s *Server) inputs(now time.Time) Inputs {
 	in := s.Load(now)
 	if s.Chats != nil {
@@ -365,7 +336,7 @@ func (s *Server) inputs(now time.Time) Inputs {
 	return in
 }
 
-// version is home's version now, for a page's first version event.
+// version is Today's version now, for a page's first version event.
 func (s *Server) version() string {
 	s.mu.Lock()
 	ver := s.ver
@@ -375,10 +346,6 @@ func (s *Server) version() string {
 	}
 	return ver
 }
-
-// shown is the home view last built, which the page acting on it came from.
-// Building one reads every thread file, so an action checks this one.
-func (s *Server) shown(now time.Time) Home { return s.cached(now).home }
 
 // jump answers ⌘K: what matches ?q=, best first, each with where Enter
 // goes.
@@ -393,7 +360,7 @@ func (s *Server) jump(w http.ResponseWriter, r *http.Request) {
 	if len(q) > 200 {
 		q = q[:200]
 	}
-	out := rankJumps(jumps(sh.home, sh.threads, metas), q, jumpMax)
+	out := rankJumps(jumps(sh.today, sh.in, metas), q, jumpMax)
 	writeJSON(w, map[string]any{"results": out})
 }
 

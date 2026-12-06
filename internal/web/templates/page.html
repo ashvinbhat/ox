@@ -5,44 +5,296 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="ox-token" content="{{.Token}}">
-<title>ox · Home</title>
+<title>{{.Title}} · ox</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/chat.css">
+<script src="/static/railpref.js"></script>
 <script src="/static/jump.js" defer></script>
+<script src="/static/rail.js" defer></script>
+<script src="/static/cards.js" defer></script>
+{{- if eq .Page "today"}}
 <script src="/static/app.js" defer></script>
-{{- if .Chats}}
-<script src="/static/drover.js" defer></script>
+{{- if .Dock}}
+<script src="/static/dock.js" defer></script>
+{{- end}}
 {{- end}}
 </head>
-<body>
+<body class="{{.Page}}-page">
+<div class="shell{{if .Dock}} with-dock{{end}}">
+{{template "side" .Side}}
+<div class="scrim" data-rail="close" hidden></div>
 <div class="page">
-<header class="top">
-<svg class="mark" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><rect width="120" height="120" rx="30" fill="#232e6b"/><path d="M30 34 Q60 72 90 34" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round"/><circle cx="60" cy="78" r="18" fill="none" stroke="#fff" stroke-width="11"/><path d="M60 16 Q61.92 26.08 72 28 Q61.92 29.92 60 40 Q58.08 29.92 48 28 Q58.08 26.08 60 16 Z" fill="#ffc27a"/></svg>
-<b class="title">Home</b>
-<button type="button" class="find" data-jump><span>Jump to a chat or an ask</span><span class="kbd" aria-hidden="true">⌘K</span></button>
-{{- if .Chats}}
-<a class="btn primary" href="/chats/new">New chat</a>
+<button type="button" class="rail-show" data-rail="show" aria-controls="rail" aria-expanded="false" title="Show the list (⌘\)">{{template "mark"}}<span class="sr">Show the list</span></button>
+<main id="main" class="main-col">
+{{- if eq .Page "today"}}
+<div id="today">{{template "today" .}}</div>
+{{- else if eq .Page "archive"}}{{template "archive" .}}
+{{- else if eq .Page "levels"}}{{template "levels" .}}
+{{- else if eq .Page "connections"}}{{template "connections" .}}
+{{- else if eq .Page "run"}}{{template "run" .}}
 {{- end}}
-</header>
-<main id="home">{{template "main" .}}</main>
-{{- if .Chats}}
-<form class="card drover-box" id="drover-box" autocomplete="off">
-<label for="drover-say" class="sr">Talk to Drover</label>
-<input id="drover-say" type="text" placeholder="Talk to Drover. A new topic gets its own chat." enterkeyhint="send">
-<button type="submit" class="send" aria-label="Send"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 L9 4"/><path d="M4.5 8.5 L9 4 L13.5 8.5"/></svg></button>
-</form>
-<p class="say-error" id="drover-error" role="alert" hidden></p>
-{{- end}}
-<div id="toast" class="toast" role="status" aria-live="polite" hidden><span class="toast-text"></span><button type="button" class="toast-undo">Undo</button></div>
-{{template "jump"}}
-<details class="shortcuts">
-<summary>Shortcuts</summary>
-<div class="keys"><span><span class="kbd">J</span> <span class="kbd">K</span> move</span><span><span class="kbd">Enter</span> first action</span><span><span class="kbd">Space</span> peek</span><span><span class="kbd">Esc</span> back</span><span><span class="kbd">⌘K</span> jump</span></div>
-</details>
+</main>
 </div>
+{{- with .Dock}}{{template "dock" .}}{{end}}
+</div>
+{{template "toast"}}
+{{template "jump"}}
 </body>
 </html>
+{{- end}}
+
+{{define "today" -}}
+{{- $t := .Today -}}
+<div class="stack" data-v="{{.Ver}}" data-track="{{$t.Track}}">
+<header class="today-head">
+<h1>{{if $t.Track}}{{$t.TrackName}}{{else}}Today{{end}}</h1>
+<span class="sub">{{if eq $t.Count 1}}1 card{{else}}{{$t.Count}} cards{{end}} for you · {{len $t.Runs}} {{if eq (len $t.Runs) 1}}run{{else}}runs{{end}}</span>
+{{- if $t.Track}}<a class="sub all-today" href="/">All of Today</a>{{end}}
+</header>
+{{- with $t.TrackGoal}}<p class="sub track-goal">{{.}}</p>{{end}}
+{{- with $t.Move}}
+<section class="card move" id="card-{{.ID}}" data-id="{{.ID}}" aria-labelledby="move-h">
+<div class="move-meta"><h2 id="move-h" class="eyebrow">YOUR MOVE</h2><span class="chip {{.Tone}}">{{.Kind}}</span>{{with .TrackName}}<span class="chip grey">{{.}}</span>{{end}}<span class="sub when">{{.Waited}}</span>{{if not .Chat}}{{template "cardmore" (cardIn . "today" $.Chats)}}{{end}}</div>
+<b class="move-q">{{.Question}}</b>
+{{- if .Chat}}
+<p class="sub">From the chat {{.Where}}. Open it to allow or deny.</p>
+<div class="actions"><a class="btn primary sm" href="{{href .Main.URL}}">{{.Main.Label}}</a></div>
+{{- else}}
+{{template "cardfull" (cardIn . "today" $.Chats)}}
+{{- end}}
+</section>
+{{- else}}
+<section class="card move empty" aria-labelledby="move-h"><h2 id="move-h" class="eyebrow">YOUR MOVE</h2><b class="move-q">Nothing waits on you{{if $t.Track}} in {{$t.TrackName}}{{end}}.</b></section>
+{{- end}}
+{{- with $t.Also}}
+<section class="sec" aria-labelledby="also-h">
+<h2 id="also-h" class="eyebrow">ALSO WAITING ON YOU · {{len .}}</h2>
+<ul class="card rows">
+{{- range .}}
+<li class="crow nav" id="card-{{.ID}}" data-id="{{.ID}}" tabindex="-1">
+<div class="crow-line">
+<span class="chip {{.Tone}}">{{.Kind}}</span>{{if .TrackName}}<span class="chip grey">{{.TrackName}}</span>{{else}}<span class="nochip"></span>{{end}}
+{{- if .Chat}}<a class="crow-text" href="{{href .Open}}">{{.Question}}</a>
+{{- else}}<button type="button" class="crow-text" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Question}}</button>{{end}}
+{{- if .Main.URL}}<a class="btn soft sm main" href="{{href .Main.URL}}"{{if .Main.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Main.Label}}{{if .Main.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>
+{{- else if .Main.Answer}}<button type="button" class="btn soft sm main" data-answer="{{.Main.Answer}}" data-card="{{.ID}}" data-hash="{{.Hash}}" data-where="today">{{.Main.Label}}</button>
+{{- else}}<button type="button" class="btn soft sm main" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Main.Label}}</button>{{end}}
+{{- if not .Chat}}{{template "cardmore" (cardIn . "today" $.Chats)}}{{end}}
+</div>
+{{- if not .Chat}}
+<div class="crow-full" id="cf-{{.ID}}" hidden>{{template "cardfull" (cardIn . "today" $.Chats)}}</div>
+{{- end}}
+</li>
+{{- end}}
+</ul>
+</section>
+{{- end}}
+<section class="sec" aria-labelledby="runs-h">
+<h2 id="runs-h" class="eyebrow">RUNS · {{len $t.Runs}} GOING</h2>
+{{- if or $t.Runs $t.Finished}}
+<div class="card rows">
+{{- range $t.Runs}}{{template "runrow" .}}{{end}}
+{{- with $t.Finished}}
+<details class="fold" id="finished">
+<summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>{{len .}} finished today</span></summary>
+{{- range .}}{{template "runrow" .}}{{end}}
+</details>
+{{- end}}
+</div>
+{{- else}}
+<p class="card quiet-note">Nothing is running{{if $t.Track}} in {{$t.TrackName}}{{end}}.</p>
+{{- end}}
+</section>
+{{- range $t.Problems}}
+<p class="note">{{.}}</p>
+{{- end}}
+</div>
+{{- end}}
+
+{{define "runrow" -}}
+<a class="rrow nav" data-id="{{.ID}}" href="{{href .Open.URL}}"{{if .Open.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}><span class="rdot d-{{.Dot}}" aria-hidden="true"></span><b class="rrow-title">{{.Title}}</b>{{if .TrackName}}<span class="chip grey">{{.TrackName}}</span>{{else}}<span class="nochip"></span>{{end}}<span class="sub rrow-state">{{.State}}</span><span class="rrow-open">{{.Open.Label}}{{if .Open.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</span></a>
+{{- end}}
+
+{{define "cardfull" -}}
+{{- $v := .V -}}
+<div class="cfull" data-card="{{$v.ID}}" data-hash="{{$v.Hash}}" data-where="{{.Where}}" data-kind="{{$v.Kind}}">
+{{- with $v.TakenBack}}<p class="taken">{{.}}</p>{{end}}
+{{- with $v.Note}}<p class="cnote">{{.}}</p>{{end}}
+{{- if $v.Text}}
+<blockquote class="quote exact">{{$v.Text}}</blockquote>
+<p class="sub exact-note">The exact text. Go sends this, once; an edit after Go takes the Go back. <span class="mono">sha {{short $v.Hash}}</span></p>
+{{- end}}
+<dl class="facts">
+{{- with $v.Pick}}<dt>Drover's pick</dt><dd>{{.}}</dd>{{end}}
+{{- with $v.Go}}<dt>Go does</dt><dd>{{.}}</dd>{{end}}
+{{- with $v.Undo}}<dt>Undo</dt><dd>{{.}}</dd>{{end}}
+{{- if $v.Where}}<dt>From</dt><dd>{{$v.Where}}{{if $v.Open}} · <a href="{{href $v.Open}}">Open it</a>{{end}}</dd>{{end}}
+</dl>
+{{- if $v.Behind}}<p class="sub">{{if eq $v.Behind 1}}1 more card on this goal waits{{else}}{{$v.Behind}} more cards on this goal wait{{end}} behind this one.</p>{{end}}
+{{- if $v.Unneeded}}<p class="sub">You said ox didn't need to ask you this. Answer it anyway; ox learns from it later.</p>{{end}}
+<div class="actions cbtns">
+{{- if eq $v.Kind "Merge"}}
+{{- if $v.Link}}<a class="btn primary sm" href="{{href $v.Link}}" target="_blank" rel="noopener noreferrer">Open on GitHub ↗<span class="sr"> (opens in a new tab)</span></a>{{else if $v.Open}}<a class="btn primary sm" href="{{href $v.Open}}">Open</a>{{end}}
+{{- else if $v.Free}}
+<form class="cfree" autocomplete="off"><label class="sr" for="free-{{.Where}}-{{$v.ID}}">Your answer</label><input id="free-{{.Where}}-{{$v.ID}}" type="text" maxlength="500" placeholder="Your answer" required><button type="submit" class="btn primary sm">Answer</button></form>
+{{- else}}
+{{- range $i, $o := $v.Options}}<button type="button" class="btn sm {{if eq $i 0}}primary{{else}}soft{{end}}" data-answer="{{$o}}">{{$o}}</button>{{end}}
+{{- end}}
+{{- if $v.Edit}}<button type="button" class="btn soft sm" data-card-do="edit">Edit</button>{{end}}
+{{- with $v.Snooze}}<button type="button" class="btn soft sm" data-card-do="snooze">{{.}}</button>{{end}}
+</div>
+</div>
+{{- end}}
+
+{{define "cardmore" -}}
+<details class="more">
+<summary class="btn sm more-btn" aria-label="More for this card">⋯</summary>
+<div class="menu" data-card="{{.V.ID}}">
+{{- if .V.Unneeded}}<button type="button" data-card-do="needed">I did need to be asked</button>{{else}}<button type="button" data-card-do="unneeded">Didn't need to ask me</button>{{end}}
+<button type="button" data-card-do="snooze">Snooze for a day</button>
+{{- if .Dock}}<button type="button" data-card-do="ask" data-question="{{.V.Question}}">Ask Drover</button>{{end}}
+</div>
+</details>
+{{- end}}
+
+{{define "dock" -}}
+<aside class="card dock" id="dock" aria-label="Drover" data-chat="{{.Chat}}" data-state="{{.State}}">
+<div class="dock-head">{{template "mark"}}<b>Drover</b><span class="chip grey">one chat, every track</span>{{if .Chat}}<a class="dock-full" href="/chats/{{.Chat}}">Full chat</a>{{end}}</div>
+<div id="dock-cards">{{template "dockcards" .}}</div>
+<div class="dock-thread" id="dock-thread" aria-live="polite">{{range .Blocks}}{{template "block" .}}{{end}}</div>
+<p class="sub dock-hello" id="dock-hello"{{if .Blocks}} hidden{{end}}>Talk to Drover about anything, on any track. It answers here, and raises a card when it needs you.</p>
+<p class="say-error" id="dock-error" role="alert" hidden></p>
+<div class="dock-about" id="dock-about" hidden><span class="chip grey">About</span><span class="dock-about-text" id="dock-about-text"></span><button type="button" class="dock-about-x" id="dock-about-x" aria-label="Not about this card">×</button></div>
+<form class="dock-say" id="dock-say" autocomplete="off">
+<label for="dock-box" class="sr">Talk to Drover</label>
+<textarea id="dock-box" rows="1" placeholder="Talk to Drover"></textarea>
+<button type="button" class="btn soft sm dock-stop" id="dock-stop">Stop</button>
+<button type="submit" class="send" aria-label="Send"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 L9 4"/><path d="M4.5 8.5 L9 4 L13.5 8.5"/></svg></button>
+</form>
+</aside>
+{{- end}}
+
+{{define "dockcards" -}}
+{{- with .Cards}}
+<section class="dock-cards" aria-labelledby="dock-cards-h">
+<h2 class="eyebrow" id="dock-cards-h">WAITING ON YOU</h2>
+<ul>
+{{- range .}}
+<li class="dcard" data-id="{{.ID}}"><details><summary><span class="chip {{.Tone}}">{{.Kind}}</span><span class="dcard-q">{{.Question}}</span></summary>{{template "cardfull" (cardIn . "drover" false)}}</details></li>
+{{- end}}
+</ul>
+{{- with $.More}}<a class="dock-more" href="/">{{.}} more on Today</a>{{end}}
+</section>
+{{- end}}
+{{- end}}
+
+{{define "archive" -}}
+<header class="today-head"><h1>Archive{{with .Archive.TrackName}}: {{.}}{{end}}</h1><a class="sub all-today" href="/">Back to Today</a></header>
+<p class="sub">Cards you answered and cards ox withdrew, from the last 30 days, and chats you closed.</p>
+{{- with .Archive.Rows}}
+<ul class="card rows">
+{{- range .}}
+<li class="arow"><span class="chip {{.Tone}}">{{.Kind}}</span><span class="arow-body"><b>{{.Text}}</b><span class="sub">{{.Outcome}} {{.When}}.{{with .TrackName}} {{.}}.{{end}}</span></span>{{if .Open.URL}}<a class="btn soft sm" href="{{href .Open.URL}}"{{if .Open.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Open.Label}}{{if .Open.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>{{end}}</li>
+{{- end}}
+</ul>
+{{- else}}
+<p class="card quiet-note">Nothing here yet. A card lands here once you answer it.</p>
+{{- end}}
+{{- end}}
+
+{{define "levels" -}}
+<header class="today-head"><h1>Levels</h1></header>
+<section class="card pad">
+<p>Levels are coming. For each track you'll set how much Drover does on its own: from asking you before every step, to going ahead and telling you after.</p>
+<p class="sub">Until then, every track asks you the way it does today.</p>
+<div class="actions"><a class="btn primary sm" href="/">Back to Today</a></div>
+</section>
+{{- end}}
+
+{{define "connections" -}}
+<header class="today-head"><h1>Connections</h1><a class="sub all-today" href="/">Back to Today</a></header>
+<p class="sub">What ox reaches on its own, and whether it works.</p>
+{{- with .Connections}}
+<ul class="card rows">
+{{- range .}}
+<li class="arow"><span class="rdot d-{{.State}}" aria-hidden="true"></span><span class="arow-body"><b>{{.Name}}</b> <span class="sub">{{.What}}</span><span class="sub">{{.Detail}}</span>{{with .Fix}}<span class="fix">{{.}}</span>{{end}}</span><span class="chip {{if eq .State "working"}}mint{{else if eq .State "broken"}}rose{{else}}grey{{end}}">{{.State}}</span></li>
+{{- end}}
+</ul>
+{{- else}}
+<p class="card quiet-note">ox hasn't run any of its jobs yet.</p>
+{{- end}}
+{{- end}}
+
+{{define "run" -}}
+{{- $r := .Run -}}
+<header class="today-head"><h1>{{$r.Goal}}</h1><a class="sub all-today" href="/">Back to Today</a></header>
+<section class="card pad">
+<div class="move-meta"><span class="chip sky">{{$r.Agent}} run</span>{{with $r.TrackName}}<span class="chip grey">{{.}}</span>{{end}}<span class="sub">{{$r.State}}</span></div>
+<dl class="facts">
+<dt>Repo</dt><dd>{{$r.Repo}}{{with $r.Branch}} · <span class="mono">{{.}}</span>{{end}}</dd>
+<dt>Started</dt><dd>{{$r.Began}}</dd>
+{{- with $r.Ended}}<dt>Ended</dt><dd>{{.}}</dd>{{end}}
+{{- with $r.DoneWhen}}<dt>Done when</dt><dd><ul class="plain">{{range .}}<li>{{.}}</li>{{end}}</ul></dd>{{end}}
+{{- with $r.Summary}}<dt>Report</dt><dd>{{.}}</dd>{{end}}
+</dl>
+<p class="sub">Its events and report are in ~/.ox/runs/{{$r.ID}}: <code>ox crew show {{$r.ID}}</code>.</p>
+</section>
+{{- end}}
+
+{{define "toast" -}}
+<div id="toast" class="toast" role="status" aria-live="polite" hidden><span class="toast-text"></span><button type="button" class="toast-undo">Undo</button></div>
+{{- end}}
+
+{{define "side" -}}
+<aside class="rail" id="rail" aria-label="Today and tracks">
+<div class="rail-top">
+<a class="rail-home" href="/" aria-label="Today">{{template "mark"}}<b>ox</b></a>
+<button type="button" class="rail-hide" data-rail="hide" aria-controls="rail" title="Hide the list (⌘\)"><span aria-hidden="true">«</span><span class="sr">Hide the list</span></button>
+</div>
+<button type="button" class="jump-open" data-jump><span>Jump to anything</span><span class="kbd" aria-hidden="true">⌘K</span></button>
+<nav class="rail-lists" id="rail-lists" data-v="{{.Ver}}" data-here="{{.Here}}" aria-label="Today and tracks">{{template "sidelines" .}}</nav>
+<details class="newtrack" id="newtrack">
+<summary class="btn soft sm">+ New track</summary>
+<form class="newtrack-form" id="newtrack-form" autocomplete="off">
+<label for="nt-name">Name</label><input id="nt-name" name="name" type="text" maxlength="40" required placeholder="Onboarding">
+<label for="nt-terms">Words that file work here</label><input id="nt-terms" name="terms" type="text" maxlength="300" placeholder="linkedin, onboarding, CB-213">
+<label for="nt-goal">Goal <span class="sub">(optional)</span></label><input id="nt-goal" name="goal" type="text" maxlength="200">
+<p class="say-error" id="nt-error" role="alert" hidden></p>
+<div class="actions"><button type="submit" class="btn primary sm">Add track</button><button type="button" class="btn soft sm" data-newtrack="cancel">Cancel</button></div>
+</form>
+</details>
+<nav class="rail-foot" aria-label="More"><a href="/archive">Archive</a><a href="/levels">Levels</a><a href="/connections">Connections</a></nav>
+</aside>
+{{- end}}
+
+{{define "sidelines" -}}
+{{- $here := .Here -}}
+<a class="rl{{if sideLine "/" $here}} here{{end}}" href="/"{{if sideLine "/" $here}} aria-current="page"{{end}}><svg class="sun" aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="3" fill="#e7964a"/><g stroke="#e7964a" stroke-width="1.4" stroke-linecap="round"><path d="M7 1v1.4M7 11.6V13M1 7h1.4M11.6 7H13M2.8 2.8l1 1M10.2 10.2l1 1M2.8 11.2l1-1M10.2 3.8l1-1"/></g></svg><span class="rl-text">Today</span>{{with .Side.Count}}<span class="count" aria-label="{{.}} waiting on you">{{.}}</span>{{end}}</a>
+<h2 class="eyebrow side-eyebrow">TRACKS</h2>
+{{- with .Side.Tracks}}
+<ul>
+{{- range .}}
+<li><a class="rl{{if sideLine .URL $here}} here{{end}}" href="{{href .URL}}"{{if sideLine .URL $here}} aria-current="page"{{end}}><span class="rdot {{if .Working}}d-working{{else}}d-answered{{end}}" title="{{if .Working}}working{{else}}quiet{{end}}"></span><span class="rl-text">{{.Name}}</span>{{with .Count}}<span class="count" aria-label="{{.}} waiting on you">{{.}}</span>{{end}}</a></li>
+{{- end}}
+</ul>
+{{- else}}
+<p class="rail-empty">No tracks yet. Add one below.</p>
+{{- end}}
+{{- end}}
+
+{{define "jump" -}}
+<dialog class="jump" id="jump" aria-labelledby="jump-label">
+<div class="jump-box">
+<label id="jump-label" for="jump-q" class="sr">Jump to a card, a chat, a run or a track</label>
+<input id="jump-q" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="jump-list" autocomplete="off" spellcheck="false" placeholder="Jump to a card, a chat, a run or a track">
+<span class="kbd" aria-hidden="true">Esc</span>
+</div>
+<ul id="jump-list" class="jump-list" role="listbox" aria-label="Results"></ul>
+<p class="jump-none" id="jump-none" hidden>Nothing matches. Try fewer words.</p>
+<p class="sr" id="jump-count" role="status" aria-live="polite"></p>
+</dialog>
 {{- end}}

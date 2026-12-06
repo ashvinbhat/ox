@@ -51,11 +51,12 @@ the track's `name`; create only the missing ones. File each thread into its
 track's group (the `track` in `ox now --json`). Leave a thread alone if it
 has no track, or if it sits in a group he made that isn't a track's group.
 
-**Asks.** What `ox asks` lists for threads:
+**Asks.** Each ask is a card he answers on Today (`ox card list`). What
+`ox asks` lists for threads:
 
-- A thread's question (an ask of kind `question`). Dismiss it (`ox asks drop
-  <id>`) when it only points at another thread's question, or a later
-  message settled it. One marked `settled` ("ox#35 merged since") was asked
+- A thread's question (an ask of kind `question`), or a card a thread raised
+  (id `c<n>`). Dismiss it (`ox asks drop <id>`; a card is withdrawn) when it
+  only points at another thread's question, or a later message settled it. One marked `settled` ("ox#35 merged since") was asked
   before its PR merged: read the question; if the merge answered it (a
   merge, reinstall or go-ahead ask), archive the thread when it has nothing
   else open, else dismiss it. Any other question is his: list it under

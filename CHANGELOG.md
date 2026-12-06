@@ -10,6 +10,33 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- Cards: one record for each thing that needs you, of six kinds (Start,
+  Call, Send, Fact, Merge, Delete), shown wherever you look: Today, the
+  Drover dock, a thread's page, `ox asks` and the brief. The first answer
+  wins, wherever it's given; a second one says where the first was given
+  and changes nothing. One goal has one open card; the rest wait behind it.
+  Go on a Send covers the exact text you read (its hash); an edit after Go
+  takes the Go back. A Merge card opens the PR on GitHub: ox never merges.
+  Every ask in `ox asks` is now a card, and an ask that resolved, was
+  dropped, or whose PR merged or thread was archived withdraws its card.
+  Threads and Drover raise their own with `ox card add`, and your answer
+  goes back to whoever asked: the thread (continued in ox), the Drover chat,
+  or the docked Drover for a review to start. `ox hook ask` now shows how to
+  raise a stop as a card; `/review-pr` puts its review text up as a Send.
+- Today replaces home in `ox serve`: YOUR MOVE (the card on top in full:
+  Drover's pick, what Go does, the undo, a Send's exact text, the buttons),
+  ALSO WAITING ON YOU (a row each, opening to the same card; ⋯ holds
+  "Didn't need to ask me", Snooze and Ask Drover), and RUNS (threads,
+  Drover chats, crew runs and PRs no thread holds; what finished today
+  folded). The Drover dock beside it is one chat for every track, with the
+  cards waiting on you on top.
+- The side list replaces the chat rail: Today with its count, then each
+  track with its count and a dot while work runs in it; a click filters
+  Today to that track, and a track with nothing in it says so. + New track
+  appends a track to tracks.yaml, keeping the file as it was. Archive lists
+  the cards you answered and those ox withdrew; Connections shows ox's
+  background jobs and how to fix a broken one; Levels says what's coming,
+  with a way back. ⌘K finds cards, chats, runs and tracks.
 - A rail beside every chat in `ox serve`, so opening one no longer hides
   everything else. NEEDS YOU lists home's "your move" and "also needs you",
   the same items in the same order; CHATS lists the open chats, Drover's and

@@ -1,0 +1,308 @@
+package web
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/ashvinbhat/ox/internal/cards"
+	"github.com/ashvinbhat/ox/internal/drover"
+)
+
+// A card is answered here, on Today, on a thread's page or in the Drover
+// dock; the first answer wins, wherever it was given. The answer then goes
+// to whoever asked: the thread that raised it (continued in ox, as a reply
+// there does), the Drover chat that raised it, or for a Start from ox's own
+// sources (a review, the memory audit, the recap) the docked Drover chat.
+
+// deliverFor is how long an answer keeps trying to reach its asker.
+const deliverFor = 24 * time.Hour
+
+// errLater is an asker busy now: the answer goes on the next round.
+var errLater = errors.New("busy: next round")
+
+func (s *Server) cardRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /cards/{id}/{action}", s.mutating(s.cardAction))
+	mux.HandleFunc("POST /tracks", s.mutating(s.addTrack))
+	if s.Chats != nil {
+		mux.HandleFunc("POST /drover/say", s.mutating(s.droverSay))
+	}
+}
+
+// cardAction answers a card, changes a Send's text, snoozes it or takes the
+// snooze back, or records that he didn't need to be asked.
+func (s *Server) cardAction(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !cards.ValidID(id) {
+		http.Error(w, "There's no such card.", http.StatusNotFound)
+		return
+	}
+	var in struct {
+		Answer string `json:"answer"`
+		Hash   string `json:"hash"`
+		Where  string `json:"where"`
+		Text   string `json:"text"`
+		On     bool   `json:"on"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	now := s.Now()
+	var c cards.Card
+	var err error
+	said := ""
+	switch r.PathValue("action") {
+	case "answer":
+		where := cards.InToday
+		if in.Where == cards.InDrover {
+			where = cards.InDrover
+		}
+		c, err = cards.Answer(s.OxHome, id, in.Answer, in.Hash, where, now)
+		if err == nil {
+			said = "Answered: " + c.Answer + "."
+			if s.deliver(c.ID, now) && sentTo(c) != "" {
+				said += " " + sentTo(c)
+			}
+		}
+	case "edit":
+		c, err = cards.Edit(s.OxHome, id, in.Text, now)
+		said = "Text changed. Read it again before you send."
+	case "snooze":
+		c, err = cards.Snooze(s.OxHome, id, now.Add(cards.SnoozeFor), now)
+		said = "Snoozed for a day."
+	case "unsnooze":
+		c, err = cards.Snooze(s.OxHome, id, now, now)
+		said = "Back on Today."
+	case "unneeded":
+		c, err = cards.Unneeded(s.OxHome, id, in.On, now)
+		said = "Noted: you didn't need to be asked. It stays until you answer it."
+		if !in.On {
+			said = "Taken back."
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		cardErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]string{"said": said, "ver": s.refreshNow(now)})
+}
+
+// cardErr says why a card action didn't happen.
+func cardErr(w http.ResponseWriter, err error) {
+	var taken *cards.Taken
+	switch {
+	case errors.As(err, &taken):
+		http.Error(w, sentence(taken.Error())+".", http.StatusConflict)
+	case errors.Is(err, cards.ErrNotFound):
+		http.Error(w, "There's no such card.", http.StatusNotFound)
+	case errors.Is(err, cards.ErrMerge):
+		http.Error(w, "ox never merges. Open the PR on GitHub and merge it there.", http.StatusBadRequest)
+	case errors.Is(err, cards.ErrTextChanged):
+		http.Error(w, "The text changed since you read it. Read it again, then answer.", http.StatusConflict)
+	case errors.Is(err, cards.ErrBehind):
+		http.Error(w, "Another card on the same goal comes first. Answer that one.", http.StatusConflict)
+	default:
+		http.Error(w, sentence(err.Error()), http.StatusBadRequest)
+	}
+}
+
+// sentTo says where an answer went.
+func sentTo(c cards.Card) string {
+	switch {
+	case c.Thread != "":
+		return "It went to the thread."
+	case strings.HasPrefix(c.Source, cards.SourceDrover):
+		return "It went to the Drover chat that asked."
+	case strings.HasPrefix(c.Source, cards.SourceAsk) && c.Kind == cards.Start:
+		return "Drover is on it."
+	}
+	return ""
+}
+
+// refreshNow rebuilds the pages' data after a change and tells open pages.
+func (s *Server) refreshNow(now time.Time) string {
+	_, ver := s.view(now)
+	s.publish(ver)
+	return ver
+}
+
+// deliver sends an answered card's answer to whoever asked, once. It says
+// whether the answer went now; a busy asker gets it on a later round.
+func (s *Server) deliver(id string, now time.Time) bool {
+	s.deliverMu.Lock()
+	defer s.deliverMu.Unlock()
+	c, err := cards.Get(s.OxHome, id)
+	if err != nil || c.State != cards.Answered || !c.Delivered.IsZero() || now.Sub(c.AnsweredAt) > deliverFor {
+		return false
+	}
+	err = s.send(c, now)
+	if errors.Is(err, errLater) {
+		return false
+	}
+	if err != nil {
+		if s.deliverLogged == nil {
+			s.deliverLogged = map[string]bool{}
+		}
+		if !s.deliverLogged[id] {
+			s.deliverLogged[id] = true
+			log.Printf("ox serve: send the answer to card %s: %v", id, err)
+		}
+		return false
+	}
+	if err := cards.Delivered(s.OxHome, id, now); err != nil {
+		log.Printf("ox serve: mark card %s sent: %v", id, err)
+	}
+	s.Changed()
+	return true
+}
+
+// send is one try at an answer's delivery.
+func (s *Server) send(c cards.Card, now time.Time) error {
+	reply := c.Reply()
+	switch {
+	case c.Thread != "":
+		if s.Chats == nil || s.Desktop == nil {
+			return errors.New("chats don't run here, so the thread can't hear it")
+		}
+		_, _, err := s.continueThread(c.Thread, reply, true, now)
+		return later(err)
+	case strings.HasPrefix(c.Source, cards.SourceDrover):
+		if s.Chats == nil {
+			return errors.New("chats don't run here")
+		}
+		return later(s.Chats.Send(strings.TrimPrefix(c.Source, cards.SourceDrover), reply))
+	case strings.HasPrefix(c.Source, cards.SourceAsk) && c.Kind == cards.Start:
+		if s.Chats == nil {
+			return errors.New("chats don't run here")
+		}
+		_, err := s.Chats.Say(reply, "")
+		return later(err)
+	}
+	return nil // asked from a terminal: whoever asked reads it with ox card show
+}
+
+func later(err error) error {
+	if errors.Is(err, drover.ErrBusy) {
+		return errLater
+	}
+	return err
+}
+
+// DeliverPending sends each answer that hasn't reached its asker: one the
+// asker was busy for, or one given with `ox card answer`.
+func (s *Server) DeliverPending(now time.Time) {
+	if s.OxHome == "" {
+		return
+	}
+	all, err := cards.Load(s.OxHome)
+	if err != nil {
+		return
+	}
+	for _, c := range all {
+		if c.State == cards.Answered && c.Delivered.IsZero() && now.Sub(c.AnsweredAt) <= deliverFor {
+			s.deliver(c.ID, now)
+		}
+	}
+}
+
+// continueThread sends text to the chat that continues a desktop thread,
+// making it the first time. A thread in the middle of a turn is never
+// forked: with hold, the text waits until the turn ends; without, it's
+// refused.
+func (s *Server) continueThread(id, text string, hold bool, now time.Time) (drover.Meta, bool, error) {
+	sess, ok := s.thread(id)
+	if !ok {
+		return drover.Meta{}, false, os.ErrNotExist
+	}
+	if sess.CLISessionID == "" {
+		return drover.Meta{}, false, errNoSession
+	}
+	meta, forked := s.fork(id)
+	held := false
+	if !forked || !meta.Started {
+		td, _ := s.threadView(sess, false, now)
+		if td.Busy && !hold {
+			return drover.Meta{}, false, errThreadBusy
+		}
+		held = td.Busy
+	}
+	ref := drover.ThreadRef{ID: id, Title: sess.Title, Session: sess.CLISessionID, Dir: sess.Cwd, Model: sess.Model, Effort: sess.Effort}
+	meta, err := s.Chats.Continue(ref, text, held)
+	return meta, held, err
+}
+
+var (
+	errNoSession  = errors.New("This chat has no Claude session yet, so there's nothing to continue.")
+	errThreadBusy = errors.New("It's still working on its last message. Reply when it stops?")
+)
+
+// droverSay sends his message to the docked Drover chat. With a card, the
+// card goes along, so Drover knows what he's asking about.
+func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Text string `json:"text"`
+		Card string `json:"card"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	context := ""
+	if in.Card != "" {
+		c, err := cards.Get(s.OxHome, in.Card)
+		if err != nil || !cards.ValidID(in.Card) {
+			http.Error(w, "There's no such card.", http.StatusNotFound)
+			return
+		}
+		context = cardContext(c)
+	}
+	meta, err := s.Chats.Say(in.Text, context)
+	if errors.Is(err, drover.ErrBusy) {
+		http.Error(w, "Drover is still working. Wait for it, or stop it.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.Changed()
+	writeJSON(w, map[string]string{"chat": meta.ID})
+}
+
+// cardContext is a card as Drover reads it under his message.
+func cardContext(c cards.Card) string {
+	var b strings.Builder
+	b.WriteString("This message is about a card waiting on me in ox.\n")
+	fmt.Fprintf(&b, "- Kind: %s\n- Ask: %s\n", c.Kind, c.Question)
+	for _, l := range []struct{ k, v string }{
+		{"Your pick", c.Pick}, {"Go does", c.Go}, {"Undo", c.Undo}, {"From", c.Where}, {"Desktop thread", c.Thread}, {"Link", c.Link}, {"Note", c.Note},
+	} {
+		if l.v != "" {
+			fmt.Fprintf(&b, "- %s: %s\n", l.k, l.v)
+		}
+	}
+	if len(c.Options) > 0 {
+		fmt.Fprintf(&b, "- Buttons: %s\n", strings.Join(c.Options, " | "))
+	}
+	if c.Text != "" {
+		fmt.Fprintf(&b, "- Exact text:\n%s\n", indentText(c.Text))
+	}
+	fmt.Fprintf(&b, "- Card: %s (`ox card show %s`). Answer it with `ox card answer` only once I give you my answer.", c.ID, c.ID)
+	return b.String()
+}
+
+func indentText(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = "    " + l
+	}
+	return strings.Join(lines, "\n")
+}

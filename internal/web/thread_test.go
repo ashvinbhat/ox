@@ -9,12 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/desktop"
 	"github.com/ashvinbhat/ox/internal/drover"
 )
@@ -33,6 +32,7 @@ type desktopRig struct {
 	cwd      string
 	parent   string // local_t1's transcript
 	threadAt string // local_t1's thread file
+	home     string // the ox home with the card store
 }
 
 func newDesktopRig(t *testing.T) *desktopRig {
@@ -87,18 +87,26 @@ func (r *desktopRig) write(path string, v any) {
 
 func ms(t time.Time) float64 { return float64(t.UnixMilli()) }
 
-// inputs is home with local_t1's question waiting on him.
+// inputs is Today with local_t1 waiting on him.
 func (r *desktopRig) inputs() Inputs {
-	return Inputs{
-		Queue: asks.Queue{Waiting: []asks.Ask{{ID: "question:local_t1", Kind: asks.KindQuestion, Thread: "local_t1", Where: "Journal since flag",
-			What: "Call: ship the --since flag now?", Since: time.Now().Add(-time.Hour)}}},
-		Threads: []Thread{{ID: "local_t1", Title: "Journal since flag", State: desktop.StateNeedsYou, LastActive: time.Now().Add(-time.Hour)}},
-		Stops:   stopList,
-	}
+	return Inputs{Threads: []Thread{{ID: "local_t1", Title: "Journal since flag", State: desktop.StateNeedsYou, LastActive: time.Now().Add(-time.Hour)}}}
 }
 
+// server serves the rig with a card store holding local_t1's Call, c1.
 func (r *desktopRig) server() *chatServer {
-	return newChatServer(r.t, r.inputs(), func(s *Server) { s.Desktop = r.src })
+	return r.serverWith(r.inputs())
+}
+
+func (r *desktopRig) serverWith(in Inputs) *chatServer {
+	r.t.Helper()
+	if r.home == "" {
+		r.home = r.t.TempDir()
+		if _, err := cards.Add(r.home, cards.Card{Kind: cards.Call, Question: "Ship the --since flag now?", Options: []string{"Ship it", "Not yet"},
+			Source: cards.SourceThread + "local_t1", Thread: "local_t1", Goal: "thread:local_t1", Where: "Journal since flag"}, time.Now().Add(-time.Hour)); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	return newChatServer(r.t, in, func(s *Server) { s.Desktop = r.src; s.OxHome = r.home; s.Load = fromStore(r.home, in) })
 }
 
 func sum(t *testing.T, path string) [32]byte {
@@ -166,25 +174,21 @@ func TestThreadPageShowsTheWholeReport(t *testing.T) {
 	}
 }
 
-// The decision a thread waits on is pinned on top with its own actions;
-// replying answers it.
-func TestThreadPinsTheDecisionWaitingOnHim(t *testing.T) {
+// The card a thread waits on is pinned on top, as Today shows it; its
+// buttons answer it there.
+func TestThreadPinsTheCardWaitingOnHim(t *testing.T) {
 	d := newDesktopRig(t)
 	c := d.server()
 	page := get(t, c.s.Handler(), "/thread/local_t1").Body.String()
-	pin := regexp.MustCompile(`(?s)<section class="pin".*?</section>`).FindString(page)
-	for _, want := range []string{`data-id="question:local_t1"`, `<span class="chip lavender">Call</span><b class="pin-text">Ship the --since flag now?</b>`,
-		`data-pin="drop" data-why="">Not needed</button>`, `data-pin="snooze">Snooze for a day</button>`, "Reply below to answer."} {
+	pin := element(page, strings.Index(page, `<section class="pin"`), "section")
+	for _, want := range []string{`data-id="c1"`, `<span class="chip peach">Call</span><b class="pin-text">Ship the --since flag now?</b>`,
+		`<div class="cfull" data-card="c1"`, `data-answer="Ship it">Ship it</button>`, `data-answer="Not yet">Not yet</button>`} {
 		if !strings.Contains(pin, want) {
 			t.Errorf("the pin is missing %q:\n%s", want, pin)
 		}
 	}
-	// The page's Not needed goes through home's own action.
-	s, rec := actServer(d.inputs())
-	s.Desktop = d.src
-	_ = get(t, s.Handler(), "/thread/local_t1")
-	if res := postAct(t, s.Handler(), s.good(`{"id":"question:local_t1","do":"snooze"}`)); res.Code != http.StatusOK || len(rec.calls) != 1 {
-		t.Errorf("snooze from the pin = %d, %v", res.Code, rec.calls)
+	if sub := get(t, c.s.Handler(), "/thread/local_sub1").Body.String(); strings.Contains(sub, `class="pin"`) {
+		t.Error("a thread with no card has a pin")
 	}
 }
 
@@ -213,8 +217,8 @@ func TestThreadPageShowsTheLastTurns(t *testing.T) {
 }
 
 // Replying forks the thread into a chat: the thread's transcript is never
-// written, the chat records which thread it continues, and from then on
-// home lists the chat in the thread's place.
+// written, the chat records which thread it continues, the card the thread
+// raised is withdrawn, and Today lists the thread once, as its chat.
 func TestReplyContinuesTheThreadAsAFork(t *testing.T) {
 	d := newDesktopRig(t)
 	c := d.server()
@@ -246,7 +250,10 @@ func TestReplyContinuesTheThreadAsAFork(t *testing.T) {
 		}
 	}
 	if strings.Contains(page, `class="pin"`) {
-		t.Error("the answered decision is still pinned")
+		t.Error("the card he replied to is still pinned")
+	}
+	if c1, _ := cards.Get(d.home, "c1"); c1.State != cards.Withdrawn || c1.Why != "you replied to the thread in ox" {
+		t.Errorf("the thread's card after his reply = %+v, want it withdrawn", c1)
 	}
 	if strings.Index(page, "Add a --since flag") > strings.Index(page, `<p class="bubble">hello</p>`) {
 		t.Error("the thread's history isn't above the new turns")
@@ -256,13 +263,13 @@ func TestReplyContinuesTheThreadAsAFork(t *testing.T) {
 		t.Errorf("the chat's own page = %d to %q, want the thread's page", rec.Code, rec.Header().Get("Location"))
 	}
 
-	h := BuildHome(c.s.inputs(time.Now()), time.Now())
+	td := BuildToday(c.s.inputs(time.Now()), "", time.Now())
 	var rows []string
-	for _, it := range append(h.Also, *h.Top) {
-		rows = append(rows, it.ID+" "+it.Actions[0].URL)
+	for _, r := range td.Runs {
+		rows = append(rows, r.ID+" "+r.Open.URL)
 	}
-	if len(rows) != 1 || rows[0] != "chat:"+out.Chat+" /thread/local_t1" {
-		t.Errorf("home lists %q, want the chat alone, opening the thread's page", rows)
+	if len(rows) != 1 || rows[0] != "thread:local_t1 /thread/local_t1" {
+		t.Errorf("Today's runs = %q, want the thread once, opening its page in ox", rows)
 	}
 }
 
@@ -299,9 +306,9 @@ func TestReplyWaitsForAThreadMidTurn(t *testing.T) {
 	if m, _ := c.m.Store().Get(out.Chat); m.Queued != "hello" || m.Started || c.m.Live(out.Chat) {
 		t.Fatalf("the held reply went mid-turn: %+v", m)
 	}
-	h := BuildHome(c.s.inputs(time.Now()), time.Now())
-	if h.Top != nil || len(h.Running) != 1 || h.Running[0].Status != "Your reply goes when it finishes" {
-		t.Errorf("home with a held reply: top %+v, running %+v", h.Top, h.Running)
+	td := BuildToday(c.s.inputs(time.Now()), "", time.Now())
+	if len(td.Runs) != 1 || td.Runs[0].Dot != dotWorking {
+		t.Errorf("Today with a held reply: runs %+v, want the thread at work", td.Runs)
 	}
 
 	d.setThread(false)
@@ -351,63 +358,31 @@ func TestThreadPageStreamsNewTurns(t *testing.T) {
 	}
 }
 
-// A thread he continued and its chat are never both on home: the chat
-// stands in for the thread's ask, its running row and its Done row.
+// A thread he continued and its chat are never both on Today: the thread's
+// one run carries the chat's state and opens the thread's page in ox.
 func TestAThreadAndItsChatAreNeverBothListed(t *testing.T) {
-	in := withResolved()
+	in := fixture()
 	in.Drover = true
 	in.Chats = []drover.Summary{
-		{Meta: drover.Meta{ID: "c-send", Title: "Weekly release", Thread: "local_send", State: drover.StateYours, Updated: now}, Status: "Posted"},
-		{Meta: drover.Meta{ID: "c-work", Title: "Telegram stops", Thread: "local_work", State: drover.StateWorking, Updated: now}, Status: "Ran go test"},
+		{Meta: drover.Meta{ID: "c-send", Title: "QA loop", Thread: "local_send", State: drover.StateYours, Updated: now}, Status: "Posted"},
+		{Meta: drover.Meta{ID: "c-work", Title: "Fix frontend CI", Thread: "local_work", State: drover.StateWorking, Updated: now}, Status: "Ran go test"},
 		{Meta: drover.Meta{ID: "c-done", Title: "Durable agents flag", Thread: "local_done", State: drover.StateClosed, Updated: now, Closed: now}},
-		{Meta: drover.Meta{ID: "c-960", Title: "API tests", Thread: "local_960", State: drover.StateClosed, Updated: now, Closed: now}},
 	}
-	h := BuildHome(in, now)
+	td := BuildToday(in, "", now)
 	count := map[string]int{}
-	note := func(id string, acts []Action) {
-		for _, a := range acts {
-			if strings.HasPrefix(a.URL, "/thread/") {
-				count[strings.TrimPrefix(a.URL, "/thread/")]++
-				return
-			}
+	state := map[string]string{}
+	for _, r := range append(td.Runs, td.Finished...) {
+		if th, ok := strings.CutPrefix(r.Open.URL, "/thread/"); ok {
+			count[th]++
+			state[th] = r.State
 		}
-		_ = id
-	}
-	for _, it := range append(h.Also, *h.Top) {
-		note(it.ID, it.Actions)
-	}
-	for _, r := range h.Running {
-		note(r.ID, r.Actions)
-	}
-	for _, d := range h.Done {
-		note(d.ID, d.Actions)
-	}
-	for _, th := range []string{"local_send", "local_work", "local_done", "local_960"} {
-		if count[th] != 1 {
-			t.Errorf("%s is listed %d times, want once (as its chat)", th, count[th])
+		if strings.HasPrefix(r.ID, "chat:") {
+			t.Errorf("a thread's chat %s is listed on its own", r.ID)
 		}
 	}
-	ids := func() []string {
-		var out []string
-		for _, it := range append(h.Also, *h.Top) {
-			out = append(out, it.ID)
-		}
-		for _, r := range h.Running {
-			out = append(out, r.ID)
-		}
-		for _, d := range h.Done {
-			out = append(out, d.ID)
-		}
-		return out
-	}()
-	for _, gone := range []string{"question:local_send", "local_work", "done:local_done", "question:local_960"} {
-		if slices.Contains(ids, gone) {
-			t.Errorf("%s is listed next to its chat", gone)
-		}
-	}
-	for _, want := range []string{"chat:c-send", "chat:c-work", "chat:c-done", "chat:c-960"} {
-		if !slices.Contains(ids, want) {
-			t.Errorf("%s isn't listed", want)
+	for th, want := range map[string]string{"local_send": "continued in ox, your turn", "local_work": "continued in ox, working", "local_done": "continued in ox, closed"} {
+		if count[th] != 1 || state[th] != want {
+			t.Errorf("%s is listed %d times as %q, want once as %q", th, count[th], state[th], want)
 		}
 	}
 }
@@ -415,22 +390,24 @@ func TestAThreadAndItsChatAreNeverBothListed(t *testing.T) {
 // No page ox serves sends him to the desktop app.
 func TestNoPageLinksIntoTheDesktopApp(t *testing.T) {
 	d := newDesktopRig(t)
-	in := withChats(withResolved())
-	in.Queue.Waiting = append(in.Queue.Waiting, d.inputs().Queue.Waiting...)
-	c := newChatServer(t, in, func(s *Server) { s.Desktop = d.src })
+	in := withChats(fixture())
+	in.Threads = append(in.Threads, d.inputs().Threads...)
+	c := d.serverWith(in)
 	id := c.start("hello")
 	c.waitState(id, drover.StateYours)
-	for _, path := range []string{"/", "/home", "/thread/local_t1", "/thread/local_sub1", "/chats/" + id, "/chats/new"} {
+	c.s.Tick()
+	for _, path := range []string{"/", "/home", "/archive", "/levels", "/connections", "/thread/local_t1", "/thread/local_sub1", "/chats/" + id, "/chats/new"} {
 		rec := get(t, c.s.Handler(), path)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s = %d", path, rec.Code)
 		}
-		if body := rec.Body.String(); strings.Contains(body, "claude://") || strings.Contains(body, "Open thread") || strings.Contains(body, "Talk to Drover</button>") {
-			t.Errorf("%s still offers a way into the desktop app or the old labels", path)
+		if body := rec.Body.String(); strings.Contains(body, "claude://") || strings.Contains(body, "Open thread") {
+			t.Errorf("%s offers a way into the desktop app", path)
 		}
 	}
-	if !strings.Contains(get(t, c.s.Handler(), "/").Body.String(), `href="/thread/local_send">Open</a>`) {
-		t.Error("home's Open on a thread's ask doesn't open its page in ox")
+	today := get(t, c.s.Handler(), "/").Body.String()
+	if !strings.Contains(today, `<a href="/thread/local_t1">Open it</a>`) || !strings.Contains(today, `href="/thread/local_work"`) {
+		t.Error("Today's card and runs don't open the thread's page in ox")
 	}
 }
 

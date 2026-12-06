@@ -79,15 +79,18 @@ const HostEnv = "CLAUDE_CODE_HOST_SESSION_ID"
 
 // Session is one desktop Code-tab thread.
 type Session struct {
-	ID           string          `json:"sessionId"`
-	CLISessionID string          `json:"cliSessionId"`
-	LastCLIID    string          `json:"lastAssistantCliSessionId"`
-	PriorCLIIDs  []string        `json:"priorCliSessionIds"`
-	LastUserMs   float64         `json:"latestUserFrameAt"` // his latest message
-	Title        string          `json:"title"`
-	Cwd          string          `json:"cwd"`
-	Archived     bool            `json:"isArchived"`
-	CreatedMs    float64         `json:"createdAt"`
+	ID           string   `json:"sessionId"`
+	CLISessionID string   `json:"cliSessionId"`
+	LastCLIID    string   `json:"lastAssistantCliSessionId"`
+	PriorCLIIDs  []string `json:"priorCliSessionIds"`
+	LastUserMs   float64  `json:"latestUserFrameAt"` // his latest message
+	Title        string   `json:"title"`
+	Cwd          string   `json:"cwd"`
+	Archived     bool     `json:"isArchived"`
+	CreatedMs    float64  `json:"createdAt"`
+	// Group is the sidebar group the thread sits in, from the app's own
+	// settings (List fills it in).
+	Group        string          `json:"-"`
 	LastActiveMs float64         `json:"lastActivityAt"`
 	PRs          []PR            `json:"prs"`
 	Summary      *Summary        `json:"postTurnSummary"`
@@ -112,6 +115,7 @@ func List(dir string, includeArchived bool) ([]Session, error) {
 		return nil, err
 	}
 	var out []Session
+	groups := Groups(dir)
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -124,6 +128,7 @@ func List(dir string, includeArchived bool) ([]Session, error) {
 		if s.Archived && !includeArchived {
 			continue
 		}
+		s.Group = groups[s.ID]
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastActiveMs > out[j].LastActiveMs })

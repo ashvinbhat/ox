@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -194,9 +195,12 @@ func TestPermitCardRoundTripThroughThePage(t *testing.T) {
 					t.Errorf("the card is missing %q", want)
 				}
 			}
+			c.s.Tick()
 			home := get(t, c.s.Handler(), "/").Body.String()
-			if !strings.Contains(home, `<h1 class="hero-q">Run this command: touch probe</h1>`) || !strings.Contains(home, `href="/chats/`+id+`">Open</a>`) {
-				t.Errorf("home doesn't put the waiting card on top with Open")
+			move := element(home, strings.Index(home, `<section class="card move"`), "section")
+			if !strings.Contains(move, `<span class="chip peach">Allow</span>`) || !strings.Contains(move, `<b class="move-q">Run this command: touch probe</b>`) ||
+				!strings.Contains(move, `<a class="btn primary sm" href="/chats/`+id+`">Open</a>`) {
+				t.Errorf("Today doesn't put the waiting permission on top with Open:\n%s", move)
 			}
 
 			res := c.post("/chats/"+id+"/permits/"+m[1], map[string]string{"decision": d})
@@ -285,47 +289,6 @@ func TestChangesNeedTheirOwnPageAndToken(t *testing.T) {
 	}
 }
 
-// Open on an ask with no conversation of its own starts a Drover chat
-// about it; an ask from a thread opens that thread.
-func TestOpenStartsAChatAboutAnAskWithNoConversation(t *testing.T) {
-	c := newChatServer(t, fixture())
-	home := get(t, c.s.Handler(), "/").Body.String()
-	for _, want := range []string{`href="/chats/new">New chat</a>`, `<button type="button" class="btn act main" data-talk="review:backend#7155">Open</button>`,
-		`<a class="btn act main" href="/thread/local_send">Open</a>`, `id="drover-box"`, `<meta name="ox-token" content="` + c.s.csrf() + `">`} {
-		if !strings.Contains(home, want) {
-			t.Errorf("home is missing %q", want)
-		}
-	}
-	if strings.Contains(home, `data-talk="question:local_send"`) || strings.Contains(home, "Talk to Drover</button>") {
-		t.Error("an ask from a thread offers a second way in: Open is its only one")
-	}
-	res := c.post("/chats", map[string]string{"ask": "review:backend#7155"})
-	defer res.Body.Close()
-	var out struct{ ID string }
-	_ = json.NewDecoder(res.Body).Decode(&out)
-	meta, err := c.m.Store().Get(out.ID)
-	if err != nil {
-		t.Fatalf("no chat: %v", err)
-	}
-	if meta.Ask == nil || meta.Ask.Kind != "Review" || meta.Ask.Text != "Load state machines once at startup" || meta.Ask.Link != "https://github.com/CBX1/backend/pull/7155" {
-		t.Errorf("the chat's ask = %+v", meta.Ask)
-	}
-	if meta.State != drover.StateYours || meta.Draft == "" {
-		t.Errorf("an ask chat should wait for his first message with a draft: %+v", meta)
-	}
-	page := get(t, c.s.Handler(), "/chats/"+out.ID).Body.String()
-	for _, want := range []string{`<span class="chip sky">Review</span><span class="about-text">Load state machines once at startup</span>`, ">Help me with this.</textarea>"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the ask chat page is missing %q", want)
-		}
-	}
-	res2 := c.post("/chats", map[string]string{"ask": "question:gone"})
-	res2.Body.Close()
-	if res2.StatusCode != http.StatusNotFound {
-		t.Errorf("an ask that left home = %d, want 404", res2.StatusCode)
-	}
-}
-
 // withChats adds a chat in every state to in, with chats running.
 func withChats(in Inputs) Inputs {
 	in.Drover = true
@@ -339,37 +302,41 @@ func withChats(in Inputs) Inputs {
 	return in
 }
 
-func TestHomeShowsChatsByWhoseMoveItIs(t *testing.T) {
-	h := BuildHome(withChats(fixture()), now)
-	opens := func(acts []Action, id string) bool {
-		return len(acts) == 1 && acts[0] == Action{Label: "Open", URL: "/chats/" + id}
+// A chat waiting on a permission is a card, opening the chat; chats at
+// work or answered today are runs; one closed today is folded.
+func TestTodayShowsChats(t *testing.T) {
+	td := BuildToday(withChats(fixture()), "", now)
+	all := td.cards()
+	last := all[len(all)-1]
+	if last.ID != "chat:c-card" || last.Kind != "Allow" || last.Question != "Run this command: ox worktrees prune" ||
+		last.Main != (Action{Label: "Open", URL: "/chats/c-card"}) || !last.Chat {
+		t.Fatalf("the waiting permission = %+v, want an Allow card after his cards", last)
 	}
-	if h.Top == nil || h.Top.ID != "chat:c-card" || !opens(h.Top.Actions, "c-card") || h.Top.Kind != "Allow" || h.Top.Text != "Run this command: ox worktrees prune" {
-		t.Fatalf("top = %+v, want the waiting card", h.Top)
+	runs := map[string]Run{}
+	for _, r := range td.Runs {
+		runs[r.ID] = r
 	}
-	n := len(h.Also)
-	if !opens(h.Also[n-2].Actions, "c-yours") || h.Also[n-2].Where != "Drover answered" || h.Also[n-1].Where != "Drover hit a problem" {
-		t.Errorf("chats waiting on his reply don't come last: %+v", h.Also[n-2:])
-	}
-	for _, it := range h.Also[:n-2] {
-		if main := it.Actions[0]; main.Label != "Open" || (main.URL == "" && main.Talk != it.ID) {
-			t.Errorf("%s actions = %+v, want Open first", it.ID, it.Actions)
+	for id, want := range map[string]string{"chat:c-work": "working", "chat:c-yours": "quiet", "chat:c-bad": "quiet"} {
+		if r, ok := runs[id]; !ok || r.Dot != want || r.Open != (Action{Label: "Open", URL: "/chats/" + strings.TrimPrefix(id, "chat:")}) {
+			t.Errorf("run %s = %+v, want %s opening its chat", id, r, want)
 		}
 	}
-	if h.Running[0].ID != "chat:c-work" || !opens(h.Running[0].Actions, "c-work") || h.Running[0].Status != "Ran ox asks" {
-		t.Errorf("running = %+v, want the chat at work first", h.Running[0])
+	if runs["chat:c-bad"].State != "Drover hit a problem" {
+		t.Errorf("the failed chat says %q", runs["chat:c-bad"].State)
 	}
-	if h.Done[0].ID != "chat:c-done" || !opens(h.Done[0].Actions, "c-done") {
-		t.Errorf("done today = %+v, want the closed chat", h.Done)
+	if _, ok := runs["chat:c-card"]; ok {
+		t.Error("the waiting chat is both a card and a run")
 	}
-	if plain := BuildHome(fixture(), now); plain.Also[0].ID != "question:local_call" {
-		t.Fatalf("also = %+v", plain.Also)
+	var done []string
+	for _, r := range td.Finished {
+		done = append(done, r.ID)
 	}
-	for _, it := range BuildHome(fixture(), now).Also {
-		for _, a := range it.Actions {
-			if a.Talk != "" {
-				t.Errorf("%s offers a new chat with no chats running: %+v", it.ID, it.Actions)
-			}
+	if !slices.Contains(done, "chat:c-done") {
+		t.Errorf("finished today = %v, want the closed chat", done)
+	}
+	for _, v := range BuildToday(fixture(), "", now).cards() {
+		if v.Chat {
+			t.Errorf("a card %s from a chat with no chats running", v.ID)
 		}
 	}
 }
@@ -377,12 +344,12 @@ func TestHomeShowsChatsByWhoseMoveItIs(t *testing.T) {
 func TestChatPageForANewChatAndAMissingOne(t *testing.T) {
 	c := newChatServer(t, Inputs{})
 	page := get(t, c.s.Handler(), "/chats/new").Body.String()
-	for _, want := range []string{`<body class="chat-page" data-chat="" data-state="yours">`, `id="say-box"`, "Ask Drover anything.", `href="/">Back to home</a>`} {
+	for _, want := range []string{`<body class="chat-page" data-chat="" data-state="yours">`, `id="say-box"`, "Ask Drover anything.", `href="/">Back to Today</a>`, `aria-label="Today and tracks"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("new chat page is missing %q", want)
 		}
 	}
-	if rec := get(t, c.s.Handler(), "/chats/no-such-chat"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "Home lists the open ones") {
+	if rec := get(t, c.s.Handler(), "/chats/no-such-chat"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "Today lists the open ones") {
 		t.Errorf("a missing chat = %d %q, want 404 with a way home", rec.Code, rec.Body.String())
 	}
 	if rec := get(t, c.s.Handler(), "/chats/..%2f..%2fetc"); rec.Code != http.StatusNotFound {

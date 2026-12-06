@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -132,5 +133,24 @@ func TestParentIsTheThreadThatStartedIt(t *testing.T) {
 		if got := s.Parent(); got != want {
 			t.Errorf("%s: parent %q, want %q", s.ID, got, want)
 		}
+	}
+}
+
+func TestGroupsReadsTheSidebar(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "claude-code-sessions")
+	if got := Groups(dir); len(got) != 0 {
+		t.Fatalf("no config: %v", got)
+	}
+	cfg := `{"preferences":{"epitaxyPrefs":{"dframe-group-scopes":{"acct/org":{
+		"groups":[{"id":"cg-1","name":"Onboarding","mode":"code"},{"id":"cg-2","name":"ox","mode":"code"}],
+		"assignments":{"code:local_a":"cg-1","code:local_b":"cg-2","code:local_c":"cg-gone","cowork:x":"cg-1"}}}}}}`
+	if err := os.WriteFile(filepath.Join(root, "claude_desktop_config.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := Groups(dir)
+	want := map[string]string{"local_a": "Onboarding", "local_b": "ox"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Groups = %v, want %v", got, want)
 	}
 }
