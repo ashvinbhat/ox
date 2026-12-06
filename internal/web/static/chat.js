@@ -1,8 +1,9 @@
 // A Drover chat. The server streams the chat as blocks (his messages and
 // Drover's turns) and swaps each in by id as it changes; this sends his
 // messages and the buttons' actions, keeps open folds open, and follows
-// the bottom while he's there. Home's version rides the same stream and
-// goes on to the rail (rail.js) as an ox:version event. What he's typed and
+// the bottom while he's there. Today's version rides the same stream and
+// goes on to the side list (rail.js) as an ox:version event. A thread's
+// pinned card is answered with cards.js. What he's typed and
 // not sent is kept per chat in this tab, so moving away and back loses
 // nothing.
 (() => {
@@ -189,85 +190,7 @@
     keepDraft();
   });
 
-  // The pinned decision's own actions: snooze it, or drop it as not needed
-  // with an optional reason, each with Undo.
-  const undoOf = { snooze: 'unsnooze', drop: 'undrop' };
-  const saidOf = { snooze: 'Snoozed for a day.', drop: 'Marked not needed.' };
-  async function act(what, reason) {
-    const res = await fetch('/act', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Ox-Token': token },
-      body: JSON.stringify({ id: pin.dataset.id, do: what, reason: reason || '' }),
-      cache: 'no-store',
-    });
-    if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
-  }
-  async function pinAct(what, reason) {
-    showError(null);
-    try {
-      await act(what, reason);
-    } catch (e) {
-      showError(e);
-      return;
-    }
-    const was = pin.innerHTML;
-    pin.textContent = '';
-    const said = document.createElement('span');
-    said.className = 'pin-hint';
-    said.textContent = saidOf[what];
-    const undo = document.createElement('button');
-    undo.type = 'button';
-    undo.className = 'btn soft sm';
-    undo.textContent = 'Undo';
-    undo.addEventListener('click', async () => {
-      try {
-        await act(undoOf[what], '');
-        pin.innerHTML = was;
-      } catch (e) {
-        showError(e);
-      }
-    });
-    const row = document.createElement('div');
-    row.className = 'actions small';
-    row.append(said, undo);
-    pin.append(row);
-  }
-  function whyBox(btn) {
-    if (pin.querySelector('.why')) return;
-    const box2 = document.createElement('div');
-    box2.className = 'why';
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.maxLength = 300;
-    input.placeholder = 'Why not? (optional)';
-    input.setAttribute('aria-label', 'Why is it not needed? (optional)');
-    const go = document.createElement('button');
-    go.type = 'button';
-    go.className = 'btn act main';
-    go.textContent = 'Drop it';
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'btn act';
-    cancel.textContent = 'Cancel';
-    const submit = () => { const r = input.value; box2.remove(); pinAct(btn.dataset.pin, r); };
-    go.addEventListener('click', submit);
-    cancel.addEventListener('click', () => { box2.remove(); btn.focus(); });
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); submit(); }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); box2.remove(); btn.focus(); }
-    });
-    box2.append(input, go, cancel);
-    btn.closest('.actions').after(box2);
-    input.focus();
-  }
-
   document.addEventListener('click', async (e) => {
-    const p = e.target.closest('[data-pin]');
-    if (p && pin) {
-      if (p.hasAttribute('data-why')) whyBox(p);
-      else pinAct(p.dataset.pin, '');
-      return;
-    }
     const u = e.target.closest('[data-action="unqueue"]');
     if (u && threadID) {
       const text = document.getElementById('held-text').textContent;
@@ -295,7 +218,7 @@
       }
       return;
     }
-    if (!b || !chat) return;
+    if (!b || !chat || b.closest('#pin')) return;
     const action = b.dataset.action;
     b.disabled = true;
     showError(null);

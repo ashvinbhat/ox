@@ -33,7 +33,7 @@ type chatData struct {
 	// continues it once he has replied.
 	ThreadID string
 	Thread   *threadData
-	Rail     railData
+	Side     sideData
 }
 
 // chatRoutes adds the chat pages, their actions and the permit tool's MCP
@@ -91,27 +91,27 @@ func tilde(path string) string {
 }
 
 func (s *Server) newChat(w http.ResponseWriter, r *http.Request) {
-	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours, Settings: tilde(s.Chats.SettingsPath()), Rail: s.rail("/chats/new")})
+	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours, Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/new")})
 }
 
-// rail is the rail as last built, marking the line that opens here, the
-// page he's on.
-func (s *Server) rail(here string) railData {
+// side is the side list as last built, marking the line that opens here,
+// the page he's on.
+func (s *Server) side(here string) sideData {
 	sh := s.cached(s.Now())
-	return railData{Rail: sh.rail, Here: here, Ver: sh.ver}
+	return sideData{Side: sh.side, Here: here, Ver: sh.ver}
 }
 
-// railFragment is the rail's lists, for a page to swap in when home's
-// version moves. ?here= is the page's path, to mark its line.
-func (s *Server) railFragment(w http.ResponseWriter, r *http.Request) {
+// sideFragment is the side list's lines, for a page to swap in when
+// Today's version moves. ?here= is the page's path, to mark its line.
+func (s *Server) sideFragment(w http.ResponseWriter, r *http.Request) {
 	here := r.URL.Query().Get("here")
 	if !isLink(here) {
 		here = ""
 	}
-	d := s.rail(here)
+	d := s.side(here)
 	var buf bytes.Buffer
-	if err := pages.ExecuteTemplate(&buf, "rail", d); err != nil {
-		log.Printf("ox serve: render rail: %v", err)
+	if err := pages.ExecuteTemplate(&buf, "sidelines", d); err != nil {
+		log.Printf("ox serve: render the side list: %v", err)
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
@@ -125,7 +125,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	meta, err := s.Chats.Store().Get(id)
 	if err != nil {
-		http.Error(w, "There's no such chat. Home lists the open ones: /", http.StatusNotFound)
+		http.Error(w, "There's no such chat. Today lists the open ones: /", http.StatusNotFound)
 		return
 	}
 	if meta.Thread != "" && s.Desktop != nil {
@@ -134,7 +134,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evs, _ := s.Chats.Store().Events(id)
-	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Rail: s.rail("/chats/" + meta.ID)}
+	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/" + meta.ID)}
 	if meta.Ask != nil {
 		d.AskTone = tones[meta.Ask.Kind]
 		if d.AskTone == "" {
@@ -256,76 +256,25 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// createChat starts a chat with his first message, or opens one about an
-// ask from home, its input box holding a first line he can send or change.
+// createChat starts a chat with his first message.
 func (s *Server) createChat(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text string `json:"text"`
-		Ask  string `json:"ask"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var meta drover.Meta
-	var err error
-	switch {
-	case in.Ask != "":
-		ask, ok := s.findAsk(in.Ask)
-		if !ok {
-			http.Error(w, "That ask isn't on home any more. Reload home.", http.StatusNotFound)
-			return
-		}
-		meta, err = s.Chats.Open(ask, "Help me with this.")
-	case strings.TrimSpace(in.Text) != "":
-		meta, err = s.Chats.Start(in.Text, nil)
-	default:
+	if strings.TrimSpace(in.Text) == "" {
 		http.Error(w, "Write something for Drover first.", http.StatusBadRequest)
 		return
 	}
+	meta, err := s.Chats.Start(in.Text, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, map[string]string{"id": meta.ID, "url": "/chats/" + meta.ID})
-}
-
-// findAsk is an ask on home now, as a chat carries it.
-func (s *Server) findAsk(id string) (drover.Ask, bool) {
-	now := s.Now()
-	in := s.inputs(now)
-	h := BuildHome(in, now)
-	var items []Item
-	if h.Top != nil {
-		items = append(items, *h.Top)
-	}
-	items = append(items, h.Also...)
-	for _, it := range items {
-		if it.ID != id || !talks(it) {
-			continue
-		}
-		a := drover.Ask{ID: it.ID, Kind: it.Kind, Text: it.Text, Where: it.Where, Thread: it.Thread, Link: it.Link}
-		if it.Quote != "" {
-			a.Facts = append(a.Facts, "Text to send: "+it.Quote)
-		}
-		a.Facts = append(a.Facts, it.Waited)
-		for _, l := range it.Peek {
-			a.Facts = append(a.Facts, l.Text)
-		}
-		return a, true
-	}
-	return drover.Ask{}, false
-}
-
-// talks says whether home offers Talk to Drover on an item: every ask does
-// while chats run, a chat itself doesn't.
-func talks(it Item) bool {
-	for _, a := range it.Actions {
-		if a.Talk == it.ID {
-			return true
-		}
-	}
-	return false
 }
 
 // chatAction is one of the chat's buttons: send, stop, close, reopen,
@@ -405,7 +354,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// chatSummaries are the chats home shows: open ones, and those closed today.
+// chatSummaries are the chats Today shows: open ones, and those closed today.
 func chatSummaries(m *drover.Manager, now time.Time) []drover.Summary {
 	metas, _ := m.Store().List()
 	y, mo, d := now.Date()

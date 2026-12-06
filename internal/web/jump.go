@@ -6,13 +6,14 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ashvinbhat/ox/internal/desktop"
 	"github.com/ashvinbhat/ox/internal/drover"
 )
 
-// Jump is one thing ⌘K can open: a chat (Drover's or the desktop app's,
-// they're the same to him) or an ask. Kind is its chip ("Chat", or the
-// ask's own kind); Where is the muted context after it. Go is what Enter
-// does.
+// Jump is one thing ⌘K can open: a card, a chat (Drover's or the desktop
+// app's, they're the same to him), a run or a track. Kind is its chip
+// ("Chat", "Run", "Track", or the card's own kind); Where is the muted
+// context after it. Go is what Enter does.
 type Jump struct {
 	Kind  string    `json:"kind"`
 	Tone  string    `json:"tone"`
@@ -20,52 +21,69 @@ type Jump struct {
 	Where string    `json:"where,omitempty"`
 	Go    Action    `json:"go"`
 	At    time.Time `json:"-"` // when it last moved, for ranking
-	what  int       // chats, then asks: the order a tie falls in
+	what  int       // cards, then chats, then the rest: the order a tie falls in
 }
 
 const (
-	jumpChat = iota
-	jumpAsk
+	jumpCard = iota
+	jumpChat
+	jumpOther
 )
 
 // jumpMax is how many results the box shows.
 const jumpMax = 12
 
-// jumps is everything ⌘K searches: every Drover chat, open or closed; the
-// desktop app's chats, but those he continued here, which their Drover chat
-// stands for; and the asks on home. Nothing goes in without somewhere to go.
-func jumps(h Home, threads []Thread, chats []drover.Meta) []Jump {
+// jumps is everything ⌘K searches: the cards on Today, every Drover chat,
+// open or closed; the desktop app's chats, but those he continued here,
+// which their Drover chat stands for; crew runs and tracks. Nothing goes
+// in without somewhere to go.
+func jumps(t Today, in Inputs, chats []drover.Meta) []Jump {
 	var out []Jump
+	for _, v := range t.cards() {
+		if v.Chat {
+			continue // listed as its chat
+		}
+		out = append(out, Jump{Kind: v.Kind, Tone: v.Tone, Title: v.Question, Where: v.TrackName, Go: Action{Label: labelOpen, URL: cardURL(v)}, At: v.Since, what: jumpCard})
+	}
 	forked := map[string]bool{}
-	open := map[string]drover.Meta{}
 	for _, c := range chats {
 		if c.Thread != "" {
 			forked[c.Thread] = true
 		}
-		if c.Ask != nil && c.State != drover.StateClosed {
-			open[c.Ask.ID] = c
-		}
-		out = append(out, Jump{Kind: "Chat", Tone: toneLavender, Title: c.Title, Where: chatWhere(c.State), Go: openChat(c)[0], At: c.Updated, what: jumpChat})
+		out = append(out, Jump{Kind: "Chat", Tone: toneLavender, Title: c.Title, Where: chatWhere(c.State), Go: openChat(c), At: c.Updated, what: jumpChat})
 	}
-	for _, t := range threads {
-		u := threadURL(t.ID)
-		if u == "" || forked[t.ID] {
+	for _, th := range in.Threads {
+		u := threadURL(th.ID)
+		if u == "" || forked[th.ID] {
 			continue
 		}
-		out = append(out, Jump{Kind: "Chat", Tone: toneLavender, Title: t.Title, Where: stateWords(t.State), Go: Action{Label: labelOpen, URL: u}, At: t.LastActive, what: jumpChat})
+		out = append(out, Jump{Kind: "Chat", Tone: toneLavender, Title: th.Title, Where: stateWords(th.State), Go: Action{Label: labelOpen, URL: u}, At: th.LastActive, what: jumpChat})
 	}
-	var items []Item
-	if h.Top != nil {
-		items = append(items, *h.Top)
-	}
-	items = append(items, h.Also...)
-	for _, it := range items {
-		if _, ok := cutChat(it.ID); ok {
-			continue // listed as its chat
+	for _, c := range in.Crew {
+		if u := runURL(c.ID); u != "" {
+			out = append(out, Jump{Kind: "Run", Tone: toneSky, Title: c.Goal, Where: c.Agent + " run, " + c.State, Go: Action{Label: labelOpen, URL: u}, At: c.Started, what: jumpOther})
 		}
-		out = append(out, Jump{Kind: it.Kind, Tone: it.Tone, Title: it.Text, Where: it.Where, Go: goTo(it, open), At: it.Since, what: jumpAsk})
+	}
+	for _, tr := range in.Tracks {
+		out = append(out, Jump{Kind: "Track", Tone: toneGrey, Title: tr.Name, Go: Action{Label: labelOpen, URL: trackURL(tr.Label)}, what: jumpOther})
 	}
 	return out
+}
+
+// cardURL is where a card opens: Today, at the card.
+func cardURL(v CardView) string {
+	if v.Track != "" {
+		return trackURL(v.Track) + "#card-" + v.ID
+	}
+	return "/#card-" + v.ID
+}
+
+// stateWords is a desktop chat's state as ⌘K says it.
+func stateWords(s desktop.State) string {
+	if s == desktop.StateStuck {
+		return "went quiet"
+	}
+	return string(s)
 }
 
 func chatWhere(s drover.State) string {
@@ -81,7 +99,7 @@ func chatWhere(s drover.State) string {
 }
 
 // rankJumps orders what matches q: the best match first, then the most
-// recent, then chats before asks. Every word of q must match
+// recent, then cards before chats before the rest. Every word of q must match
 // the title or where it's from. An empty q lists the most recent.
 func rankJumps(all []Jump, q string, n int) []Jump {
 	words := strings.Fields(strings.ToLower(q))

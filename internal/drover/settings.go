@@ -60,6 +60,11 @@ var readOnly = []string{
 	"Bash(ox reviews *)",
 	"Bash(ox version)",
 	"Bash(ox memory recall *)",
+	"Bash(ox card list)",
+	"Bash(ox card list --json)",
+	"Bash(ox card list --all)",
+	"Bash(ox card list --all --json)",
+	"Bash(ox card show *)",
 	"Bash(yoke ready *)",
 	"Bash(yoke show *)",
 	"Bash(yoke list *)",
@@ -86,6 +91,13 @@ var readOnly = []string{
 	"Read(~/.claude/skills/**)",
 }
 
+// raises are the writes Drover makes without a card: raising a card is
+// how it asks him, so a permission card first would ask twice. In a chat,
+// ox card add refuses --text-file, which would read past the secret denies.
+var raises = []string{
+	"Bash(ox card add *)",
+}
+
 // writes always show a card, even if he widens an allow rule to cover them:
 // every subcommand under an allowed command that changes something.
 var writes = []string{
@@ -96,6 +108,10 @@ var writes = []string{
 	"Bash(ox journal *own-it*)",
 	"Bash(ox journal *recap*)",
 	"Bash(ox now *--mention*)",
+	"Bash(ox card *answer*)",
+	"Bash(ox card *edit*)",
+	"Bash(ox card *withdraw*)",
+	"Bash(ox card *snooze*)",
 	"Bash(git log *--output*)",
 	"Bash(git diff *--output*)",
 	"Bash(git show *--output*)",
@@ -146,7 +162,7 @@ func defaultSettings() []byte {
 	b, _ := json.MarshalIndent(map[string]any{
 		"$schema": settingsSchema,
 		"permissions": map[string]any{
-			"allow": readOnly,
+			"allow": slices.Concat(readOnly, raises),
 			"ask":   writes,
 			"deny":  secrets,
 		},
@@ -260,5 +276,5 @@ func rules(raw any) ([]string, error) {
 // Rules are the default rules: what runs without a card, what always asks,
 // and what's refused.
 func Rules() (allow, ask, deny []string) {
-	return slices.Clone(readOnly), slices.Clone(writes), slices.Clone(secrets)
+	return slices.Concat(readOnly, raises), slices.Clone(writes), slices.Clone(secrets)
 }

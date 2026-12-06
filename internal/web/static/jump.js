@@ -1,26 +1,9 @@
-// ⌘K, on home and on every chat: jump to a chat or an ask. Type to search,
-// ↑ ↓ to move, Enter to open, Esc to close. The server ranks the results
-// (GET /jump?q=) and says where each goes: a page, or a new chat about an
-// ask that has none yet.
+// ⌘K, on every page: jump to a card, a chat, a run or a track. Type to
+// search, ↑ ↓ to move, Enter to open, Esc to close. The server ranks the
+// results (GET /jump?q=) and says where each goes.
 (() => {
   'use strict';
   const dlg = document.getElementById('jump');
-  const tokenMeta = document.querySelector('meta[name="ox-token"]');
-  const token = tokenMeta ? tokenMeta.content : '';
-
-  // talk opens a new chat about an ask: an ask's Open when it has no
-  // conversation yet. The rail's lines use it too.
-  async function talk(ask) {
-    const res = await fetch('/chats', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Ox-Token': token },
-      body: JSON.stringify({ ask }),
-    });
-    if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
-    location.href = (await res.json()).url;
-  }
-  window.oxTalk = talk;
-
   if (!dlg) return;
   const q = document.getElementById('jump-q');
   const list = document.getElementById('jump-list');
@@ -39,11 +22,6 @@
 
   function go(r) {
     const g = (r && r.go) || {};
-    if (g.talk) {
-      say('Opening a chat about it…');
-      talk(g.talk).catch((e) => say("Couldn't open a chat: " + e.message));
-      return;
-    }
     if (!g.url) return;
     close();
     if (g.newTab) window.open(g.url, '_blank', 'noopener,noreferrer');

@@ -191,11 +191,12 @@ func buildNow(oxHome string, now time.Time) nowView {
 	if !nowBrief {
 		view.PRs = prsWithoutThread(sessions)
 	}
+	// The brief must not wait on GitHub: it reads the PR cache the hook keeps.
+	// Every thread goes in, not a track's: the cards follow all of them.
+	q := collectAsks(oxHome, view.Threads, view.Reviews, ts, now, !nowBrief)
 	if nowTrack != "" {
 		view = filterTrack(view, ts, nowTrack)
 	}
-	// The brief must not wait on GitHub: it reads the PR cache the hook keeps.
-	q := collectAsks(oxHome, view.Threads, view.Reviews, ts, now, !nowBrief)
 	if nowTrack != "" {
 		q = trackAsks(q, view.Threads)
 	}
@@ -296,11 +297,13 @@ func trackAsks(q asks.Queue, threads []nowThread) asks.Queue {
 	return q
 }
 
-// sessionTrack matches a thread to a track by its title, falling back to its
+// sessionTrack matches a thread to a track: the track named like its sidebar
+// group (/tidy files threads into one group per track), else by its title,
+// falling back to its
 // PRs' repos and branches. The title goes first: a thread that once opened a
 // review-desk PR is still about ox, not about reviews.
 func sessionTrack(s desktop.Session, ts []tracks.Track) *tracks.Track {
-	if t := tracks.Of(ts, s.Title); t != nil {
+	if t := tracks.Pick(ts, "", s.Group, s.Title); t != nil {
 		return t
 	}
 	var texts []string

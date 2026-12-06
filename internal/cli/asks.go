@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/desktop"
 	"github.com/ashvinbhat/ox/internal/ghreview"
 	"github.com/ashvinbhat/ox/internal/jobs"
@@ -59,6 +60,17 @@ var asksDropCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := requireConfig()
+		args, err := cardAsks(cfg.Home, args, func(id string, now time.Time) error {
+			why := "you dropped it"
+			if asksReason != "" {
+				why += ": " + asksReason
+			}
+			_, err := cards.Withdraw(cfg.Home, id, why, now)
+			return err
+		})
+		if err != nil {
+			return err
+		}
 		if err := asks.Act(cfg.Home, asks.DoDrop, args, asksReason, time.Now()); err != nil {
 			return err
 		}
@@ -74,6 +86,13 @@ var asksSnoozeCmd = &cobra.Command{
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := requireConfig()
+		args, err := cardAsks(cfg.Home, args, func(id string, now time.Time) error {
+			_, err := cards.Snooze(cfg.Home, id, now.Add(cards.SnoozeFor), now)
+			return err
+		})
+		if err != nil {
+			return err
+		}
 		if err := asks.Act(cfg.Home, asks.DoSnooze, args, "", time.Now()); err != nil {
 			return err
 		}
@@ -102,6 +121,23 @@ var asksRefreshCmd = &cobra.Command{
 		jobs.Note(cfg.Home, jobPRs, err)
 		return err
 	},
+}
+
+// cardAsks applies do to the ids that name a card a thread or Drover
+// raised (c12), and returns the rest: asks, which their cards follow.
+func cardAsks(oxHome string, ids []string, do func(id string, now time.Time) error) ([]string, error) {
+	var rest []string
+	now := time.Now()
+	for _, id := range ids {
+		if !cards.ValidID(id) {
+			rest = append(rest, id)
+			continue
+		}
+		if err := do(id, now); err != nil {
+			return nil, fmt.Errorf("%s: %w", id, err)
+		}
+	}
+	return rest, nil
 }
 
 func runAsks(cmd *cobra.Command, args []string) error {
@@ -161,7 +197,11 @@ func collectAsks(oxHome string, threads []nowThread, reviews []ghreview.QueueIte
 	}
 	dropped, _ := asks.LoadDropped(oxHome)
 	in.Snoozed, _ = asks.LoadSnoozed(oxHome)
-	return asks.Build(in, dropped, now)
+	q := asks.Build(in, dropped, now)
+	// Every ask he can answer is a card; what waits on him is the cards.
+	syncCards(oxHome, q, in, threads, dropped, now)
+	active, snoozed, _ := waitingCards(oxHome, threads, ts, now)
+	return onCards(q, active, snoozed)
 }
 
 // asker is who asked for the review, from the ledger's "asked by <name> (…)",
@@ -236,6 +276,13 @@ func namedSources(oxHome string, prs []asks.PR, now time.Time) (texts []string, 
 	}
 	for _, r := range reviewsToDo(oxHome) {
 		texts = append(texts, r.URL+" "+r.Ref)
+	}
+	// A raised card on a PR is withdrawn once the PR merges or closes.
+	all, _ := cards.Load(oxHome)
+	for _, c := range all {
+		if ref, ok := strings.CutPrefix(c.Goal, "pr:"); ok && c.State == cards.Open && c.Raised() {
+			texts = append(texts, c.Link+" "+ref)
+		}
 	}
 	return texts, repos
 }
@@ -313,7 +360,7 @@ func renderAsks(w io.Writer, q asks.Queue, now time.Time) {
 	} else {
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintln(w, "`ox asks snooze <id>` hides one for a day, `ox asks drop <id>` until it changes (ids in --json).")
+	fmt.Fprintln(w, "Each is a card: answer it on Today or with `ox card answer`. `ox asks snooze <id>` hides one for a day, `ox asks drop <id>` until it changes (ids in --json).")
 }
 
 // briefAsks is the brief's part: the top three asks, the count of the rest,

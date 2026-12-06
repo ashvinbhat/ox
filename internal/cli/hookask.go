@@ -82,7 +82,10 @@ func sendBack(list []stops.Stop) string {
 		fmt.Fprintf(&b, "- %s: %s\n", s.Kind, s.What)
 	}
 	b.WriteString(`Not a stop? Do it, then say what you did and how to undo it. In the next-step box, leave out the question and its buttons.
-A stop? Ask again, starting with its kind, like "Send: post this reply in #backend?".
+A stop? Raise it as a card first, so he sees your pick, what Go does and how to undo it, not just a question:
+  ox card add --kind Send --question "Post this in #backend?" --text "<the exact text>" --pick "<your pick, and why>" --go "<what happens on Go>" --undo "<how to undo it, or why it can't be>"
+One --option "<button>" per choice, your pick first; a Send needs --text, the exact text. His answer comes back to this thread.
+Then ask again, starting with its kind, like "Send: post this reply in #backend?".
 `)
 	return b.String()
 }

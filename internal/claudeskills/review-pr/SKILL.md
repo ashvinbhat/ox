@@ -179,9 +179,22 @@ list, so he sees it was checked.
 ## 7. Post only what he approves
 
 Draft the GitHub text: specific, actionable, in his voice, with no mention of
-ox, yoke, Claude or AI. Wait for his OK on the exact findings and the event.
-Then write `round.json` in the review's work dir (the folder holding the diff)
-and post:
+ox, yoke, Claude or AI. Put it to him as a Send card, so he answers it on
+Today, in Drover or here: write the exact text that will post to
+`<work-dir>/review.md` (the event, the body, then each inline comment as
+`path:line` and its text), then
+
+```bash
+ox card add --kind Send --question "Post this review on <repo>#<n>?" \
+  --text-file <work-dir>/review.md --pick "<the event, and why>" \
+  --go "Posts this review on GitHub, once" --undo "Delete the review's comments on GitHub" \
+  --link <pr-url> --goal pr:<repo>#<n>
+```
+
+His answer comes back to this thread. Post only after Go, and post exactly
+the text the card carried: an edit after Go takes the Go back. Then write
+`round.json` in the review's work dir (the folder holding the diff) from
+that text and post:
 
 ```bash
 ox review post <pr-url> --file <work-dir>/round.json --confirm

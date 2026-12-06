@@ -319,8 +319,8 @@
 
 - why: a minute passing alone doesn't refresh open pages
   file: internal/web/home.go
-  from: "Waited string `json:\"-\"`"
-  to: "Waited string `json:\"waited\"`"
+  from: "Waited string    `json:\"-\"`"
+  to: "Waited string    `json:\"waited\"`"
 
 - why: home links only to https pages
   file: internal/web/home.go
@@ -434,8 +434,8 @@
 
 - why: a Drover chat's claude gets no Anthropic key or Claude variable
   file: internal/drover/manager.go
-  from: "cmd.Env = crew.CleanEnv(m.cfg.Env, nil)"
-  to: "cmd.Env = append(crew.CleanEnv(nil, nil), m.cfg.Env...)"
+  from: "cmd.Env = append(crew.CleanEnv(m.cfg.Env, nil), ChatEnv+\"=\"+meta.ID)"
+  to: "cmd.Env = append(append(crew.CleanEnv(nil, nil), m.cfg.Env...), ChatEnv+\"=\"+meta.ID)"
 
 - why: ox serve gives Drover no secrets.env name and no Anthropic key
   file: internal/cli/serve.go
@@ -528,10 +528,10 @@
   from: "Resolved: resolvedBy(refs, in, time.Time{})"
   to: "Resolved: \"\""
 
-- why: no dead ends, every row on home has an action
+- why: no dead ends, every link on every page goes to a page ox serves
   file: internal/web/home.go
-  from: "if u := threadURL(t.ID); u != \"\" {"
-  to: "if u := threadURL(t.ID); false && u != \"\" {"
+  from: "|levels|connections|"
+  to: "|connections|"
 
 - why: home's actions refuse a request from another origin
   file: internal/web/guard.go
@@ -543,25 +543,15 @@
   from: "if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.csrf())) != 1 {"
   to: "if subtle.ConstantTimeCompare([]byte(r.Header.Get(TokenHeader)), []byte(s.csrf())) != 1 && false {"
 
-- why: a snooze or drop from home must be one the item offers
-  file: internal/web/server.go
-  from: "if !offers(s.shown(now), req.ID, req.Do) {"
-  to: "if false && !offers(s.shown(now), req.ID, req.Do) {"
-
 - why: home links to a thread's page only with a thread id
   file: internal/web/home.go
   from: "return ok && threadID.MatchString(id)"
   to: "return ok && id != \"\""
 
-- why: no dead ends, every chat on home opens its chat
+- why: no dead ends, every chat on Today opens its chat
   file: internal/web/home.go
-  from: "return []Action{{Label: labelOpen, URL: \"/chats/\" + m.ID}}"
-  to: "return nil"
-
-- why: an ask with no conversation of its own opens a new Drover chat while chats run
-  file: internal/web/home.go
-  from: "if ix.drover {"
-  to: "if false {"
+  from: "return Action{Label: labelOpen, URL: \"/chats/\" + m.ID}"
+  to: "return Action{Label: labelOpen}"
 
 - why: no page ox serves links into the desktop app; a thread opens in ox
   file: internal/web/home.go
@@ -583,24 +573,19 @@
   from: "case m.Started && m.Session != m.Fork:"
   to: "case m.Started:"
 
-- why: a thread continued in ox and its chat are never both on home (asks)
+- why: a thread continued in ox shows once on Today, as its chat's state
   file: internal/web/home.go
-  from: "\t\tif ix.forked[a.Thread] {\n\t\t\tcontinue\n\t\t}\n\t\titems = append(items, ix.item(a, now))"
-  to: "\t\titems = append(items, ix.item(a, now))"
+  from: "if c, ok := chats[t.ID]; ok {"
+  to: "if c, ok := chats[t.ID]; false && ok {"
 
-- why: a thread continued in ox and its chat are never both on home (running and done)
+- why: a thread's chat is never a run of its own beside the thread
   file: internal/web/home.go
-  from: "if !ix.forked[t.ID] {"
-  to: "if true {"
-
-- why: a thread continued in ox and its chat are never both on home (resolved)
-  file: internal/web/home.go
-  from: "\t\tif ix.forked[a.Thread] {\n\t\t\tcontinue\n\t\t}\n\t\ttitle := a.Where"
-  to: "\t\ttitle := a.Where"
+  from: "if c.Thread != \"\" || c.Main {"
+  to: "if c.Main {"
 
 - why: a reply to a thread mid-turn is refused unless he asks it to wait
-  file: internal/web/thread.go
-  from: "if td.Busy && !in.Queue {"
+  file: internal/web/cards.go
+  from: "if td.Busy && !hold {"
   to: "if false {"
 
 - why: a held reply waits until its thread's turn ends
@@ -628,27 +613,22 @@
   from: "if force || !mod.Equal(lastMod) || td.Busy != lastBusy || !drawn {"
   to: "if force || (false && !mod.Equal(lastMod)) || td.Busy != lastBusy || !drawn {"
 
-- why: no dead ends, every line on the rail goes somewhere
-  file: internal/web/rail.go
-  from: "RailLine{ID: it.ID, Text: it.Text, Dot: it.Tone, Go: goTo(it, open)}"
-  to: "RailLine{ID: it.ID, Text: it.Text, Dot: it.Tone, Go: goTo(Item{}, open)}"
+- why: no dead ends, every track on the side list opens Today on that track
+  file: internal/web/side.go
+  from: "URL: trackURL(tr.Label)})"
+  to: "URL: \"\"})"
 
 - why: no dead ends, every ⌘K result goes somewhere
   file: internal/web/jump.go
-  from: "Go: goTo(it, open), At: it.Since"
-  to: "At: it.Since"
+  from: "Go: Action{Label: labelOpen, URL: cardURL(v)}"
+  to: "Go: Action{Label: labelOpen}"
 
-- why: the rail marks only the line for the page he's on
-  file: internal/web/rail.go
-  from: "here != \"\" && l.Go.URL == here"
-  to: "l.Go.URL != \"\""
+- why: the side list marks only the line for the page he's on
+  file: internal/web/side.go
+  from: "return here != \"\" && u == here"
+  to: "return u != \"\""
 
-- why: a desktop chat he continued in ox shows once on the rail, as its chat
-  file: internal/web/rail.go
-  from: "if u == \"\" || forked[t.ID] {"
-  to: "if u == \"\" {"
-
-- why: the rail follows home on the chat's own stream
+- why: the side list follows Today on a chat's own stream
   file: internal/web/chat.go
   from: "case ver := <-versions:"
   to: "case ver := <-make(chan string):"
@@ -668,7 +648,72 @@
   from: "out = map[string]any{\"behavior\": \"deny\", \"message\": \"Ashvin hasn't said no."
   to: "out = map[string]any{\"behavior\": \"allow\", \"message\": \"Ashvin hasn't said no."
 
-- why: a chat writing doesn't move its line on the rail
-  file: internal/web/rail.go
-  from: "Go: openChat(c.Meta)[0]}, c.Created})"
-  to: "Go: openChat(c.Meta)[0]}, c.Updated})"
+- why: one open card per goal, the first raised answered first
+  file: internal/cards/store.go
+  from: "if Behind(f.Cards, *c) != \"\" {"
+  to: "if false {"
+
+- why: the first answer to a card wins, wherever it was given
+  file: internal/cards/store.go
+  from: "\t\tif c.State != Open {\n\t\t\treturn &Taken{Card: *c}\n\t\t}\n\t\tif Behind(f.Cards, *c)"
+  to: "\t\tif Behind(f.Cards, *c)"
+
+- why: Go on a Send covers only the exact text he read
+  file: internal/cards/store.go
+  from: "if c.Kind == Send && hash != c.Hash {"
+  to: "if false {"
+
+- why: an edit to a Send after Go takes the Go back
+  file: internal/cards/store.go
+  from: "if c.State == Answered {\n\t\t\tc.TakenBack"
+  to: "if false {\n\t\t\tc.TakenBack"
+
+- why: a Merge card is never answered; ox never merges
+  file: internal/cards/store.go
+  from: "if c.Kind == Merge {\n\t\t\treturn ErrMerge"
+  to: "if false {\n\t\t\treturn ErrMerge"
+
+- why: a Merge card on Today opens the PR on GitHub, never a button that answers
+  file: internal/web/home.go
+  from: "v.Main = Action{Label: labelGitHub, URL: v.Link, NewTab: true}"
+  to: "v.Main = Action{Label: \"Merge\", Answer: \"Merge\"}"
+
+- why: a card behind another on its goal isn't on Today
+  file: internal/cards/store.go
+  from: "if c.State != Open || c.Snoozed.After(now) || Behind(all, c) != \"\" {"
+  to: "if c.State != Open || c.Snoozed.After(now) {"
+
+- why: replying to a thread in ox withdraws the cards it raised, never a Merge
+  file: internal/web/thread.go
+  from: "if c.State == cards.Open && c.Thread == thread && c.Raised() && c.Kind != cards.Merge {"
+  to: "if false {"
+
+- why: a card's answer goes to the Drover chat that raised it
+  file: internal/web/cards.go
+  from: "return later(s.Chats.Send(strings.TrimPrefix(c.Source, cards.SourceDrover), reply))"
+  to: "return nil"
+
+- why: an answer a busy asker couldn't take goes on a later round
+  file: internal/web/cards.go
+  from: "if c.State == cards.Answered && c.Delivered.IsZero() && now.Sub(c.AnsweredAt) <= deliverFor {"
+  to: "if false {"
+
+- why: a new track keeps every byte already in tracks.yaml
+  file: internal/tracks/add.go
+  from: "after := appendEntry(before, entry)"
+  to: "after := appendEntry(nil, entry)"
+
+- why: in a Drover chat a card's text never comes from a file
+  file: internal/cli/card.go
+  from: "if os.Getenv(drover.ChatEnv) != \"\" {\n\t\treturn \"\", errors.New(\"in a Drover chat"
+  to: "if false {\n\t\treturn \"\", errors.New(\"in a Drover chat"
+
+- why: an answer given where its asker runs isn't sent again
+  file: internal/cli/card.go
+  from: "return !ok || other == chat"
+  to: "return !ok || other != \"\""
+
+- why: Drover raises a card without a permission card, but answers only with one
+  file: internal/drover/settings.go
+  from: "\t\"Bash(ox card *answer*)\",\n"
+  to: ""

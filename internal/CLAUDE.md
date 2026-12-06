@@ -27,11 +27,21 @@ It sits here so threads that aren't about ox don't load it.
   in `~/.ox/asks/` and refreshed by the hook once it's 10 minutes old,
   including each PR an ask names; an ask whose named PRs all merged or
   closed since it was asked is resolved, not waiting; a snooze hides an ask
-  for a day, a drop until it changes (logged in `~/.ox/logs/asks.jsonl`)
+  for a day, a drop until it changes (logged in `~/.ox/logs/asks.jsonl`).
+  Every ask he can answer is a card (`syncCards` in `internal/cli/cards.go`);
+  what `ox asks` and the brief list is the cards, a sourced card keeping its
+  ask's id; `drop`/`snooze` on a card id (`c12`) withdraw or snooze it
+- `ox card add|list|show|answer|edit|withdraw|snooze` — cards, the one
+  record of what needs him (`internal/cards`). A thread raises one with
+  `ox card add --kind … --question …` (its pick, Go, undo, a Send's exact
+  `--text`, `--option` buttons); in a Drover chat (`OX_DROVER_CHAT`) it's
+  that chat's, and `--text-file` is refused. `answer` records his answer
+  (a Send needs `--hash`); in Drover it counts as given there
 - `ox hook ask` — PreToolUse on AskUserQuestion and the next-step box: a
   question passes only when it starts with a kind from `~/.ox/stops.md`
-  ("Send: …"), else it's sent back with the list; each one is logged in
-  `~/.ox/logs/stops.jsonl` and the brief counts today's
+  ("Send: …"), else it's sent back with the list and how to raise the stop
+  as a card; each one is logged in `~/.ox/logs/stops.jsonl` and the brief
+  counts today's
 - Roles: the brief finds its own thread (the hook's session id against
   `cliSessionId`, `lastAssistantCliSessionId`, `priorCliSessionIds`, else
   `CLAUDE_CODE_HOST_SESSION_ID`) and prints its role from `spawnedFrom`
@@ -60,14 +70,13 @@ It sits here so threads that aren't about ox don't load it.
 - `ox repo add/list`, `ox personas`, `ox learnings` / `ox memory recall` (the
   memory.db archive)
 - `ox opencode [dir]` — opencode with ox provider keys wired in
-- `ox serve [--allow-remote]` — home in a browser, the your-move queue, on
-  127.0.0.1:7400 (`OX_ADDR`); pages update over SSE; every item has an
-  action (Open its conversation or a new chat, its PR, snooze, not needed,
-  undo) via `POST /act`. Desktop threads open and continue at
-  `/thread/<id>`. Drover chats run there: `/chats/new`, `/chats/<id>`, Open
-  on an ask with no conversation, in `OX_DROVER_DIR` or the folder ox serve
-  starts in. Every chat page has the rail (`/rail?here=<path>`); ⌘K on home
-  and chats searches `/jump?q=`
+- `ox serve [--allow-remote]` — Today in a browser on 127.0.0.1:7400
+  (`OX_ADDR`): the cards, YOUR MOVE then ALSO WAITING ON YOU, the runs, and
+  the Drover dock; the side list filters by track (`/?track=<label>`), with
+  + New track, Archive, Levels (a placeholder) and Connections. Pages update
+  over SSE. Desktop threads open and continue at `/thread/<id>`. Drover
+  chats run in `OX_DROVER_DIR` or the folder ox serve starts in. ⌘K
+  searches `/jump?q=`
 - `ox crew run --agent claude|gemini|opencode --repo <path> --brief <file>`,
   `ox crew list`, `ox crew show <id> [--events]` — the next ox's first
   engine piece: one headless crew member works from a JSON brief in its own
@@ -119,32 +128,46 @@ It sits here so threads that aren't about ox don't load it.
 - `internal/jobs` — background job status and locks in `~/.ox/jobs/`: two
   clocks (last success sets the cadence, last attempt paces retries), a pid
   lock with stale takeover, a time limit; `Failing` feeds "ox problem:".
-- `internal/web` — `ox serve`: the home view built from `Inputs` (asks queue,
-  threads, cached PRs, chats), each item with its actions, `html/template`
-  pages and embedded assets, the loopback and Host guards, `mutating` in
-  `guard.go` (every POST: per-start token from the page's
-  `<meta name="ox-token">` in `X-Ox-Token`, same-origin loopback Origin,
-  JSON), `POST /act` (only an action the item offers), the SSE version
-  stream, and the chat pages (`chat.go`: each chat streams its blocks over
-  SSE, swapped in by id; a new chat about an ask only on an item that
-  offers it).
-  `internal/cli/serve.go` fills `Inputs` from `~/.ox` and the desktop app,
-  read-only; actions go through `asks.Act`. Every item's main action is
-  Open: its conversation, or a new Drover chat (`Action.Talk`) for an ask
-  with none. A desktop thread opens in ox at `/thread/<local_id>`
-  (`thread.go`; every link goes through `threadURL`, never `claude://`):
-  its turns from the transcript, the pinned decision, live over SSE as the
-  transcript grows. The first reply forks it into a Drover chat; a thread
-  mid-turn refuses it or holds it (`Queued`) until the turn ends. A thread
-  with a chat shows only as that chat on home. A chat at `/chats/<id>`.
-  The rail beside each chat and thread page (`rail.go`,
-  `templates/rail.html`, `static/rail.js`) is home's NEEDS YOU in home's
-  order, then open chats, Drover's and the desktop app's alike; a line goes
-  where home's Open goes (`goTo`) and is marked when it opens the page he's
-  on. A page's own SSE stream carries home's `version`, so the rail swaps
-  in from `/rail` without a second connection. `jump.go` ranks ⌘K over
-  chats and asks; `static/jump.js` is the dialog. One build (`shot`: home,
-  rail, threads, version) is cached for actions, the rail and ⌘K.
+- `internal/cards` — cards, the one record of what needs him: kinds Start,
+  Call, Send, Fact, Merge, Delete. One file, `~/.ox/cards/cards.json`,
+  changed under `filelock.With`. The rules live in `store.go`: one open
+  card per goal (`Behind`: the rest wait), the first answer wins (`Answer`
+  refuses a card that isn't open with `*Taken`, saying where it was
+  answered), Go on a Send covers the hash of the text he read
+  (`ErrTextChanged`; `Edit` after Go takes the Go back), a Merge card is
+  never answered (`ErrMerge`). `source.go` makes a card of each ask
+  (`FromAsk`) and `Sync`s the store with the queue: an ask gone, or its PR
+  merged or thread archived, withdraws its card (`Auto`, so it comes back
+  if the ask does). `Active` is the order he sees.
+- `internal/web` — `ox serve`: Today built from `Inputs` (cards, tracks,
+  threads, cached PRs, crew runs, chats, connections) by `BuildToday`
+  (`home.go`): the card on top, the rest as rows, the runs; `BuildSide`
+  (`side.go`) the side list's counts and working dots. `html/template`
+  pages and embedded assets (`templates/page.html`: page, today, cardfull,
+  dock, archive, levels, connections, run, side; `static/cards.js` answers
+  and acts on a card anywhere, `app.js` Today's rows and redraws, `dock.js`
+  the dock, `rail.js` the side list, `jump.js` ⌘K). The loopback and Host
+  guards, `mutating` in `guard.go` (every POST: per-start token from the
+  page's `<meta name="ox-token">` in `X-Ox-Token`, same-origin loopback
+  Origin, JSON). `cards.go`: `POST /cards/{id}/answer|edit|snooze|unsnooze|
+  unneeded`, `POST /tracks`, `POST /drover/say`, and delivery: an answer
+  goes to the thread (`continueThread`, as a reply does), the Drover chat
+  that raised it, or the docked chat for a sourced Start; a busy asker gets
+  it from `DeliverPending` on a later tick, for a day. `pages.go`: archive,
+  levels, connections, `/runs/<id>`. `dock.go`: the dock's cards and the
+  main chat (`Manager.Main`, `Say`). Every link goes through `isLink`
+  (`pagePath`, `threadURL`, `chatPath`, https); `TestNoDeadEnds` walks every
+  page's links, buttons and cards. A desktop thread opens in ox at
+  `/thread/<local_id>` (`thread.go`; never `claude://`): its turns from the
+  transcript, its card pinned, live over SSE. The first reply forks it into
+  a Drover chat and withdraws the cards it raised; a thread mid-turn
+  refuses it or holds it (`Queued`). A thread with a chat shows once, as a
+  run with its chat's state. A chat at `/chats/<id>`. A page's own SSE
+  stream carries Today's `version`, so the side list swaps in from `/side`
+  without a second connection. One build (`shot`: Today, the side list,
+  inputs, version) is cached for actions, the side list and ⌘K.
+  `internal/cli/serve.go` fills `Inputs` from `~/.ox` and the desktop app
+  (`todayInputs`, which syncs the cards first).
 - `internal/drover` — Drover chats: `Store` (`~/.ox/chats/<id>/` meta.json
   and events.jsonl), `Manager` (one `claude -p` stream-json process per open
   chat, with his user settings; `--session-id` then `--resume`; idle close
@@ -163,7 +186,10 @@ It sits here so threads that aren't about ox don't load it.
   `chats/<id>/settings.json`. Claude matches rules on the command's text,
   so a command with writing subcommands is allowed in exact forms only;
   `internal/cli`'s `TestDroverAllowsNoOxWrite` checks the rules against
-  ox's command tree. `Continue` makes the one chat that continues a desktop
+  ox's command tree. Drover raises and reads cards without a card (`raises`);
+  answering, editing, withdrawing or snoozing one always asks. `Meta.Main`
+  marks the one chat the dock talks to; `Say` makes it on first use and
+  sends a card's context with his message. `Continue` makes the one chat that continues a desktop
   thread (`Meta.Thread`, `Meta.Fork`): `--resume <thread session>
   --fork-session` on the first turn, `checkFork` refusing anything else,
   then `--resume` of the fork; a fork gets the same Drover settings as any
@@ -197,6 +223,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── reviews/         # Review rounds per PR
 ├── journal/         # Decision journal, one file a day
 ├── asks/            # PR state cache, snoozed and dropped asks
+├── cards/           # cards.json: every card, open, answered or withdrawn
 ├── jobs/            # Background job status and locks
 ├── backups/         # Backup staging and the last upload (last.json)
 ├── parked/          # Threads left on purpose, with the next step

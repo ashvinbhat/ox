@@ -19,7 +19,6 @@ import (
 	"github.com/ashvinbhat/ox/internal/jobs"
 	"github.com/ashvinbhat/ox/internal/livepath"
 	"github.com/ashvinbhat/ox/internal/park"
-	"github.com/ashvinbhat/ox/internal/stops"
 	"github.com/ashvinbhat/ox/internal/tracks"
 	"github.com/ashvinbhat/ox/internal/web"
 )
@@ -35,19 +34,26 @@ var serveAllowRemote bool
 
 var serveCmd = &cobra.Command{
 	Use:   "serve",
-	Short: "Home in a browser: what waits on you, what's running, what finished",
-	Long: `A local web page with the your-move queue: the top ask on its own, every
-other ask one line each (Space or a click peeks at its age, PR state and
-actions), the threads at work, and what finished today. Every item has an
-action: Open (the conversation it comes from, or a new Drover chat about
-it), its PR on GitHub, snooze it for a day, or drop it as not needed (with
-Undo). An ask whose PRs merged or closed moves to Done today as resolved.
+	Short: "Today in a browser: the cards waiting on you, what's running, Drover",
+	Long: `A local web page, Today: the card on top in full (Drover's pick, what Go
+does, the undo, a Send's exact text, the buttons), every other card a row
+that opens to the same card, then the runs: threads at work, waiting or
+quiet, crew runs and PRs no thread holds, with what finished today folded.
+A card's first answer wins, wherever it's given: here, in the Drover dock,
+on a thread's page or with ` + "`ox card answer`" + `; the answer goes back to the
+thread or Drover chat that asked. A Merge card opens the PR on GitHub: ox
+never merges. Each row's ⋯ holds "Didn't need to ask me", Snooze and Ask
+Drover.
 
-A desktop thread opens at /thread/<id> as a chat: each turn's message and
-last words, the work folded into one line, the decision waiting on you
-pinned on top. Replying forks the thread's Claude session into a Drover
-chat (claude --resume <session> --fork-session), so the thread's own
-transcript is never written; a thread mid-turn waits until it stops.
+The side list filters Today by track, with each track's count and a dot
+while work runs in it; + New track appends one to tracks.yaml, keeping the
+file as it was. Archive lists answered and withdrawn cards; Connections,
+ox's background jobs. ⌘K jumps to a card, a chat, a run or a track.
+
+A desktop thread opens at /thread/<id> as a chat, its card pinned on top.
+Replying forks the thread's Claude session into a Drover chat (claude
+--resume <session> --fork-session), so the thread's own transcript is never
+written; a thread mid-turn waits until it stops.
 
 It listens on ` + web.DefaultAddr + `; ` + AddrEnv + ` changes the address. An address other
 machines can reach is refused unless --allow-remote: the page has no login.
@@ -56,13 +62,12 @@ PR state comes from the cache ` + "`ox asks`" + ` keeps. ox serve starts the sam
 refresh job when it's due, checks for changes every 20 seconds, and open
 pages update on their own.
 
-New chat, the box under the queue and Talk to Drover on each ask start a
-Drover chat: one claude -p session per chat, on your own Claude login and
-settings, in the folder ox serve starts in (` + DroverDirEnv + ` changes it).
-Anything your settings don't allow shows in the chat as a card to allow
-once or deny. A chat's process closes after 15 quiet minutes and resumes
-the same session with the next message, across restarts too. Chats live in
-~/.ox/chats.`,
+The dock beside Today is the one Drover chat, for every track: one claude
+-p session on your own Claude login and settings, in the folder ox serve
+starts in (` + DroverDirEnv + ` changes it). Anything Drover's settings don't allow
+shows in the chat as a card to allow once or deny. A chat's process closes
+after 15 quiet minutes and resumes the same session with the next message,
+across restarts too. Chats live in ~/.ox/chats, cards in ~/.ox/cards.`,
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE:         runServe,
@@ -81,12 +86,10 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if home, err := livepath.Home(); err == nil {
 		_ = os.Setenv("PATH", toolPath(os.Getenv("PATH"), home))
 	}
-	srv := web.New(func(now time.Time) web.Inputs { return homeInputs(cfg.Home, desktop.DefaultDir(), now) })
+	srv := web.New(func(now time.Time) web.Inputs { return todayInputs(cfg.Home, desktop.DefaultDir(), now) })
 	srv.AllowRemote = serveAllowRemote
+	srv.OxHome = cfg.Home
 	srv.Refresh = func(now time.Time) { refreshPRsIfDue(cfg.Home, now) }
-	srv.Act = func(do, id, reason string, now time.Time) error {
-		return asks.Act(cfg.Home, do, []string{id}, reason, now)
-	}
 	chats, dir, err := droverChats(cfg.Home, ln.Addr().String(), srv.Changed)
 	if err != nil {
 		return err
@@ -153,22 +156,25 @@ func sweepChats(ctx context.Context, m *drover.Manager) {
 	}
 }
 
-// homeInputs reads what home shows: the asks queue over the cached PR state
-// (never GitHub), the desktop threads, and the review ledger. It writes
-// nothing; the page's actions go through Act.
-func homeInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
+// todayInputs reads what Today shows: the cards (brought in line with the
+// asks queue over the cached PR state, never GitHub, which writes the card
+// store when something changed), the tracks, the desktop threads, crew
+// runs, and ox's own jobs.
+func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 	ts, _ := tracks.Load(oxHome)
 	sessions, _ := desktop.List(desktopDir, false)
 	parked, _ := park.Load(oxHome)
 	threads := threadsFrom(sessions, ts, parked, now)
 	dropped, _ := asks.LoadDropped(oxHome)
 	markDropped(threads, dropped)
-	reviews := reviewsToDo(oxHome)
+	collectAsks(oxHome, threads, reviewsToDo(oxHome), ts, now, false)
+	_, _, all := waitingCards(oxHome, threads, ts, now)
 
-	in := web.Inputs{Queue: collectAsks(oxHome, threads, reviews, ts, now, false), Problems: jobProblems(oxHome, now)}
+	in := web.Inputs{Cards: all, Problems: jobProblems(oxHome, now), Connections: connections(oxHome, now)}
+	for _, t := range ts {
+		in.Tracks = append(in.Tracks, web.Track{Label: t.Label(), Name: t.Name, Goal: t.Goal})
+	}
 	in.PRs, _, _ = asks.LoadPRs(oxHome)
-	in.Named = asks.LoadNamed(oxHome)
-	in.Stops, _ = stops.Load(oxHome)
 	urls := map[string]string{}
 	started := map[string]time.Time{}
 	for _, s := range sessions {
@@ -183,16 +189,61 @@ func homeInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 		if t.Dropped {
 			continue
 		}
-		wt := web.Thread{ID: t.SessionID, Title: t.Title, State: t.State, Recap: t.Recap, LastActive: t.LastActive, Started: started[t.SessionID]}
+		wt := web.Thread{ID: t.SessionID, Title: t.Title, Track: t.Track, State: t.State, Recap: t.Recap, Next: t.Next, LastActive: t.LastActive, Started: started[t.SessionID]}
 		for _, ref := range t.PRs {
 			wt.PRs = append(wt.PRs, web.PRLink{Ref: ref, URL: urls[ref]})
 		}
 		in.Threads = append(in.Threads, wt)
 	}
-	for _, r := range reviews {
-		in.Reviews = append(in.Reviews, web.Review{Ref: r.Ref, Title: r.Title, Author: r.Author, Why: r.Why})
-	}
+	in.Crew = crewRuns(oxHome, ts)
 	return in
+}
+
+// crewRuns are the crew runs, each with the track its goal falls under.
+func crewRuns(oxHome string, ts []tracks.Track) []web.CrewRun {
+	entries, _ := crew.NewStore(oxHome).List()
+	var out []web.CrewRun
+	for _, e := range entries {
+		r := web.CrewRun{ID: e.Info.ID, Goal: e.Brief.Goal, Agent: e.Info.Agent, Repo: e.Info.Repo, Branch: e.Info.Branch, State: e.State(), Started: e.Info.Started, DoneWhen: e.Brief.DoneWhen}
+		if e.Report != nil {
+			r.Summary, r.Ended = e.Report.Summary, e.Report.Finished
+		}
+		if t := tracks.Of(ts, e.Brief.Goal, e.Info.Repo); t != nil {
+			r.Track = t.Label()
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// connections are what ox reaches on its own, and whether each works: the
+// background jobs' last runs.
+func connections(oxHome string, now time.Time) []web.Connection {
+	var out []web.Connection
+	for _, j := range []struct{ name, what, does, fix string }{
+		{jobPRs, "GitHub", "PR state for your PRs and the ones asks name, every 10 minutes", "Check `gh auth status` in a terminal."},
+		{jobTickets, "Notion tickets", "yoke sync, hourly", "Check yoke's Notion token: `yoke sync` says what's wrong."},
+		{jobWork, "Work in yoke", "a yoke task per thread with a PR, every 10 minutes", "Run `ox work refresh` to see the error."},
+		{jobWorktrees, "Worktree prune", "removes worktrees whose PR merged, hourly", "See ~/.ox/logs/worktrees.log."},
+		{jobMemory, "Memory audit", "checks Claude memory, weekly", "Run `ox memory audit` to see the error."},
+		{jobBackup, "Backup", "snapshots to your Drive, hourly", "Run `ox backup status`."},
+	} {
+		st := jobs.Load(oxHome, j.name)
+		c := web.Connection{Name: j.what, What: j.does}
+		switch {
+		case st.Failing():
+			c.State, c.Detail, c.Fix = "broken", fmt.Sprintf("Failed %d times in a row: %s", st.Failures, st.LastError), j.fix
+		case st.LastSuccess.IsZero() && st.LastAttempt.IsZero():
+			c.State, c.Detail = "off", "Hasn't run yet."
+		case st.LastSuccess.IsZero():
+			c.State, c.Detail = "broken", "Never worked yet: "+st.LastError
+			c.Fix = j.fix
+		default:
+			c.State, c.Detail = "working", "Last worked "+shortAge(now.Sub(st.LastSuccess))+" ago."
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // refreshPRsIfDue starts `ox asks refresh --if-due`, the hook's own job, in

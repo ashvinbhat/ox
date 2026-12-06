@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/cards"
 )
 
 // fake is a data source a test can change between loads.
@@ -47,44 +48,13 @@ func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
-func TestHomePageShowsLayoutA(t *testing.T) {
-	s, _ := newServer(fixture())
-	rec := get(t, s.Handler(), "/")
-	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
-		t.Fatalf("GET / = %d %s", rec.Code, rec.Header().Get("Content-Type"))
-	}
-	body := rec.Body.String()
-	order := []string{
-		`<svg class="mark"`, ">Home<", `<button type="button" class="find" data-jump><span>Jump to a chat or an ask</span>`, "⌘K",
-		"YOUR MOVE", `<span class="chip peach">Send</span>`, "from Weekly release",
-		"Post the text below in #releases?", `<blockquote class="quote">Release 48 is live in prod. Full notes in Notion.</blockquote>`,
-		"ALSO NEEDS YOU", `<span class="chip lavender">Call</span>`, `<span class="where">Segment export review</span>`,
-		"DROVER IS ON IT", `<b class="run-title">Telegram stops</b> <span class="run-status">wiring button taps to the stop gate</span>`,
-		"Done today", `<span class="done-names">Docker research, Durable agents flag</span>`,
-		`<summary>Shortcuts</summary>`,
-	}
-	at := 0
-	for _, want := range order {
-		i := strings.Index(body[at:], want)
-		if i < 0 {
-			t.Fatalf("page is missing %q after byte %d", want, at)
-		}
-		at += i + len(want)
-	}
-	for _, gone := range []string{"New chat", "Send it", "Talk to Drover"} {
-		if strings.Contains(body, gone) {
-			t.Errorf("page shows %q, out of this slice", gone)
-		}
-	}
-}
-
 // Every link to GitHub opens a new tab without handing it this page.
 func TestExternalLinksOpenSafely(t *testing.T) {
 	s, _ := newServer(fixture())
 	body := get(t, s.Handler(), "/").Body.String()
 	links := regexp.MustCompile(`<a [^>]*href="https://github\.com[^"]*"[^>]*>`).FindAllString(body, -1)
 	if len(links) < 3 {
-		t.Fatalf("found %d GitHub links, want the peeks' and the top card's", len(links))
+		t.Fatalf("found %d GitHub links, want the Merge's, the Start's and the PR runs'", len(links))
 	}
 	for _, a := range links {
 		if !strings.Contains(a, `target="_blank"`) || !strings.Contains(a, `rel="noopener noreferrer"`) {
@@ -93,48 +63,33 @@ func TestExternalLinksOpenSafely(t *testing.T) {
 	}
 }
 
-func TestRowsCarryNoFigures(t *testing.T) {
-	s, _ := newServer(fixture())
-	body := get(t, s.Handler(), "/").Body.String()
-	rows := regexp.MustCompile(`(?s)<button type="button" class="row peek-toggle"[^>]*>(.*?)</button>`).FindAllStringSubmatch(body, -1)
-	if len(rows) != 6 {
-		t.Fatalf("found %d rows, want 6", len(rows))
-	}
-	figures := regexp.MustCompile(`#\d|\d+ (suggestion|decision|day|hour|minute)`)
-	for _, r := range rows {
-		if figures.MatchString(r[1]) {
-			t.Errorf("row carries a figure: %s", r[1])
+// A card's link and thread come from whoever raised it: only an https page
+// or a real thread id reaches the page as a link.
+func TestUnsafeLinksNeverReachThePage(t *testing.T) {
+	for u, want := range map[string]string{
+		"https://github.com/ashvinbhat/ox/pull/64": "https://github.com/ashvinbhat/ox/pull/64",
+		"/thread/local_abc-123":                    "/thread/local_abc-123",
+		"javascript:alert(1)":                      "#",
+		"http://example.com":                       "#",
+		"/thread/..%2Fchats":                       "#",
+		"/thread/local_a/b":                        "#",
+		"//example.com":                            "#",
+	} {
+		if got := string(href(u)); got != want {
+			t.Errorf("href(%q) = %q, want %q", u, got, want)
 		}
 	}
-	if !strings.Contains(body, "<li>Waiting 9 days</li>") {
-		t.Error("the review's peek doesn't say how long it waited")
+	in := fixture()
+	in.Cards = []cards.Card{{ID: "c1", Kind: cards.Merge, State: cards.Open, Question: "Merge ox#64?", Goal: "pr:ox#64", Link: "javascript:alert(1)", Thread: `local_x"><b>`, Created: now}}
+	body := get(t, newServerHandler(in), "/").Body.String()
+	if strings.Contains(body, "javascript:") || strings.Contains(body, `href="/thread/local_x`) {
+		t.Errorf("Today links a card's unsafe link or thread:\n%s", body)
 	}
 }
 
-func TestAskTextIsEscaped(t *testing.T) {
-	s, _ := newServer(Inputs{Queue: asks.Queue{Waiting: []asks.Ask{
-		{ID: "question:x", Kind: asks.KindQuestion, What: `<script>alert("x")</script> ok?`, Where: "<b>t</b>", Since: now},
-	}}})
-	body := get(t, s.Handler(), "/").Body.String()
-	if strings.Contains(body, "<script>alert") || strings.Contains(body, "<b>t</b>") {
-		t.Error("ask text reached the page unescaped")
-	}
-}
-
-func TestEmptyHome(t *testing.T) {
-	s, _ := newServer(Inputs{Problems: []string{"PR state is 2h old: gh auth login"}})
-	body := get(t, s.Handler(), "/").Body.String()
-	if !strings.Contains(body, "Nothing needs you.") {
-		t.Error("an empty queue doesn't say nothing needs him")
-	}
-	for _, gone := range []string{"ALSO NEEDS YOU", "DROVER IS ON IT", "Done today"} {
-		if strings.Contains(body, gone) {
-			t.Errorf("empty home shows %q", gone)
-		}
-	}
-	if !strings.Contains(body, `<p class="note">PR state is 2h old: gh auth login</p>`) {
-		t.Error("a failing job isn't noted")
-	}
+func newServerHandler(in Inputs) http.Handler {
+	s, _ := newServer(in)
+	return s.Handler()
 }
 
 func TestFragmentAndAssets(t *testing.T) {
@@ -159,7 +114,7 @@ func TestFragmentAndAssets(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7400/", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST / = %d, want 405: only /act takes a POST", rec.Code)
+		t.Errorf("POST / = %d, want 405: a card's change has its own path", rec.Code)
 	}
 }
 
@@ -211,7 +166,7 @@ func TestForeignHostIsRefused(t *testing.T) {
 	}
 }
 
-// The stream sends home's version on connect and again when the data
+// The stream sends Today's version on connect and again when the data
 // changes; ages passing alone send nothing.
 func TestEventsPushAChange(t *testing.T) {
 	s, f := newServer(fixture())
@@ -261,7 +216,7 @@ func TestEventsPushAChange(t *testing.T) {
 	s.Now = func() time.Time { return now.Add(10 * time.Minute) }
 	s.Tick()
 	in := fixture()
-	in.Queue.Waiting = in.Queue.Waiting[1:]
+	in.Cards = slices.DeleteFunc(in.Cards, func(c cards.Card) bool { return c.ID == "c2" })
 	f.set(in)
 	s.Tick()
 	second := next()
@@ -269,8 +224,8 @@ func TestEventsPushAChange(t *testing.T) {
 		t.Fatalf("change sent the same version %q", second)
 	}
 	page = get(t, s.Handler(), "/home").Body.String()
-	if !strings.Contains(page, `data-v="`+second+`"`) || strings.Contains(page, "Weekly release") {
-		t.Errorf("after the change the fragment is at another version or still shows the old top ask")
+	if !strings.Contains(page, `data-v="`+second+`"`) || strings.Contains(page, sendText) {
+		t.Errorf("after the change the fragment is at another version or still shows the old top card")
 	}
 }
 

@@ -110,3 +110,31 @@ func TestDroverAllowsNoOxWrite(t *testing.T) {
 		}
 	}
 }
+
+// Drover reads and raises cards without asking; every other change to a
+// card waits on a permission card, so only Ashvin answers one.
+func TestDroverAsksBeforeChangingACard(t *testing.T) {
+	allow, ask, _ := drover.Rules()
+	card, _, err := rootCmd.Find([]string{"card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := []string{"add", "list", "show", "help"}
+	for _, sub := range card.Commands() {
+		n := sub.Name()
+		if slices.Contains(free, n) {
+			continue
+		}
+		if !slices.Contains(ask, "Bash(ox card *"+n+"*)") {
+			t.Errorf("ox card %s doesn't always ask", n)
+		}
+		for _, a := range allow {
+			if strings.HasPrefix(a, "Bash(ox card "+n) {
+				t.Errorf("%s lets ox card %s run without asking", a, n)
+			}
+		}
+	}
+	if !slices.Contains(allow, "Bash(ox card add *)") || !slices.Contains(allow, "Bash(ox card show *)") {
+		t.Error("Drover can't raise or read a card without asking")
+	}
+}
