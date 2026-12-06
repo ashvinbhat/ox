@@ -34,7 +34,7 @@ on Today in ox serve, in the Drover chat and in ` + "`ox asks`" + `; the first a
 wins wherever it's given.
 
 Kinds: Start, Call, Send, Fact, Merge, Delete. One card per goal is open at a
-time: a second question on the same goal (a yoke task, a PR, a thread) waits
+time: a second question on the same goal (a goal, a yoke task, a PR, a thread) waits
 behind the first. Go on a Send covers the exact text: an edit after the
 answer takes it back. A Merge card's Go opens the PR on GitHub; ox never
 merges.
@@ -49,7 +49,7 @@ var cardAddCmd = &cobra.Command{
 	Short: "Raise a card for Ashvin",
 	Long: `Raise a card. In a desktop thread it's that thread's card, and his answer
 comes back to the thread as a reply; in a Drover chat it's the chat's. Its
-goal is the thread unless --goal names a task or PR.
+goal is the thread unless --goal names a goal, a task or a PR.
 
   ox card add --kind Send --question "Post this in #on-call?" \
     --text "The QA loop is on in prod from today." \
@@ -358,7 +358,7 @@ func init() {
 	f.StringVar(&cardTextFile, "text-file", "", "Read a Send's exact text from a file")
 	f.StringArrayVar(&cardIn.Options, "option", nil, "A button; the first is the main one (repeat)")
 	f.StringVar(&cardIn.Track, "track", "", "The track it belongs to (its short label)")
-	f.StringVar(&cardIn.Goal, "goal", "", "task:<n>, pr:<repo>#<n> or thread:<local id>; the thread by default")
+	f.StringVar(&cardIn.Goal, "goal", "", "goal:g<n>, task:<n>, pr:<repo>#<n> or thread:<local id>; the thread by default")
 	f.StringVar(&cardIn.Thread, "thread", "", "The desktop thread his answer goes back to (this thread by default)")
 	f.StringVar(&cardIn.Link, "link", "", "Its PR on GitHub (a Merge card needs it)")
 	f.StringVar(&cardIn.Where, "where", "", "Who or what it comes from (the thread's title by default)")

@@ -276,6 +276,40 @@ func Withdraw(oxHome, id, why string, now time.Time) (Card, error) {
 	})
 }
 
+// WithdrawGoal withdraws every open card on a goal key (goal:g3, task:12),
+// saying why, and returns the ids it withdrew.
+func WithdrawGoal(oxHome, goal, why string, now time.Time) ([]string, error) {
+	var ids []string
+	if goal == "" {
+		return nil, nil
+	}
+	all, err := Load(oxHome)
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, c := range all {
+		if c.State == Open && c.Goal == goal {
+			found = true
+		}
+	}
+	if !found {
+		return nil, nil
+	}
+	err = change(oxHome, now, func(f *file) error {
+		ids = nil
+		for i := range f.Cards {
+			c := &f.Cards[i]
+			if c.State == Open && c.Goal == goal {
+				c.State, c.Why, c.Updated = Withdrawn, oneLine(why), now.UTC()
+				ids = append(ids, c.ID)
+			}
+		}
+		return nil
+	})
+	return ids, err
+}
+
 // Delivered marks an answer as passed on to whoever asked.
 func Delivered(oxHome, id string, now time.Time) error {
 	_, err := update(oxHome, id, now, func(c *Card) error {

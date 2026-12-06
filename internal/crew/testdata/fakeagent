@@ -3,12 +3,33 @@
 # makes the edit a real agent would ($FAKE_EDIT, relative to its working
 # directory), then replays a recorded stream ($FAKE_STREAM) with @WORKDIR@
 # standing for that directory, and exits $FAKE_EXIT.
+#
+# When $FAKE_STREAM is a folder, each call is the next turn: call N replays
+# N.jsonl, makes the edit in N.edit, sleeps N.sleep seconds first and N.hold
+# seconds after (still at work, as an agent past its step is) when those
+# files exist, and keeps its args and stdin as args.N and stdin.N.
 out=${FAKE_OUT:?}
+stream=$FAKE_STREAM
+edit=$FAKE_EDIT
+nap=$FAKE_SLEEP
+hold=""
+if [ -d "$FAKE_STREAM" ]; then
+  n=$(( $(cat "$out/n" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$out/n"
+  stream="$FAKE_STREAM/$n.jsonl"
+  edit=""
+  nap=""
+  [ -f "$FAKE_STREAM/$n.edit" ] && edit=$(cat "$FAKE_STREAM/$n.edit")
+  [ -f "$FAKE_STREAM/$n.sleep" ] && nap=$(cat "$FAKE_STREAM/$n.sleep")
+  [ -f "$FAKE_STREAM/$n.hold" ] && hold=$(cat "$FAKE_STREAM/$n.hold")
+fi
 printf '%s\n' "$@" > "$out/args"
 env > "$out/env"
 pwd > "$out/pwd"
 cat > "$out/stdin"
-if [ -n "$FAKE_EDIT" ]; then printf 'added by the crew\n' >> "$FAKE_EDIT"; fi
-if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
-sed "s|@WORKDIR@|$PWD|g" "$FAKE_STREAM"
+if [ -n "$n" ]; then cp "$out/args" "$out/args.$n"; cp "$out/stdin" "$out/stdin.$n"; fi
+if [ -n "$edit" ]; then printf 'added by the crew\n' >> "$edit"; fi
+if [ -n "$nap" ]; then sleep "$nap"; fi
+sed "s|@WORKDIR@|$PWD|g" "$stream"
+if [ -n "$hold" ]; then sleep "$hold"; fi
 exit "${FAKE_EXIT:-0}"

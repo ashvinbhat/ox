@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -27,7 +28,7 @@ func TestSideListCountsEachTrack(t *testing.T) {
 		{Label: "reviews", Name: "Reviews", Count: 1, URL: "/?track=reviews"},
 		{Label: "delight", Name: "Delight", URL: "/?track=delight"},
 	}
-	if !slices.Equal(side.Tracks, want) {
+	if !reflect.DeepEqual(side.Tracks, want) {
 		t.Errorf("tracks = %+v\nwant %+v", side.Tracks, want)
 	}
 }
@@ -221,7 +222,9 @@ var (
 // chat's page posts, and dockActions those the dock handles in Drover's
 // turns.
 var (
-	cardDoes    = []string{"edit", "snooze", "unneeded", "needed", "ask"}
+	cardDoes = []string{"edit", "snooze", "unneeded", "needed", "ask", "brief"}
+	// pages.js posts these to the engine.
+	engineDoes  = map[string][]string{"data-engine-do": {"stop", "on"}, "data-goal-do": {"park", "unpark", "stop"}, "data-run-do": {"stop", "fly", "autopilot"}}
 	chatActions = []string{"allow", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue"}
 	dockActions = []string{"allow", "deny", "why", "retry", "continue", "open-settings"}
 )
@@ -235,15 +238,35 @@ func TestNoDeadEnds(t *testing.T) {
 	in := withChats(fixture())
 	in.Threads = append(in.Threads, d.inputs().Threads...)
 	in.Connections = []Connection{{Name: "GitHub", State: "broken", Fix: "Check `gh auth status`."}}
-	c := d.serverWith(in)
+	c := d.serverWith(in, func(s *Server) { s.Engine = seedGoals(t, s.OxHome) })
 	id := c.start("permit please")
 	c.waitState(id, drover.StatePermit)
 	c.s.Tick()
 	main := c.post("/drover/say", map[string]string{"text": "hello"})
 	main.Body.Close()
 	paths := []string{"/", "/?track=onboarding", "/?track=oncall", "/?track=delight", "/archive", "/archive?track=onboarding", "/levels", "/connections",
-		"/runs/r1", "/runs/r2", "/chats/new", "/chats/" + id, "/thread/local_t1", "/thread/local_sub1", "/thread/local_t1?all=1"}
+		"/runs/r1", "/runs/r2", "/chats/new", "/chats/" + id, "/thread/local_t1", "/thread/local_sub1", "/thread/local_t1?all=1",
+		"/goals/g1", "/goals/g2", "/runs/g1-1", "/runs/g1-2", "/runs/g1-3",
+		// then with the off switch on, a run flown and a goal stopped
+		"off", "/", "/goals/g1", "/runs/g1-1", "/runs/g1-2", "/goals/g2"}
 	for _, path := range paths {
+		if path == "off" {
+			if err := c.s.Engine.StopEverything("today"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.s.Engine.Fly("g1-1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.s.Engine.StopRun("g1-2"); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.s.Engine.StopGoal("g2"); err != nil {
+				t.Fatal(err)
+			}
+			c.s.Changed()
+			c.s.refreshNow(time.Now())
+			continue
+		}
 		rec := get(t, c.s.Handler(), path)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s = %d", path, rec.Code)
@@ -271,6 +294,18 @@ func TestNoDeadEnds(t *testing.T) {
 				if !slices.Contains(cardDoes, do) {
 					dead("a card button does %q, which nothing handles: %s", do, b)
 				}
+				continue
+			}
+			engine := false
+			for name, does := range engineDoes {
+				if do, ok := attr(name); ok {
+					engine = true
+					if !slices.Contains(does, do) {
+						dead("a button does %q, which pages.js doesn't post: %s", do, b)
+					}
+				}
+			}
+			if engine {
 				continue
 			}
 			if act, ok := attr("data-action"); ok {

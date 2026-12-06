@@ -74,7 +74,12 @@ type Meta struct {
 	Queued string `json:"queued,omitempty"`
 	// Main marks the one Drover chat docked beside Today: every track's,
 	// and where cards Drover raises and the answers to them go.
-	Main    bool      `json:"main,omitempty"`
+	Main bool `json:"main,omitempty"`
+	// Run is the engine's run he flies in this chat (g3-2): the chat works
+	// in the run's worktree, on its Claude session when it has one. Brief
+	// goes with his first message to a chat that starts fresh.
+	Run     string    `json:"run,omitempty"`
+	Brief   string    `json:"brief,omitempty"`
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
 	Closed  time.Time `json:"closed,omitzero"`

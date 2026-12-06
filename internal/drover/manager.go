@@ -227,6 +227,10 @@ func isDir(p string) bool {
 // The chat's first message carries the ask it was opened from.
 func (m *Manager) Send(id, text string) error { return m.send(id, text, "") }
 
+// SendContext is Send with context Claude reads after his words: what ox
+// did on them, say.
+func (m *Manager) SendContext(id, text, context string) error { return m.send(id, text, context) }
+
 // MainTitle is the docked chat's title.
 const MainTitle = "Drover"
 
@@ -284,6 +288,8 @@ func (m *Manager) send(id, text, context string) error {
 	you := Event{Time: m.cfg.Now(), Kind: KindYou, Text: text, Context: strings.TrimSpace(context)}
 	if meta.Ask != nil && !meta.Started && !m.sent(id) {
 		you.Context = AskContext(*meta.Ask)
+	} else if meta.Brief != "" && !meta.Started && !m.sent(id) {
+		you.Context = meta.Brief
 	}
 	if _, err := m.cfg.Store.Append(id, you); err != nil {
 		return err

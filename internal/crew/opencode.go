@@ -23,7 +23,7 @@ func (a opencodeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 	if a.Model != "" {
 		args = append(args, "-m", a.Model)
 	}
-	args = append(args, s.Brief.Prompt())
+	args = append(args, s.prompt())
 	env := append(childEnv(os.Environ(), a.Secrets, a.Keys), "OPENCODE_PERMISSION="+opencodePermission)
 	return start(ctx, command{
 		name:  a.Name(),

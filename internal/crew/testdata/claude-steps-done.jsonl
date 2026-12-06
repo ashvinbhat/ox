@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","cwd":"@WORKDIR@","session_id":"5f0c2a7e-1b3d-4c5e-8f9a-0b1c2d3e4f50","model":"claude-test"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_edit1","name":"Edit","input":{"file_path":"@WORKDIR@/README.md"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_edit1","content":"ok"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_test1","name":"Bash","input":{"command":"go test ./..."}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_test1","content":"ok  \tscratch\t0.01s","is_error":false}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"<ox-step n=\"2\">Kept a role per page, with its test.</ox-step>\n\nDone.\n\n<ox-report>{\"status\": \"done\", \"summary\": \"Kept a role per page.\", \"unsure\": []}</ox-report>"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"<ox-step n=\"2\">Kept a role per page, with its test.</ox-step>\n\nDone.\n\n<ox-report>{\"status\": \"done\", \"summary\": \"Kept a role per page.\", \"unsure\": []}</ox-report>","session_id":"5f0c2a7e-1b3d-4c5e-8f9a-0b1c2d3e4f50","num_turns":4,"duration_ms":3100}

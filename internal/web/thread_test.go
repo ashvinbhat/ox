@@ -97,7 +97,7 @@ func (r *desktopRig) server() *chatServer {
 	return r.serverWith(r.inputs())
 }
 
-func (r *desktopRig) serverWith(in Inputs) *chatServer {
+func (r *desktopRig) serverWith(in Inputs, more ...func(*Server)) *chatServer {
 	r.t.Helper()
 	if r.home == "" {
 		r.home = r.t.TempDir()
@@ -106,7 +106,7 @@ func (r *desktopRig) serverWith(in Inputs) *chatServer {
 			r.t.Fatal(err)
 		}
 	}
-	return newChatServer(r.t, in, func(s *Server) { s.Desktop = r.src; s.OxHome = r.home; s.Load = fromStore(r.home, in) })
+	return newChatServer(r.t, in, append([]func(*Server){func(s *Server) { s.Desktop = r.src; s.OxHome = r.home; s.Load = fromStore(r.home, in) }}, more...)...)
 }
 
 func sum(t *testing.T, path string) [32]byte {

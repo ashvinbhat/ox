@@ -21,12 +21,22 @@ type Job struct {
 	OnEvent func(Event) // called with each event once it's logged; may be nil
 }
 
-// Execute runs one crew member end to end. It checks the policy before
-// anything else, cuts a worktree from the base, runs the agent while
-// logging every event, then settles: it lists the files changed against the
-// base, flags any outside stay-inside, commits them once the agent reports
-// done, and writes the report.
+// Execute runs one crew member end to end: Prepare, then one Attempt.
 func Execute(ctx context.Context, j Job) (Entry, error) {
+	e, err := Prepare(j)
+	if err != nil {
+		return e, err
+	}
+	rep, err := Attempt(ctx, e, Turn{Agent: j.Agent, OnEvent: j.OnEvent})
+	e.Report = &rep
+	return e, err
+}
+
+// Prepare checks the brief and the policy before anything else, then makes
+// the run's folder and cuts its worktree from the base: branch crew/<id>.
+// The run starts with Attempt; a goal's run takes several, all in this one
+// worktree.
+func Prepare(j Job) (Entry, error) {
 	b := j.Brief
 	if err := b.Validate(); err != nil {
 		return Entry{}, err
@@ -74,25 +84,52 @@ func Execute(ctx context.Context, j Job) (Entry, error) {
 	if err := gitutil.CreateWorktreeFromRef(repo, info.Worktree, info.Branch, info.BaseSHA); err != nil {
 		return e, err
 	}
-
-	log, err := os.Create(filepath.Join(dir, "events.jsonl"))
-	if err != nil {
+	note := oxEvent(KindNote, fmt.Sprintf("worktree on %s from %s at %s", info.Branch, b.BaseBranch, short(info.BaseSHA)))
+	if err := appendEvents(dir, note); err != nil {
 		return e, err
+	}
+	if j.OnEvent != nil {
+		j.OnEvent(note)
+	}
+	return e, nil
+}
+
+// Turn is one go of an agent in a prepared run: the brief's prompt the
+// first time, or Prompt (his answer, his message, a restart note, a
+// failed check) carrying Resume's session on when the agent can.
+type Turn struct {
+	Agent   Agent
+	Prompt  string
+	Resume  string
+	OnEvent func(Event)
+	// NoCommit leaves the worktree as the agent left it: a fresh checker's
+	// turn, which only reads and runs.
+	NoCommit bool
+}
+
+// Attempt runs one turn of an agent in e's worktree, appending every event
+// to the run's events.jsonl, then settles: it lists the files changed
+// against the base, flags any outside stay-inside, commits them once the
+// agent reports done, and writes the report. A run that stopped to ask
+// commits nothing: the next turn carries on in the same worktree.
+func Attempt(ctx context.Context, e Entry, t Turn) (Report, error) {
+	log, err := os.OpenFile(filepath.Join(e.Dir, "events.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return Report{}, err
 	}
 	defer log.Close()
 	emit := func(ev Event) {
 		line, _ := json.Marshal(ev)
 		log.Write(append(line, '\n'))
-		if j.OnEvent != nil {
-			j.OnEvent(ev)
+		if t.OnEvent != nil {
+			t.OnEvent(ev)
 		}
 	}
-	emit(oxEvent(KindNote, fmt.Sprintf("worktree on %s from %s at %s", info.Branch, b.BaseBranch, short(info.BaseSHA))))
-
+	now := time.Now()
 	var rep Report
-	run, err := j.Agent.Start(ctx, Spec{Brief: b, Workdir: info.Worktree, Dir: dir})
+	run, err := t.Agent.Start(ctx, Spec{Brief: e.Brief, Workdir: e.Worktree, Dir: e.Dir, Prompt: t.Prompt, Resume: t.Resume})
 	if err != nil {
-		rep = Report{Status: StatusFailed, Error: err.Error(), Agent: info.Agent, Unsure: []string{}, Started: now, Finished: time.Now()}
+		rep = Report{Status: StatusFailed, Error: err.Error(), Agent: t.Agent.Name(), Unsure: []string{}, Started: now, Finished: time.Now()}
 		emit(oxEvent(KindError, firstLine(err.Error())))
 	} else {
 		for ev := range run.Events() {
@@ -100,11 +137,34 @@ func Execute(ctx context.Context, j Job) (Entry, error) {
 		}
 		rep = run.Wait()
 	}
-	for _, ev := range settle(info, b, &rep) {
-		emit(ev)
+	if !t.NoCommit {
+		for _, ev := range settle(e.Info, e.Brief, &rep) {
+			emit(ev)
+		}
 	}
-	e.Report = &rep
-	return e, writeJSON(filepath.Join(dir, "report.json"), rep)
+	return rep, writeJSON(filepath.Join(e.Dir, "report.json"), rep)
+}
+
+// appendEvents adds ox's own events to a run's log.
+func appendEvents(dir string, evs ...Event) error {
+	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for _, ev := range evs {
+		line, _ := json.Marshal(ev)
+		if _, err := f.Write(append(line, '\n')); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Log adds a line of ox's own to a run's events: the engine restarting it,
+// say.
+func (e Entry) Log(kind Kind, text string) error {
+	return appendEvents(e.Dir, oxEvent(kind, text))
 }
 
 // settle lists what the run changed and, when the agent reported done,

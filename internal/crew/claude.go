@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -60,6 +61,9 @@ func goEnv(cache string) []string {
 	}
 }
 
+// sessionID is an agent session's id as Claude and Codex write it: a UUID.
+var sessionID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 // claudeTools are the only tools a crew Claude gets: the shell and files. By
 // default `claude -p` also has SendMessage and ListAgents (which reach his
 // other Claude sessions), RemoteTrigger, CronCreate, PushNotification,
@@ -88,12 +92,15 @@ func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 	if a.Model != "" {
 		args = append(args, "--model", a.Model)
 	}
+	if sessionID.MatchString(s.Resume) {
+		args = append(args, "--resume", s.Resume)
+	}
 	return start(ctx, command{
 		name:  a.Name(),
 		bin:   a.bin("claude"),
 		args:  args,
 		env:   append(childEnv(os.Environ(), a.Secrets, a.Keys), goEnv(cache)...),
-		stdin: s.Brief.Prompt(),
+		stdin: s.prompt(),
 		parse: &claudeParser{tracker: newTracker(s.Workdir)},
 	}, s)
 }

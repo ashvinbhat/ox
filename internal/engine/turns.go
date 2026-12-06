@@ -1,0 +1,444 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ashvinbhat/ox/internal/cards"
+	"github.com/ashvinbhat/ox/internal/crew"
+	"github.com/ashvinbhat/ox/internal/goals"
+)
+
+// A run's turns: the builder's, the fresh checker's, and putting its PR
+// up. Each runs in its own goroutine; settle brings its end back under the
+// engine's lock and into the goals file.
+
+// start runs work as a run's turn at work.
+func (e *Engine) start(run, kind string, work func(ctx context.Context, a *attempt)) {
+	ctx, cancel := context.WithCancel(e.ctx)
+	a := &attempt{run: run, kind: kind, cancel: cancel, done: make(chan struct{})}
+	e.live[run] = a
+	e.seen[run] = e.cfg.Now()
+	go func() {
+		defer close(a.done)
+		defer cancel()
+		work(ctx, a)
+	}()
+}
+
+// settle ends a turn: the run is no longer at work, and fn records how it
+// ended. While ox serve stops, nothing is recorded: the run stays as it
+// was on disk and is picked up when the engine starts again.
+func (e *Engine) settle(a *attempt, fn func(g *goals.Goal, r *goals.Run, now time.Time)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.live[a.run] == a {
+		delete(e.live, a.run)
+		delete(e.seen, a.run)
+	}
+	if e.ctx.Err() != nil {
+		return
+	}
+	now := e.cfg.Now()
+	_ = goals.Change(e.cfg.Home, func(f *goals.File) error {
+		g, r := f.Run(a.run)
+		if r == nil {
+			return goals.ErrUnchanged
+		}
+		fn(g, r, now)
+		return nil
+	})
+	e.changed()
+	e.Kick()
+}
+
+// event is what every turn does with each event: the run isn't quiet.
+func (e *Engine) event(a *attempt, ev crew.Event) {
+	e.mu.Lock()
+	if e.live[a.run] == a {
+		e.seen[a.run] = e.cfg.Now()
+		e.events[a.run]++
+	}
+	step := ev.Kind == crew.KindStep && a.kind == kindBuild
+	if step {
+		e.stepDone(a, ev.Text)
+	}
+	e.mu.Unlock()
+	e.changed()
+}
+
+// stepDone records a step the builder finished, and pauses the run there
+// when the off switch is on or its goal was parked.
+func (e *Engine) stepDone(a *attempt, text string) {
+	num, found, _ := strings.Cut(text, ": ")
+	n, _ := strconv.Atoi(num)
+	_ = goals.Change(e.cfg.Home, func(f *goals.File) error {
+		_, r := f.Run(a.run)
+		if r == nil {
+			return goals.ErrUnchanged
+		}
+		if n < 1 || n > len(r.Steps) {
+			n = r.Step + 1
+		}
+		if n > len(r.Steps) {
+			return goals.ErrUnchanged
+		}
+		for len(r.Results) < n {
+			r.Results = append(r.Results, "")
+		}
+		r.Results[n-1] = found
+		if n > r.Step {
+			r.Step = n
+		}
+		if r.Step >= len(r.Steps) {
+			r.Step = len(r.Steps) - 1 // the last step ends with the turn
+		}
+		return nil
+	})
+	if a.pause && a.why == "" {
+		a.why = whyPause
+		a.cancel()
+	}
+}
+
+// launchBuild starts a builder's turn: its first, with the brief; one
+// carrying his answer or messages on (the inbox); or, after ox serve
+// restarted, one picking the run up where it was.
+func (e *Engine) launchBuild(g *goals.Goal, r *goals.Run, now time.Time) {
+	agent, err := e.cfg.Agent(r.Agent)
+	if err != nil {
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't start on %s: %v. Try again?", r.N, agentName(r.Agent), err), optRetry, optStop)
+		return
+	}
+	var ent crew.Entry
+	if r.Crew == "" {
+		ent, err = crew.Prepare(crew.Job{Store: e.store(), Agent: agent, Policy: e.cfg.Policy, Brief: runBrief(*g, *r)})
+		if err == nil {
+			r.Crew = ent.ID
+		}
+	} else {
+		ent, err = e.entry(r)
+		if err == nil {
+			err = e.cfg.Policy.AgentAllowed(ent.Repo, agent.Name())
+		}
+	}
+	if err != nil {
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't start: %s. Try again?", r.N, firstLine(err.Error())), optRetry, optStop)
+		return
+	}
+	note := strings.Join(r.Inbox, "\n\n")
+	r.Inbox = nil
+	turn := crew.Turn{Agent: agent}
+	switch {
+	case r.Session != "" && note != "":
+		turn.Resume, turn.Prompt = r.Session, note
+	case r.Session != "":
+		turn.Resume, turn.Prompt = r.Session, fmt.Sprintf("ox restarted while you worked. Carry on from step %d toward the brief.", r.Step+1)
+	case note != "":
+		turn.Prompt = ent.Brief.Prompt() + "\n" + note
+	}
+	e.start(r.ID, kindBuild, func(ctx context.Context, a *attempt) {
+		turn.OnEvent = func(ev crew.Event) { e.event(a, ev) }
+		rep, err := crew.Attempt(ctx, ent, turn)
+		if err != nil && rep.Error == "" {
+			rep.Status, rep.Error = crew.StatusFailed, err.Error()
+		}
+		e.settle(a, func(g *goals.Goal, r *goals.Run, now time.Time) { e.built(a, rep, g, r, now) })
+	})
+}
+
+// built is how a builder's turn ended.
+func (e *Engine) built(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Run, now time.Time) {
+	if rep.Session != "" {
+		r.Session = rep.Session
+	}
+	switch a.why {
+	case whyStop, whyFly:
+		return
+	case whyPause:
+		if r.State != goals.Working {
+			return
+		}
+		if rep.Status == crew.StatusDone && len(r.Inbox) == 0 {
+			r.Step = len(r.Steps)
+		}
+		if rep.Status != crew.StatusAsked {
+			r.State = goals.Paused
+			r.Logf(now, "paused after step %d: %s", min(r.Step, len(r.Steps)), pauseWhy(e.offNow()))
+			return
+		}
+		// it asked as it reached the step: the question stands, with its card
+	case whyRestart:
+		if r.State != goals.Working {
+			return
+		}
+		if r.Restarts < MaxRestarts {
+			r.Restarts++
+			r.Logf(now, "quiet for %s, restarted at step %d with its brief", shortDur(e.cfg.Quiet), r.Step+1)
+			r.Session = ""
+			r.Inbox = append(r.Inbox, restartNote(*r))
+			e.launchBuild(g, r, now)
+			return
+		}
+		r.Logf(now, "quiet again after %d restarts: a card for you", MaxRestarts)
+		e.wait(g, r, now, doesStuck, fmt.Sprintf("Run %d went quiet %d times. Restart it, or stop it?", r.N, MaxRestarts+1), optRestart, optStop)
+		return
+	}
+	if r.State != goals.Working {
+		return
+	}
+	switch rep.Status {
+	case crew.StatusAsked:
+		r.State, r.Wait, r.Does = goals.Waiting, rep.Ask.Question, doesAsk
+		kind := cards.Call
+		if rep.Ask.Kind == "Fact" {
+			kind = cards.Fact
+		}
+		r.Card = e.raise(g, r, cards.Card{Kind: kind, Question: rep.Ask.Question, Pick: rep.Ask.Pick, Options: rep.Ask.Options,
+			Go: "Sends your answer to the run, which carries on.", Undo: "Message the run before it acts."}, now)
+		r.Logf(now, "asked you at step %d", r.Step+1)
+	case crew.StatusDone:
+		if len(r.Inbox) > 0 {
+			e.launchBuild(g, r, now)
+			return
+		}
+		r.Step = len(r.Steps)
+		if a.pause {
+			r.State = goals.Paused
+			r.Logf(now, "paused before the fresh check: %s", pauseWhy(e.offNow()))
+			return
+		}
+		r.State = goals.Checking
+		e.launchCheck(g, r, now)
+	default:
+		why := firstLine(rep.Error)
+		if why == "" {
+			why = string(rep.Status)
+		}
+		r.Logf(now, "its turn ended short: %s", why)
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d stopped short: %s. Try again?", r.N, why), optRetry, optStop)
+	}
+}
+
+// offNow reads the off switch.
+func (e *Engine) offNow() bool {
+	f, _ := goals.Load(e.cfg.Home)
+	return f.Off.On
+}
+
+// wait puts a run in front of him: a card with his options, and what his
+// answer does.
+func (e *Engine) wait(g *goals.Goal, r *goals.Run, now time.Time, does, question string, options ...string) {
+	r.State, r.Wait, r.Does = goals.Waiting, question, does
+	r.Card = e.raise(g, r, cards.Card{Kind: cards.Call, Question: question, Go: goWords(does), Undo: "Stop the run from its page.", Options: options}, now)
+}
+
+func goWords(does string) string {
+	switch does {
+	case doesStuck:
+		return "Restarts the run at its step, with its brief."
+	case doesCheck:
+		return "Sends what the fresh check found back to the run, to fix."
+	case doesPublish:
+		return "Tries to put the PR up again."
+	}
+	return "Carries the run on from its step."
+}
+
+// restartNote is what a restarted run is told after its brief.
+func restartNote(r goals.Run) string {
+	return fmt.Sprintf("An earlier turn on this run went quiet at step %d and was stopped. The worktree holds its changes so far: look at them first, then carry on from step %d.", r.Step+1, r.Step+1)
+}
+
+// fixNote sends a failed fresh check back to the builder: what it found,
+// never how the builder got there.
+func fixNote(r goals.Run) string {
+	if len(r.Checks) == 0 {
+		return "The fresh check failed. Run the tests, fix what fails, then end with your report."
+	}
+	c := r.Checks[len(r.Checks)-1]
+	s := "A fresh check of your change failed. It said: " + c.Summary
+	if c.Tail != "" {
+		s += "\n\nThe end of its test output:\n" + c.Tail
+	}
+	return s + "\n\nFix what it found, run the tests, then end with your report."
+}
+
+// runBrief is a run's brief as its agent reads it: what the run does, its
+// steps, and the goal around it.
+func runBrief(g goals.Goal, r goals.Run) crew.Brief {
+	ctx := fmt.Sprintf("This is run %d of the goal %q.\nEnd state: %s\nDone when: %s\n\nThe goal's brief:\n%s", r.N, g.Title, g.EndState, g.DoneWhen, g.Brief)
+	if r.Brief != "" {
+		ctx += "\n\nThis run's brief:\n" + r.Brief
+	}
+	return crew.Brief{Goal: r.Title, DoneWhen: []string{"Every step below is done, with the tests that cover it passing."},
+		Steps: r.Steps, Asks: true, Context: ctx, Repo: g.Repo, BaseBranch: g.Base}
+}
+
+// launchCheck starts the fresh check: a checker in a worktree of its own
+// at the builder's branch, told only the brief and where the diff starts.
+// It runs on Codex when Codex runs on his sign-in, else a fresh Claude.
+func (e *Engine) launchCheck(g *goals.Goal, r *goals.Run, now time.Time) {
+	builder, err := e.entry(r)
+	if err != nil {
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't be checked: %v. Try again?", r.N, err), optRetry, optStop)
+		return
+	}
+	name := "claude"
+	if e.cfg.Policy.CodexReady() == nil {
+		name = "codex"
+	}
+	agent, err := e.cfg.Agent(name)
+	if err != nil && name == "codex" {
+		name = "claude"
+		agent, err = e.cfg.Agent(name)
+	}
+	var ent crew.Entry
+	if err == nil {
+		ent, err = crew.Prepare(crew.Job{Store: e.store(), Agent: agent, Policy: e.cfg.Policy,
+			Brief: crew.Brief{Goal: "Fresh check: " + r.Title, Repo: builder.Repo, BaseBranch: builder.Branch, DoneWhen: []string{g.DoneWhen}}})
+	}
+	if err != nil {
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d's fresh check can't start: %s. Try again?", r.N, firstLine(err.Error())), optRetry, optStop)
+		return
+	}
+	r.Checks = append(r.Checks, goals.Check{Agent: name, Crew: ent.ID, Started: now.UTC()})
+	r.Logf(now, "fresh check started on %s, which never sees the builder's notes", agentName(name))
+	prompt := CheckPrompt(checkInput(*g, *r, builder.BaseSHA))
+	e.start(r.ID, kindCheck, func(ctx context.Context, a *attempt) {
+		rep, err := crew.Attempt(ctx, ent, crew.Turn{Agent: agent, Prompt: prompt, NoCommit: true, OnEvent: func(ev crew.Event) { e.event(a, ev) }})
+		if err != nil && rep.Error == "" {
+			rep.Status, rep.Error = crew.StatusFailed, err.Error()
+		}
+		e.settle(a, func(g *goals.Goal, r *goals.Run, now time.Time) { e.checked(a, rep, g, r, now) })
+	})
+}
+
+// checked is how a fresh check ended: passed, the PR goes up; failed, the
+// builder gets what it found, twice at most, then he does.
+func (e *Engine) checked(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Run, now time.Time) {
+	if len(r.Checks) == 0 || a.why == whyStop || a.why == whyFly {
+		return
+	}
+	c := &r.Checks[len(r.Checks)-1]
+	c.Ended = now.UTC()
+	c.Summary, c.Tail = rep.Summary, rep.TestTail
+	if rep.Error != "" && rep.Summary == "" {
+		c.Summary = firstLine(rep.Error)
+	}
+	if a.why == whyPause || r.State != goals.Checking {
+		c.Summary = "stopped before it finished"
+		if r.State == goals.Checking {
+			r.State = goals.Paused
+		}
+		return
+	}
+	c.Passed = rep.Status == crew.StatusDone
+	if c.Passed {
+		r.Logf(now, "fresh check passed on %s", agentName(c.Agent))
+		r.Step = len(r.Steps) + 1
+		if a.pause || e.offNow() || g.State == goals.Parked {
+			r.State = goals.Paused
+			r.Logf(now, "paused before the PR: %s", pauseWhy(e.offNow()))
+			return
+		}
+		r.State = goals.Review
+		e.launchPublish(g, r, now)
+		return
+	}
+	r.Logf(now, "fresh check failed on %s: %s", agentName(c.Agent), clipText(c.Summary, 200))
+	if r.Fixes < MaxFixes {
+		r.Fixes++
+		r.State = goals.Working
+		r.Inbox = append(r.Inbox, fixNote(*r))
+		e.launchBuild(g, r, now)
+		return
+	}
+	e.wait(g, r, now, doesCheck, fmt.Sprintf("The fresh check failed %d times on run %d: %s. Fix it again?", MaxFixes+1, r.N, clipText(c.Summary, 200)), optFix, optStop)
+}
+
+// launchPublish puts a run's PR up, then raises its Merge card.
+func (e *Engine) launchPublish(g *goals.Goal, r *goals.Run, now time.Time) {
+	ent, err := e.entry(r)
+	if err == nil && e.cfg.Publish == nil {
+		err = fmt.Errorf("ox serve can't put PRs up here")
+	}
+	if err != nil {
+		e.wait(g, r, now, doesPublish, fmt.Sprintf("Couldn't put run %d's PR up: %s. Try again?", r.N, firstLine(err.Error())), optRetry, optStop)
+		return
+	}
+	pr := PR{Repo: ent.Repo, Worktree: ent.Worktree, Branch: ent.Branch, Base: ent.Base, Title: r.Title, Body: prBody(*g, *r)}
+	e.start(r.ID, kindPublish, func(ctx context.Context, a *attempt) {
+		url, err := e.cfg.Publish.Publish(ctx, pr)
+		e.settle(a, func(g *goals.Goal, r *goals.Run, now time.Time) {
+			if a.why != "" || r.State != goals.Review {
+				return
+			}
+			if err != nil {
+				r.Logf(now, "couldn't put the PR up: %s", firstLine(err.Error()))
+				e.wait(g, r, now, doesPublish, fmt.Sprintf("Couldn't put run %d's PR up: %s. Try again?", r.N, firstLine(err.Error())), optRetry, optStop)
+				return
+			}
+			r.PR, r.Does, r.Wait = url, doesMerge, "Merge it on GitHub"
+			r.Logf(now, "PR up: %s", url)
+			r.Card = e.raise(g, r, mergeCard(*r), now)
+		})
+	})
+}
+
+// mergeCard is a run's Merge card. Its Go opens the PR on GitHub, where he
+// merges: ox never merges.
+func mergeCard(r goals.Run) cards.Card {
+	pick := "Merge: the fresh check passed."
+	if n := len(r.Checks); n > 0 && r.Checks[n-1].Passed {
+		pick = fmt.Sprintf("Merge: the fresh check passed on %s.", agentName(r.Checks[n-1].Agent))
+	}
+	return cards.Card{Kind: cards.Merge, Question: fmt.Sprintf("Merge run %d: %s?", r.N, r.Title), Link: r.PR, Pick: pick,
+		Go: "Opens the PR on GitHub, where you merge. ox never merges.", Undo: "Nothing to undo until you merge."}
+}
+
+// prBody is a run's PR description.
+func prBody(g goals.Goal, r goals.Run) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Run %d of the goal **%s**.\n\n**End state:** %s\n\n", r.N, g.Title, g.EndState)
+	if r.Brief != "" {
+		fmt.Fprintf(&b, "%s\n\n", r.Brief)
+	}
+	b.WriteString("**Steps**\n")
+	for i, s := range r.Steps {
+		fmt.Fprintf(&b, "%d. %s\n", i+1, s)
+	}
+	if n := len(r.Checks); n > 0 {
+		c := r.Checks[n-1]
+		fmt.Fprintf(&b, "\n**Fresh check** (%s, which never saw the builder's notes): %s\n", agentName(c.Agent), c.Summary)
+	}
+	b.WriteString("\nPut up by ox's engine. ox never merges: you do, here.\n")
+	return b.String()
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return clipText(line, 200)
+}
+
+func clipText(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
+func shortDur(d time.Duration) string {
+	switch {
+	case d >= time.Hour:
+		return fmt.Sprintf("%d hours", int(d.Hours()))
+	case d >= time.Minute:
+		return fmt.Sprintf("%d minutes", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%d seconds", int(d.Seconds()))
+}

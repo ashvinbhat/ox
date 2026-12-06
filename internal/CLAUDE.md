@@ -76,8 +76,14 @@ It sits here so threads that aren't about ox don't load it.
   + New track, Archive, Levels (a placeholder) and Connections. Pages update
   over SSE. Desktop threads open and continue at `/thread/<id>`. Drover
   chats run in `OX_DROVER_DIR` or the folder ox serve starts in. ⌘K
-  searches `/jump?q=`
-- `ox crew run --agent claude|gemini|opencode --repo <path> --brief <file>`,
+  searches `/jump?q=`. Goals run in it: their pages at `/goals/<id>`,
+  their runs' at `/runs/<g1-2>`, Stop everything on Today
+- `ox goal add|list|show|stop-everything` — goals: one end state each,
+  reached by runs ox serve's engine moves along. `add` writes the goal and
+  ox serve raises its Start card (the brief, for his Go);
+  `stop-everything` turns the off switch on, and only his click on a page
+  turns it off
+- `ox crew run --agent claude|codex|gemini|opencode --repo <path> --brief <file>`,
   `ox crew list`, `ox crew show <id> [--events]` — the next ox's first
   engine piece: one headless crew member works from a JSON brief in its own
   worktree and ends with a report (`--json` on list and show)
@@ -144,8 +150,10 @@ It sits here so threads that aren't about ox don't load it.
   (`home.go`): the card on top, the rest as rows, the runs; `BuildSide`
   (`side.go`) the side list's counts and working dots. `html/template`
   pages and embedded assets (`templates/page.html`: page, today, cardfull,
-  dock, archive, levels, connections, run, side; `static/cards.js` answers
-  and acts on a card anywhere, `app.js` Today's rows and redraws, `dock.js`
+  dock, archive, levels, connections, run, goal, goalrun, offbanner, side;
+  `static/cards.js` answers and acts on a card anywhere (Change the brief on
+  a goal's Start card), `pages.js` the goal, run and off-switch buttons and
+  their pages' redraws, `app.js` Today's rows and redraws, `dock.js`
   the dock, `rail.js` the side list, `jump.js` ⌘K). The loopback and Host
   guards, `mutating` in `guard.go` (every POST: per-start token from the
   page's `<meta name="ox-token">` in `X-Ox-Token`, same-origin loopback
@@ -153,8 +161,13 @@ It sits here so threads that aren't about ox don't load it.
   unneeded`, `POST /tracks`, `POST /drover/say`, and delivery: an answer
   goes to the thread (`continueThread`, as a reply does), the Drover chat
   that raised it, or the docked chat for a sourced Start; a busy asker gets
-  it from `DeliverPending` on a later tick, for a day. `pages.go`: archive,
-  levels, connections, `/runs/<id>`. `dock.go`: the dock's cards and the
+  it from `DeliverPending` on a later tick, for a day; an engine card's
+  answer goes to `Engine.Answered`. `pages.go`: archive, levels,
+  connections, `/runs/<id>`. `goals.go`: a goal's page `/goals/<id>` and a
+  goal run's (`/runs/<g1-2>`), with `POST /goals/{id}/brief|runs|park|
+  unpark|stop`, `POST /runs/{id}/message|stop|fly|autopilot` and `POST
+  /engine/stop|on` (registered only when `Server.Engine` is set); "stop
+  everything" said to Drover (`stopWords`) turns the off switch on. `dock.go`: the dock's cards and the
   main chat (`Manager.Main`, `Say`). Every link goes through `isLink`
   (`pagePath`, `threadURL`, `chatPath`, https); `TestNoDeadEnds` walks every
   page's links, buttons and cards. A desktop thread opens in ox at
@@ -200,9 +213,14 @@ It sits here so threads that aren't about ox don't load it.
   shell fake that replays a scrubbed live turn, forks on `--fork-session`,
   and calls the permit tool with curl.
 - `internal/crew` — crew runs: `Brief`, `Event`, `Report`; one adapter per
-  CLI (claude, gemini, opencode) mapping its stream onto the event kinds;
-  `Policy` (gemini only on `crew.gemini_orgs` repos, opencode once a model
-  is set); `Execute` checks policy, cuts the worktree, runs the agent, and
+  CLI (claude, codex, gemini, opencode) mapping its stream onto the event
+  kinds; `Policy` (codex only on his ChatGPT sign-in, `codex login status`
+  saying "using ChatGPT", never an API key; gemini only on
+  `crew.gemini_orgs` repos, opencode once a model is set); a brief's
+  `Steps` and the `<ox-step n>` and `<ox-ask>` lines an agent prints to
+  mark a step done or ask him (`KindStep`, `StatusAsked`); `Prepare` and
+  `Attempt` for the engine's turns on one worktree (`Resume` carries a
+  session on); `Execute` checks policy, cuts the worktree, runs the agent, and
   commits its changes (hooks off) once it reports done. `childEnv` strips
   every `ANTHROPIC_*`/`CLAUDE*` variable and every `secrets.env` name but
   the agent's own key; claude gets only the shell and file tools, builds
@@ -210,6 +228,37 @@ It sits here so threads that aren't about ox don't load it.
   sum.golang.org. Tests
   replay recorded streams (Claude's are scrubbed live captures) through
   `testdata/fakeagent`.
+- `internal/goals` — goals and their runs: one file,
+  `~/.ox/goals/goals.json`, changed under `filelock.With` (`Change`;
+  `ErrUnchanged` writes nothing), with the off switch (`File.Off`). Goal
+  ids `g3`, run ids `g3-2`; a goal's cards carry the key `goal:g3`, so one
+  is open at a time. A goal starts unapproved; `ChangeBrief` works until
+  his Go. Run states: queued, working, waiting, checking, paused, flying,
+  review, done, stopped; modes autopilot and fly.
+- `internal/engine` — moves goals' runs along inside ox serve (`New`,
+  `Run`, `Tick` every 5s), with no model. The rules: every start is a Start
+  card (`raiseStart`, `waitCard`); a quiet run (`Quiet`, 20 minutes)
+  restarts fresh at its step with its brief at most `MaxRestarts` (2)
+  times, then raises a card; every wait has a card (`ensureCard`, and
+  `ThreadCards` for desktop threads waiting on him); before a run closes a
+  fresh check runs on Codex when `Policy.CodexReady`, else a fresh Claude,
+  from `CheckPrompt`, which gets only the goal, the run's brief and steps
+  and the diff's base, never the builder's notes; a failed check goes back
+  to the builder `MaxFixes` (2) times, then a card; it ends with the PR up
+  (`GH`, which runs only `gh pr view|create`: `neverMerges`) and a Merge
+  card that opens GitHub. The off switch pauses each run at its next
+  `<ox-step>` or turn end and starts nothing. Restart-safe: a turn cut by
+  ox serve stopping records nothing and is picked up again without
+  counting as a restart. You fly hands the run to a Drover chat in its
+  worktree (`Flyer`, `drover.Manager.Fly`, resuming its Claude session
+  without a fork); Autopilot lands it. `slowChecks` (every 3 minutes)
+  follows PRs to merged or closed and yoke tasks to done (withdrawing the
+  goal's cards; `task:<n>` cards too). `api.go` is the Go API pages and
+  Drover's tools (slice 2b) call: `NewGoal`, `ChangeBrief`, `StartRun`,
+  `Message`, `StopRun`, `StopGoal`, `Park`, `Unpark`, `StopEverything`,
+  `TurnOn` (his click only), `Fly`, `Autopilot`, `Answered`. Tests replay
+  recorded streams through `crew/testdata/fakeagent` (sequence mode:
+  `N.jsonl`, `N.edit`, `N.sleep`, `N.hold`) and a fake gh.
 - Frozen harness: `internal/{harness,mission,watcher,job,mcpserver}`. A mission
   is `~/.ox/missions/m<seq>-<slug>/` (mission.yaml, plan.md, events.jsonl,
   ledger.jsonl, agents.json, jobs.json); files are truth, every process is
@@ -232,6 +281,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── memory.db        # Memory archive from before 1.0
 ├── memory/repos/    # Per-repo knowledge docs
 ├── hooks/           # Claude Code hook scripts
+├── goals/           # goals.json: every goal, its runs, and the off switch
 ├── runs/            # Crew runs: brief, events, report, worktree/ per run
 ├── chats/           # Drover chats: meta.json, events.jsonl, mcp.json, settings.json per chat
 ├── drover/          # settings.json: what Drover runs without a card (his to edit)

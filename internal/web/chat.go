@@ -34,6 +34,9 @@ type chatData struct {
 	ThreadID string
 	Thread   *threadData
 	Side     sideData
+	// RunURL is the run he flies in this chat: its page, where he hands it
+	// back to autopilot.
+	RunURL string
 }
 
 // chatRoutes adds the chat pages, their actions and the permit tool's MCP
@@ -134,7 +137,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evs, _ := s.Chats.Store().Events(id)
-	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/" + meta.ID)}
+	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/" + meta.ID), RunURL: runURL(meta.Run)}
 	if meta.Ask != nil {
 		d.AskTone = tones[meta.Ask.Kind]
 		if d.AskTone == "" {
@@ -290,6 +293,15 @@ func (s *Server) chatAction(w http.ResponseWriter, r *http.Request) {
 		if err := readJSON(r, &in); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		if stopWords(in.Text) && s.Engine != nil {
+			if err := s.Engine.StopEverything("drover"); err != nil {
+				http.Error(w, "Couldn't stop everything: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			s.Changed()
+			err = s.Chats.SendContext(id, in.Text, stopContext)
+			break
 		}
 		err = s.Chats.Send(id, in.Text)
 	case "stop":

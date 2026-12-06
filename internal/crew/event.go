@@ -18,6 +18,8 @@ const (
 	KindNote    Kind = "note"    // it said something, or ox did
 	KindDone    Kind = "done"    // the agent finished
 	KindError   Kind = "error"   // the run failed
+	KindStep    Kind = "step"    // it finished a step of the brief: "N: what it found"
+	KindAsk     Kind = "ask"     // it stopped to ask him
 )
 
 // Event is one normalized step of a run. Raw is the agent's stream line it
@@ -36,7 +38,18 @@ const (
 	StatusDone    Status = "done"
 	StatusFailed  Status = "failed"
 	StatusStopped Status = "stopped"
+	// StatusAsked is a run that stopped to ask him: its Ask says what.
+	// Nothing is committed; the next turn carries on in the same worktree.
+	StatusAsked Status = "asked"
 )
+
+// Ask is what an agent stopped to ask him, from its <ox-ask> block.
+type Ask struct {
+	Kind     string   `json:"kind"`
+	Question string   `json:"question"`
+	Pick     string   `json:"pick,omitempty"`
+	Options  []string `json:"options,omitempty"`
+}
 
 // Report is what a run ends with. The agent supplies Summary and Unsure in
 // its <ox-report> block; ox fills the rest from what it saw: the test output,
@@ -51,6 +64,7 @@ type Report struct {
 	Session  string    `json:"session,omitempty"`
 	Commit   string    `json:"commit,omitempty"`
 	Error    string    `json:"error,omitempty"`
+	Ask      *Ask      `json:"ask,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished"`
 }

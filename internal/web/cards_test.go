@@ -13,6 +13,7 @@ import (
 
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/drover"
+	"github.com/ashvinbhat/ox/internal/goals"
 	"github.com/ashvinbhat/ox/internal/tracks"
 )
 
@@ -22,6 +23,9 @@ func fromStore(home string, base Inputs) func(time.Time) Inputs {
 	return func(time.Time) Inputs {
 		in := base
 		in.Cards, _ = cards.Load(home)
+		if f, err := goals.Load(home); err == nil && len(f.Goals) > 0 {
+			in.Goals, in.Off = f.Goals, f.Off
+		}
 		return in
 	}
 }

@@ -1,0 +1,13 @@
+#!/bin/sh
+# A fake gh for tests: logs each call to $FAKE_GH_LOG, has no PR for a
+# branch until one is created, and says every PR it's asked about merged.
+printf '%s\n' "$*" >> "${FAKE_GH_LOG:?}"
+case "$1 $2" in
+"pr view")
+  case "$*" in
+  *"--json state"*) echo '{"state":"MERGED"}' ;;
+  *) echo "no pull requests found" >&2; exit 1 ;;
+  esac ;;
+"pr create") echo "https://github.com/example/scratch/pull/7" ;;
+*) echo "fakegh: $*" >&2; exit 2 ;;
+esac
