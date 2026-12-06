@@ -3,6 +3,7 @@ package asks
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -161,5 +162,25 @@ func TestMergedPRsRoundTripTheCache(t *testing.T) {
 	}
 	if got := LoadTitles(home)["ox#35"]; got != "feat: loud job failures" {
 		t.Errorf("ox#35's title = %q", got)
+	}
+}
+
+// A question he dropped or snoozed, or one a merged PR settled, is set
+// aside: the engine raises no card for its thread.
+func TestSetAsideQuestions(t *testing.T) {
+	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	asked := now.Add(-3 * time.Hour)
+	in := Inputs{
+		Threads: []Thread{{ID: "local_drop", Ask: "Which deck?", Since: asked}, {ID: "local_snooze", Ask: "Re-review now?", Since: asked},
+			{ID: "local_settled", Ask: "Merge ox#7?", Since: asked}, {ID: "local_wait", Ask: "Keep it?", Since: asked}},
+		Merged:  map[string]time.Time{"ox#7": now.Add(-time.Hour)},
+		Snoozed: map[string]time.Time{"question:local_snooze": now.Add(-time.Hour)},
+	}
+	q := Build(in, map[string]time.Time{"question:local_drop": now.Add(-2 * time.Hour)}, now)
+	want := []string{"question:local_drop", "question:local_settled", "question:local_snooze"}
+	got := append([]string(nil), q.Aside...)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("set aside = %q, want %q", got, want)
 	}
 }

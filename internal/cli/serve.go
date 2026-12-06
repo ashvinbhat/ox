@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -178,13 +179,14 @@ func (f flyer) Fly(r engine.FlyRun) (string, error) {
 func (f flyer) Land(chat string) (string, error) { return f.m.Land(chat) }
 
 // threadWaits are the desktop threads waiting on him, for the engine's
-// "every wait has a card": not one he dropped (Today leaves those out) or
-// continued in ox, whose Drover chat stands for it.
+// "every wait has a card": not one whose question he set aside (dropped,
+// snoozed, or settled by a merged PR), and not one he continued in ox,
+// whose Drover chat stands for it.
 func threadWaits(in web.Inputs, forked map[string]bool) []engine.ThreadWait {
 	var out []engine.ThreadWait
 	for _, t := range in.Threads {
-		if t.State == desktop.StateNeedsYou && !forked[t.ID] {
-			out = append(out, engine.ThreadWait{ID: t.ID, Title: t.Title, Track: t.Track, Since: t.LastActive})
+		if t.State == desktop.StateNeedsYou && !forked[t.ID] && !t.Aside {
+			out = append(out, engine.ThreadWait{ID: t.ID, Title: t.Title, Track: t.Track, Ask: t.Ask, Since: t.LastActive})
 		}
 	}
 	return out
@@ -252,7 +254,14 @@ func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 	threads := threadsFrom(sessions, ts, parked, now)
 	dropped, _ := asks.LoadDropped(oxHome)
 	markDropped(threads, dropped)
-	collectAsks(oxHome, threads, reviewsToDo(oxHome), ts, now, false)
+	markLanded(threads, asks.LoadMerged(oxHome))
+	q := collectAsks(oxHome, threads, reviewsToDo(oxHome), ts, now, false)
+	aside := map[string]bool{}
+	for _, id := range q.Aside {
+		if th, ok := strings.CutPrefix(id, "question:"); ok {
+			aside[th] = true
+		}
+	}
 	_, _, all := waitingCards(oxHome, threads, ts, now)
 
 	in := web.Inputs{Cards: all, Problems: jobProblems(oxHome, now), Connections: connections(oxHome, now)}
@@ -274,7 +283,14 @@ func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 		if t.Dropped {
 			continue
 		}
-		wt := web.Thread{ID: t.SessionID, Title: t.Title, Track: t.Track, State: t.State, Recap: t.Recap, Next: t.Next, LastActive: t.LastActive, Started: started[t.SessionID]}
+		wt := web.Thread{ID: t.SessionID, Title: t.Title, Track: t.Track, State: t.State, Recap: t.Recap, Next: t.Next, LastActive: t.LastActive, Started: started[t.SessionID],
+			Aside: aside[t.SessionID]}
+		if t.State == desktop.StateNeedsYou {
+			wt.Ask = t.Ask
+			if wt.Ask == "" {
+				wt.Ask = t.Recap
+			}
+		}
 		for _, ref := range t.PRs {
 			wt.PRs = append(wt.PRs, web.PRLink{Ref: ref, URL: urls[ref]})
 		}

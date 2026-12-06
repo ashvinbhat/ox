@@ -105,6 +105,7 @@ type FlyRun struct {
 // ThreadWait is a desktop thread waiting on him.
 type ThreadWait struct {
 	ID, Title, Track string
+	Ask              string    // its question, in its own words
 	Since            time.Time // when it last moved
 }
 

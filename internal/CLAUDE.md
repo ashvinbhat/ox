@@ -241,7 +241,8 @@ It sits here so threads that aren't about ox don't load it.
   (`OX_ENGINE_QUIET` changes it for a live check) restarts fresh at its
   step with its brief at most `MaxRestarts` (2)
   times, then raises a card; every wait has a card (`ensureCard`, and
-  `ThreadCards` for desktop threads waiting on him); before a run closes a
+  `ThreadCards` for desktop threads waiting on him, asking the thread's own
+  question; never one whose question he set aside: `asks.Queue.Aside`); before a run closes a
   fresh check runs on Codex when `Policy.CodexReady`, else a fresh Claude,
   from `CheckPrompt`, which gets only the run's steps and brief, the goal
   as background and the diff's base, never the builder's notes, and runs
