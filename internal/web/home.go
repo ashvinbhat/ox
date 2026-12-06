@@ -62,6 +62,10 @@ type Thread struct {
 	LastActive time.Time
 	Started    time.Time
 	PRs        []PRLink
+	// Ask is its question while it waits on him. Aside says he dropped or
+	// snoozed that question, or a merged PR settled it.
+	Ask   string
+	Aside bool
 }
 
 // PRLink is a PR's short ref and its GitHub URL.

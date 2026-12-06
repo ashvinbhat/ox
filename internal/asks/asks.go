@@ -65,6 +65,9 @@ type Queue struct {
 	Dropped  int       `json:"dropped,omitempty"`
 	Snoozed  []Ask     `json:"snoozed,omitempty"`
 	PRsAt    time.Time `json:"prsAt,omitzero"` // when PR state was fetched
+	// Aside are the ids of the asks he dropped or snoozed, or a merged PR
+	// settled: none of them waits on him now.
+	Aside []string `json:"-"`
 }
 
 // Thread is a desktop thread as the queue sees it.
@@ -146,14 +149,17 @@ func Build(in Inputs, dropped map[string]time.Time, now time.Time) Queue {
 	for _, a := range all {
 		if at, ok := dropped[a.ID]; ok && !a.Since.After(at) {
 			q.Dropped++
+			q.Aside = append(q.Aside, a.ID)
 			continue
 		}
 		if a.Resolved != "" {
 			q.Resolved = append(q.Resolved, a)
+			q.Aside = append(q.Aside, a.ID)
 			continue
 		}
 		if at, ok := in.Snoozed[a.ID]; ok && !a.Since.After(at) && now.Sub(at) < SnoozeFor {
 			q.Snoozed = append(q.Snoozed, a)
+			q.Aside = append(q.Aside, a.ID)
 			continue
 		}
 		if a.Kind == KindFix {

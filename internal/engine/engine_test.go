@@ -609,7 +609,7 @@ func TestAGoalsCardsWaitBehindItsOpenOne(t *testing.T) {
 
 func TestThreadCards(t *testing.T) {
 	since := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
-	waits := []ThreadWait{{ID: "local_a", Title: "Fix the sync", Track: "ox", Since: since}, {ID: "local_b", Title: "Review", Since: since},
+	waits := []ThreadWait{{ID: "local_a", Title: "Fix the sync", Track: "ox", Ask: "Keep pages he only follows, or drop them?", Since: since}, {ID: "local_b", Title: "Review", Since: since},
 		{ID: "local_c", Since: since}, {ID: "local_d", Since: since}, {ID: "local_e", Since: since}, {ID: "local_f", Since: since}}
 	all := []cards.Card{
 		{ID: "c1", State: cards.Open, Thread: "local_b"},
@@ -627,6 +627,12 @@ func TestThreadCards(t *testing.T) {
 		if c.Source != "engine:"+c.Thread || c.Goal != "thread:"+c.Thread || c.Kind != cards.Call {
 			t.Errorf("a thread's card = %+v", c)
 		}
+	}
+	if q := raise[0].Question; q != "Keep pages he only follows, or drop them?" || raise[0].Where != "Fix the sync" {
+		t.Errorf("the card asks %q from %q, want the thread's own question", q, raise[0].Where)
+	}
+	if q := raise[1].Question; q != "A thread waits on you" {
+		t.Errorf("a thread with no question: %q", q)
 	}
 	if !slices.Equal(got, []string{"local_a", "local_d", "local_f"}) {
 		t.Errorf("raised for %q: a waiting thread with no card, one answered before it last moved, or one ox withdrew; never one he put away", got)

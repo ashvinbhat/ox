@@ -767,3 +767,28 @@
   file: internal/web/home.go
   from: "|goals/g[0-9]{1,9})$"
   to: ")$"
+
+- why: a thread whose question he set aside gets no engine card
+  file: internal/cli/serve.go
+  from: "if t.State == desktop.StateNeedsYou && !forked[t.ID] && !t.Aside {"
+  to: "if t.State == desktop.StateNeedsYou && !forked[t.ID] {"
+
+- why: a question he dropped counts as set aside
+  file: internal/asks/asks.go
+  from: "q.Dropped++\n\t\t\tq.Aside = append(q.Aside, a.ID)"
+  to: "q.Dropped++"
+
+- why: a question he snoozed counts as set aside
+  file: internal/asks/asks.go
+  from: "q.Snoozed = append(q.Snoozed, a)\n\t\t\tq.Aside = append(q.Aside, a.ID)"
+  to: "q.Snoozed = append(q.Snoozed, a)"
+
+- why: an engine thread card asks the thread's own question
+  file: internal/engine/waits.go
+  from: "q := strings.TrimSpace(w.Ask)"
+  to: "q := \"\""
+
+- why: a thread whose PRs ox saw merge isn't in review
+  file: internal/cli/now.go
+  from: "if landed {"
+  to: "if landed && false {"

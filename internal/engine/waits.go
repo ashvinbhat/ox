@@ -18,8 +18,9 @@ import (
 // slow checks follow PRs to their merge and yoke tasks to done.
 
 // ThreadCards says which cards the engine raises for threads waiting on
-// him with none, and which of its own thread cards to withdraw because
-// their thread moved on. A thread already has a card when one is open on
+// him with none, each asking the thread's own question, and which of its
+// own thread cards to withdraw because their thread no longer waits: it
+// moved on, or he set its question aside. A thread already has a card when one is open on
 // it, or one was answered or put away by him since it last moved.
 func ThreadCards(waits []ThreadWait, all []cards.Card) (raise []cards.Card, withdraw []string) {
 	waiting := map[string]bool{}
@@ -39,7 +40,11 @@ func ThreadCards(waits []ThreadWait, all []cards.Card) (raise []cards.Card, with
 		if title == "" {
 			title = "A thread"
 		}
-		raise = append(raise, cards.Card{Kind: cards.Call, Question: clipText(title, 200) + " waits on you. What should it do?",
+		q := strings.TrimSpace(w.Ask)
+		if q == "" {
+			q = title + " waits on you"
+		}
+		raise = append(raise, cards.Card{Kind: cards.Call, Question: clipText(q, 300),
 			Track: w.Track, Thread: w.ID, Goal: "thread:" + w.ID, Source: cards.SourceEngine + w.ID, Where: title,
 			Go: "Sends your answer to the thread, which carries on.", Undo: "Reply in the thread before it acts."})
 	}
@@ -70,7 +75,7 @@ func (e *Engine) threadCards(all []cards.Card, now time.Time) bool {
 	}
 	raise, withdraw := ThreadCards(e.cfg.Threads(), all)
 	for _, id := range withdraw {
-		_, _ = cards.Withdraw(e.cfg.Home, id, "the thread moved on", now)
+		_, _ = cards.Withdraw(e.cfg.Home, id, "the thread no longer waits on you", now)
 	}
 	for _, c := range raise {
 		if _, err := cards.Add(e.cfg.Home, c, now); err != nil {

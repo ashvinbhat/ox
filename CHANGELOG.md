@@ -406,6 +406,15 @@ mission harness is frozen.
   backup is an "ox problem:" line.
 
 ### Fixed
+- The engine raised a card for a thread whose question you had dropped,
+  asking "What should it do?". A thread whose question you dropped or
+  snoozed, or a merged PR settled, now gets no engine card, and Today again
+  says its question was set aside; a card the engine already raised for one
+  is withdrawn. An engine card for a waiting thread asks the thread's own
+  question.
+- Today and `ox now` showed a thread "PR in review" after its PR merged,
+  until the desktop app caught up. A PR ox's merged cache has is no longer
+  in review.
 - An ask naming a PR stayed after the PR merged. "Should I merge
   api-automation#960 now?" sat on top of home for 9 days: the PR was a bot's,
   and ox only knew Ashvin's own merged PRs. The PR refresh now also fetches

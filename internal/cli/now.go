@@ -167,6 +167,7 @@ func buildNow(oxHome string, now time.Time) nowView {
 	view.Role = roleOf(nowSelf, view.Threads, sessions)
 	dropped, _ := asks.LoadDropped(oxHome)
 	markDropped(view.Threads, dropped)
+	markLanded(view.Threads, asks.LoadMerged(oxHome))
 	for _, t := range ts {
 		view.Tracks = append(view.Tracks, trackName{Short: t.Label(), Name: t.Name})
 	}
@@ -247,6 +248,26 @@ func markDropped(threads []nowThread, dropped map[string]time.Time) {
 	for i, t := range threads {
 		if at, ok := dropped["stuck:"+t.SessionID]; ok && t.State == desktop.StateStuck && !t.LastActive.After(at) {
 			threads[i].Dropped = true
+		}
+	}
+}
+
+// markLanded marks done a thread in review whose PRs ox's merged cache says
+// all merged: the app's own PR state can lag GitHub by minutes.
+func markLanded(threads []nowThread, merged map[string]time.Time) {
+	for i, t := range threads {
+		if t.State != desktop.StateInReview || len(t.PRs) == 0 {
+			continue
+		}
+		landed := true
+		for _, ref := range t.PRs {
+			if _, ok := merged[ref]; !ok {
+				landed = false
+				break
+			}
+		}
+		if landed {
+			threads[i].State, threads[i].PRs = desktop.StateDone, nil
 		}
 	}
 }

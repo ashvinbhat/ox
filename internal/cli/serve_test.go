@@ -2,14 +2,19 @@ package cli
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ashvinbhat/ox/internal/asks"
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/desktop"
+	"github.com/ashvinbhat/ox/internal/engine"
+	"github.com/ashvinbhat/ox/internal/web"
 )
 
 // todayInputs reads the desktop threads and the PR cache it's pointed at,
@@ -74,5 +79,81 @@ func TestTodayInputsFromThreadsAndCache(t *testing.T) {
 	after, _ := os.ReadFile(filepath.Join(asks.Dir(oxHome), "prs.json"))
 	if string(before) != string(after) {
 		t.Error("todayInputs rewrote the PR cache")
+	}
+}
+
+// A thread whose question he dropped or snoozed gets no engine card, and
+// Today still says its question was set aside. A thread whose PR ox's merged
+// cache has isn't in review, whatever the app's file still says.
+func TestTheEngineLeavesASetAsideQuestionAlone(t *testing.T) {
+	oxHome, dir := t.TempDir(), t.TempDir()
+	now := time.Now()
+	asked := now.Add(-2 * time.Hour)
+	ms := func(at time.Time) float64 { return float64(at.UnixMilli()) }
+	waiting := func(id, title, q string) desktop.Session {
+		return desktop.Session{ID: id, Title: title, CreatedMs: ms(asked.Add(-time.Hour)), LastActiveMs: ms(asked),
+			Summary: &desktop.Summary{Status: "blocked", NeedsAction: q}}
+	}
+	writeSessions(t, dir, []desktop.Session{
+		waiting("local_drop", "Tech talk deck", "Which deck goes out, the long one or the short one?"),
+		waiting("local_snooze", "Code review", "Re-review now or after the fix?"),
+		waiting("local_wait", "Sync fix", "Keep pages he only follows?"),
+		{ID: "local_landed", Title: "Goals and runs", CreatedMs: ms(asked), LastActiveMs: ms(now.Add(-time.Minute)),
+			Summary: &desktop.Summary{Status: "review_ready"},
+			PRs:     []desktop.PR{{Repo: "ashvinbhat/ox", Number: 66, URL: "https://github.com/ashvinbhat/ox/pull/66", State: "OPEN", Own: true}}},
+	})
+	if err := asks.Act(oxHome, asks.DoDrop, []string{"question:local_drop"}, "", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := asks.Act(oxHome, asks.DoSnooze, []string{"question:local_snooze"}, "", now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := asks.SavePRs(oxHome, nil, asks.Merged{At: map[string]time.Time{"ox#66": now.Add(-10 * time.Minute)}}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+
+	in := todayInputs(oxHome, dir, now)
+	waits := threadWaits(in, nil)
+	if len(waits) != 1 || waits[0].ID != "local_wait" || waits[0].Ask != "Keep pages he only follows?" {
+		t.Fatalf("waits = %+v, want only the thread whose question he left waiting, with its question", waits)
+	}
+	if raise, _ := engine.ThreadCards(waits, in.Cards); len(raise) != 0 {
+		t.Errorf("the engine raised %+v for a thread its ask card already stands for", raise)
+	}
+	for _, th := range in.Threads {
+		if th.ID == "local_landed" && th.State != desktop.StateDone {
+			t.Errorf("a thread whose PR merged is %s", th.State)
+		}
+	}
+	rec := httptest.NewRecorder()
+	web.New(func(time.Time) web.Inputs { return in }).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:7400/", nil))
+	page := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Today = %d", rec.Code)
+	}
+	for _, want := range []string{"Tech talk deck", "its question was set aside"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Today lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "PR in review") {
+		t.Error("Today shows a merged PR in review")
+	}
+}
+
+func writeSessions(t *testing.T, dir string, sessions []desktop.Session) {
+	t.Helper()
+	for _, s := range sessions {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "acct", "org", s.ID+".json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
