@@ -106,6 +106,9 @@
         case 'edit':
           editBox(el);
           return;
+        case 'brief':
+          briefBox(el);
+          return;
         default:
           return;
       }
@@ -156,6 +159,56 @@
         const r = await post(url(f.dataset.card, 'edit'), { text: ta.value });
         say(r.said);
         if (!document.getElementById('today')) { location.reload(); return; }
+        close();
+        changed(r.ver);
+      } catch (e) {
+        say(e.message);
+        save.disabled = false;
+      }
+    });
+  }
+
+  // briefBox turns a goal's Start card's brief into a box: Save changes
+  // the brief before his Go, and the card shows the new one.
+  function briefBox(btn) {
+    const f = fullOf(btn);
+    if (!f || f.querySelector('.edit-box')) return;
+    const shown = f.querySelector('.brief');
+    const box = document.createElement('div');
+    box.className = 'edit-box';
+    const ta = document.createElement('textarea');
+    const text = f.querySelector('.brief-text');
+    ta.value = text ? text.textContent : '';
+    ta.rows = 8;
+    ta.setAttribute('aria-label', 'The brief');
+    const row = document.createElement('div');
+    row.className = 'actions';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'btn primary sm';
+    save.textContent = 'Save the brief';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn soft sm';
+    cancel.textContent = 'Cancel';
+    row.append(save, cancel);
+    box.append(ta, row);
+    if (shown) {
+      shown.hidden = true;
+      shown.after(box);
+    } else {
+      f.prepend(box);
+    }
+    f.classList.add('editing');
+    ta.focus();
+    const close = () => { box.remove(); if (shown) shown.hidden = false; f.classList.remove('editing'); };
+    cancel.addEventListener('click', close);
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      try {
+        const r = await post('/goals/' + encodeURIComponent(btn.dataset.goal) + '/brief', { brief: ta.value });
+        say(r.said);
+        if (text) text.textContent = ta.value.trim();
         close();
         changed(r.ver);
       } catch (e) {

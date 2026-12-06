@@ -20,6 +20,19 @@ type Spec struct {
 	Brief   Brief
 	Workdir string // the git worktree the agent works in
 	Dir     string // the run's own folder, for side files; never inside Workdir
+	// Prompt is what the agent is sent; empty means the brief's prompt.
+	Prompt string
+	// Resume is the agent's session to carry on, for an agent that can:
+	// his answer to its card, his message, or a fix after a failed check.
+	Resume string
+}
+
+// prompt is what the agent is sent this turn.
+func (s Spec) prompt() string {
+	if s.Prompt != "" {
+		return s.Prompt
+	}
+	return s.Brief.Prompt()
 }
 
 // Agent starts crew runs on one CLI.
@@ -61,13 +74,15 @@ func (o Options) bin(name string) string {
 }
 
 // Agents are the adapters ox has.
-var Agents = []string{"claude", "gemini", "opencode"}
+var Agents = []string{"claude", "codex", "gemini", "opencode"}
 
 // NewAgent returns the adapter for name.
 func NewAgent(name string, o Options) (Agent, error) {
 	switch name {
 	case "claude":
 		return claudeAgent{o}, nil
+	case "codex":
+		return codexAgent{o}, nil
 	case "gemini":
 		return geminiAgent{o}, nil
 	case "opencode":
@@ -183,7 +198,7 @@ func start(ctx context.Context, c command, s Spec) (*Run, error) {
 		switch {
 		case ctx.Err() != nil:
 			rep.Status, rep.Error = StatusStopped, "stopped before it finished"
-		case o.failed:
+		case o.failed && rep.Ask == nil:
 			rep.Status, rep.Error = StatusFailed, o.errText
 		case waitErr != nil:
 			rep.Status, rep.Error = StatusFailed, strings.TrimSpace(fmt.Sprintf("%s exited: %v\n%s", c.name, waitErr, errTail.String()))
@@ -191,12 +206,17 @@ func start(ctx context.Context, c command, s Spec) (*Run, error) {
 			rep.Status, rep.Error = StatusFailed, strings.TrimSpace(c.name+" wrote nothing\n"+errTail.String())
 		case agentFailed:
 			rep.Status, rep.Error = StatusFailed, "the agent reported it couldn't meet the goal"
+		case rep.Ask != nil:
+			rep.Status = StatusAsked
 		default:
 			rep.Status = StatusDone
 		}
 		// The stream's own last event stands unless the run ended worse
 		// than it said.
-		if !o.ended || (rep.Status != StatusDone && !o.failed) {
+		switch {
+		case rep.Status == StatusAsked:
+			r.events <- Event{Time: time.Now(), Kind: KindAsk, Text: rep.Ask.Question}
+		case !o.ended || (rep.Status != StatusDone && !o.failed):
 			ev := Event{Time: time.Now(), Kind: KindDone, Text: "finished"}
 			if rep.Status != StatusDone {
 				ev.Kind, ev.Text = KindError, firstLine(rep.Error)
@@ -218,9 +238,16 @@ type agentReport struct {
 
 // fillFromFinal takes the summary and unsure list from the agent's last
 // message, and says whether the agent reported it failed. Without a block,
-// the summary is the message's first paragraph.
+// the summary is the message's first paragraph. An <ox-ask> block there is
+// the agent stopping to ask him: it fills rep.Ask.
 func fillFromFinal(rep *Report, final string) (failed bool) {
 	rep.Unsure = []string{}
+	if ask := askBlock(final); ask != nil {
+		rep.Ask = ask
+		para, _, _ := strings.Cut(strings.TrimSpace(final[:strings.LastIndex(final, "<ox-ask>")]), "\n\n")
+		rep.Summary = clip(para, 500)
+		return false
+	}
 	i, j := strings.LastIndex(final, "<ox-report>"), strings.LastIndex(final, "</ox-report>")
 	if i >= 0 && j > i {
 		body := strings.TrimSpace(final[i+len("<ox-report>") : j])
@@ -242,6 +269,40 @@ func fillFromFinal(rep *Report, final string) (failed bool) {
 		rep.Unsure = append(rep.Unsure, "the agent ended without a readable <ox-report> block")
 	}
 	return false
+}
+
+// askBlock reads the <ox-ask> block an agent ends with when it stops to
+// ask him, or nil when there's none or it doesn't read.
+func askBlock(final string) *Ask {
+	i, j := strings.LastIndex(final, "<ox-ask>"), strings.LastIndex(final, "</ox-ask>")
+	if i < 0 || j < i {
+		return nil
+	}
+	body := strings.TrimSpace(final[i+len("<ox-ask>") : j])
+	body = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(body, "```json"), "```"), "```"))
+	var a Ask
+	if json.Unmarshal([]byte(body), &a) != nil {
+		return nil
+	}
+	a.Question = clip(strings.Join(strings.Fields(a.Question), " "), 480)
+	a.Pick = clip(strings.Join(strings.Fields(a.Pick), " "), 580)
+	if a.Question == "" {
+		return nil
+	}
+	switch strings.ToLower(a.Kind) {
+	case "fact":
+		a.Kind = "Fact"
+	default:
+		a.Kind = "Call"
+	}
+	var opts []string
+	for _, o := range a.Options {
+		if o = clip(strings.Join(strings.Fields(o), " "), 58); o != "" && len(opts) < 6 {
+			opts = append(opts, o)
+		}
+	}
+	a.Options = opts
+	return &a
 }
 
 // tailWriter keeps the last max bytes written to it.

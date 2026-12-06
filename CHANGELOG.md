@@ -10,6 +10,37 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- Goals and runs in `ox serve`: a goal is one end state (its title, what's
+  true when it's done, how you'll know, and the brief), reached by runs,
+  each in its own worktree on Claude or Codex. A goal starts as a Start
+  card holding its brief, which Change the brief edits before your Go. Its
+  page shows the end state, the brief folded, its one open card with how
+  many wait behind it, and its runs; Add a run, Park the goal, Stop it. A
+  run's page shows what it does and which run of the goal it is, its steps
+  (done with what each found, the cards you answered, now, next), the fresh
+  check and the PR, Message it and Stop it, the engine's log and what it
+  touched, folded. Goals show on Today, under their track in the side list
+  and in ⌘K. `ox goal add|list|show` writes and reads them.
+- The engine, inside `ox serve` and with no model, moves runs along: every
+  start is a Start card; a quiet run restarts at its step with its brief
+  twice, then asks you; every wait has a card, a desktop thread waiting on
+  you included; before a run closes, a fresh check (Codex on your ChatGPT
+  sign-in, else a fresh Claude) runs the whole test suite and a live check
+  from the run's steps, the goal's brief and the diff alone, never the
+  builder's notes, and a failure goes back to the builder twice before it
+  asks you; it ends with the PR up and
+  a Merge card that opens GitHub. ox never merges. A goal's yoke task
+  finishing withdraws its cards. It picks runs up where they were after ox
+  serve restarts.
+- You fly: take a run's controls in its own chat, in its worktree, carrying
+  its Claude session on and talking in plain words; the engine and Drover
+  leave it alone until you hand it back with Autopilot.
+- Stop everything, on Today, a goal's page and a run's, or the words "stop
+  everything" to Drover (`ox goal stop-everything` from a thread): every run
+  pauses at its next step and nothing new starts; your cards stay. Today
+  says it's on, and only your click turns it back on.
+- Crew runs on Codex (`--agent codex`), on your ChatGPT sign-in only, never
+  an API key.
 - Cards: one record for each thing that needs you, of six kinds (Start,
   Call, Send, Fact, Merge, Delete), shown wherever you look: Today, the
   Drover dock, a thread's page, `ox asks` and the brief. The first answer
@@ -404,6 +435,11 @@ mission harness is frozen.
   (`internal/version.Version`); the release workflow and Makefile both set it.
 
 ### Changed
+- A sub-thread raises its stop as a card (`ox card add`, with its pick,
+  what Go does, the undo and a Send's exact text), and its report says
+  which card it raised (CLAUDE.md's Stops rule).
+- `/runs/<id>` for a goal's run is the full run page; a crew run outside a
+  goal keeps the short one.
 - `ox crew`: a Claude run gets only Bash, Read, Edit, Write and NotebookEdit
   (no SendMessage, RemoteTrigger, CronCreate, Workflow or WebSearch). Each
   refusal shows as blocked with what needed approval, read from Claude's

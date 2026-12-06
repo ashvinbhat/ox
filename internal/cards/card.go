@@ -73,6 +73,10 @@ const (
 	SourceThread = "thread:"
 	SourceDrover = "drover:"
 	SourceCLI    = "cli"
+	// SourceEngine marks a card the engine raised, for a goal (engine:g3),
+	// a run (engine:g3-2) or a thread that waits without one
+	// (engine:local_…). The engine acts on his answer.
+	SourceEngine = "engine:"
 )
 
 // Card is one thing that needs him.
@@ -80,7 +84,7 @@ type Card struct {
 	ID       string   `json:"id"`
 	Kind     Kind     `json:"kind"`
 	Track    string   `json:"track,omitempty"` // a track's label
-	Goal     string   `json:"goal,omitempty"`  // task:<n>, pr:<repo>#<n> or thread:<local id>
+	Goal     string   `json:"goal,omitempty"`  // goal:g<n>, task:<n>, pr:<repo>#<n> or thread:<local id>
 	Question string   `json:"question"`
 	Pick     string   `json:"pick,omitempty"` // Drover's pick, and why
 	Go       string   `json:"go,omitempty"`   // what Go does
@@ -172,7 +176,8 @@ const (
 
 var (
 	idPattern     = regexp.MustCompile(`^c[0-9]{1,9}$`)
-	goalPattern   = regexp.MustCompile(`^(task:[0-9]{1,9}|pr:[A-Za-z0-9_.-]{1,100}#[0-9]{1,9}|thread:local_[A-Za-z0-9-]{1,64})$`)
+	goalPattern   = regexp.MustCompile(`^(goal:g[0-9]{1,9}|task:[0-9]{1,9}|pr:[A-Za-z0-9_.-]{1,100}#[0-9]{1,9}|thread:local_[A-Za-z0-9-]{1,64})$`)
+	enginePattern = regexp.MustCompile(`^(g[0-9]{1,9}(-[0-9]{1,6})?|local_[A-Za-z0-9-]{1,64})$`)
 	threadPattern = regexp.MustCompile(`^local_[A-Za-z0-9-]{1,64}$`)
 	chatPattern   = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 )
@@ -224,7 +229,7 @@ func (c *Card) check() error {
 		c.Goal = "thread:" + c.Thread
 	}
 	if c.Goal != "" && !goalPattern.MatchString(c.Goal) {
-		return fmt.Errorf("goal %q isn't task:<n>, pr:<repo>#<n> or thread:<local id>", c.Goal)
+		return fmt.Errorf("goal %q isn't goal:g<n>, task:<n>, pr:<repo>#<n> or thread:<local id>", c.Goal)
 	}
 	if c.Link != "" && !strings.HasPrefix(c.Link, "https://") {
 		return fmt.Errorf("link %q isn't an https page", c.Link)
@@ -262,8 +267,9 @@ func (c *Card) check() error {
 	case c.Source == SourceCLI:
 	case strings.HasPrefix(c.Source, SourceThread) && threadPattern.MatchString(strings.TrimPrefix(c.Source, SourceThread)):
 	case strings.HasPrefix(c.Source, SourceDrover) && chatPattern.MatchString(strings.TrimPrefix(c.Source, SourceDrover)):
+	case strings.HasPrefix(c.Source, SourceEngine) && enginePattern.MatchString(strings.TrimPrefix(c.Source, SourceEngine)):
 	default:
-		return fmt.Errorf("source %q isn't cli, thread:<id> or drover:<chat>", c.Source)
+		return fmt.Errorf("source %q isn't cli, thread:<id>, drover:<chat> or engine:<goal or run>", c.Source)
 	}
 	return nil
 }

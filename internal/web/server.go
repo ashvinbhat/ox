@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ashvinbhat/ox/internal/drover"
+	"github.com/ashvinbhat/ox/internal/engine"
 )
 
 //go:embed templates/*.html
@@ -27,7 +28,8 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown, "sideLine": sideLine, "short": short, "cardIn": cardIn}).ParseFS(templateFS, "templates/*.html"))
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown, "sideLine": sideLine, "short": short, "cardIn": cardIn,
+	"offIn": offIn, "sideGoalsIn": sideGoalsIn}).ParseFS(templateFS, "templates/*.html"))
 
 // href lets a link through to the page only when home makes links like it:
 // https pages, chats' and threads' pages on this server; anything else
@@ -69,6 +71,9 @@ type Server struct {
 	Chats       *drover.Manager
 	OpenFile    func(path string) error // opens a file in his editor; nil means open -t
 	Desktop     *ThreadSource
+	// Engine, when set, runs goals: the buttons on goals' and runs' pages,
+	// the off switch, and his answers to the engine's cards.
+	Engine *engine.Engine
 
 	logCache
 
@@ -100,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /jump", s.jump)
 	mux.HandleFunc("GET /side", s.sideFragment)
 	s.pageRoutes(mux)
+	s.goalRoutes(mux)
 	s.cardRoutes(mux)
 	if s.Chats != nil {
 		s.chatRoutes(mux)
@@ -208,11 +214,11 @@ func (s *Server) guard(next http.Handler) http.Handler {
 }
 
 // pageData is what the page template renders: the side list, then one of
-// Today (with the Drover dock), the archive, levels, connections or a
-// run. Token goes in the page's head for the script to send with each
-// action.
+// Today (with the Drover dock), the archive, levels, connections, a crew
+// run, a goal or a goal's run. Token goes in the page's head for the
+// script to send with each action.
 type pageData struct {
-	Page        string // today, archive, levels, connections or run
+	Page        string // today, archive, levels, connections, run, goal or goalrun
 	Title       string
 	Token       string
 	Ver         string
@@ -224,6 +230,8 @@ type pageData struct {
 	Levels      bool
 	Connections []Connection
 	Run         *runData
+	Goal        *goalData
+	GoalRun     *runPageData
 }
 
 // pageData starts a page: its title, the side list marking here.
@@ -304,7 +312,9 @@ func (s *Server) build(now time.Time) shot {
 	b, _ := json.Marshal(struct {
 		Today Today
 		Side  Side
-	}{sh.today, sh.side})
+		Goals any
+		Live  map[string]engine.Live
+	}{sh.today, sh.side, in.Goals, in.Live})
 	sum := sha256.Sum256(b)
 	sh.ver = hex.EncodeToString(sum[:8])
 	s.mu.Lock()
@@ -329,6 +339,10 @@ func (s *Server) cached(now time.Time) shot {
 // inputs is what Today is built from: the loaded data and the chats.
 func (s *Server) inputs(now time.Time) Inputs {
 	in := s.Load(now)
+	if s.Engine != nil {
+		in.Live = s.Engine.Working()
+		in.Engine = true
+	}
 	if s.Chats != nil {
 		in.Chats = chatSummaries(s.Chats, now)
 		in.Drover = true

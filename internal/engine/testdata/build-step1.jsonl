@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","cwd":"@WORKDIR@","session_id":"5f0c2a7e-1b3d-4c5e-8f9a-0b1c2d3e4f50","model":"claude-test"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_read1","name":"Read","input":{"file_path":"@WORKDIR@/README.md"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_read1","content":"# scratch"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"<ox-step n=\"1\">The sync keeps only the first page it sees.</ox-step>"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_edit1","name":"Edit","input":{"file_path":"@WORKDIR@/README.md"}}]}}

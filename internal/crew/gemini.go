@@ -16,7 +16,7 @@ func (a geminiAgent) Name() string { return "gemini" }
 // (seatbelt on macOS), where it may run tools without asking. Policy keeps
 // it to the orgs whose code may go to Gemini; Execute checks that first.
 func (a geminiAgent) Start(ctx context.Context, s Spec) (*Run, error) {
-	args := []string{"-p", s.Brief.Prompt(), "-o", "stream-json", "--sandbox", "--approval-mode", "yolo"}
+	args := []string{"-p", s.prompt(), "-o", "stream-json", "--sandbox", "--approval-mode", "yolo"}
 	if a.Model != "" {
 		args = append(args, "-m", a.Model)
 	}

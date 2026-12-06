@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"0198c3a1-77aa-7bbb-8ccc-1234567890ab"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Thinking about the file."}}
+{"type":"item.completed","item":{"id":"item_1","type":"file_change","changes":[{"path":"@WORKDIR@/README.md","kind":"update"},{"path":"/etc/hosts","kind":"update"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'go test ./...'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'go test ./...'","aggregated_output":"--- FAIL: TestRoles (0.00s)\nFAIL\n","exit_code":1,"status":"failed"}}
+{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}

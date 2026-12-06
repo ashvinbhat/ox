@@ -21,6 +21,8 @@ import (
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/desktop"
 	"github.com/ashvinbhat/ox/internal/drover"
+	"github.com/ashvinbhat/ox/internal/engine"
+	"github.com/ashvinbhat/ox/internal/goals"
 )
 
 // Inputs is what Today is built from. ox serve fills it from ~/.ox and the
@@ -35,6 +37,13 @@ type Inputs struct {
 	Connections []Connection
 	Chats       []drover.Summary
 	Drover      bool // chats run here
+	// Goals are the engine's goals and their runs, and Off its off
+	// switch; Live the runs with a turn at work now. Engine says the
+	// engine runs here, so its buttons do something.
+	Goals  []goals.Goal
+	Off    goals.Off
+	Live   map[string]engine.Live
+	Engine bool
 }
 
 // Track is a workstream from tracks.yaml.
@@ -82,6 +91,12 @@ type Today struct {
 	Finished  []Run
 	Problems  []string
 	Count     int `json:"count"` // cards waiting, the Move included
+	// Off is the off switch when it's on; Engine says Stop everything
+	// works here.
+	Off    *offView `json:"off,omitempty"`
+	Engine bool     `json:"engine,omitempty"`
+	// Goals are the goals the side list shows under their tracks.
+	Goals []SideGoal `json:"goals,omitempty"`
 }
 
 // CardView is a card as the page draws it: on top in full, or a row that
@@ -110,6 +125,10 @@ type CardView struct {
 	Behind    int      `json:"behind,omitempty"`
 	TakenBack string   `json:"takenBack,omitempty"`
 	Unneeded  bool     `json:"unneeded,omitempty"`
+	// Brief is the brief a goal's Start card holds; BriefGoal the goal
+	// whose brief he can still change, before his Go.
+	Brief     string `json:"brief,omitempty"`
+	BriefGoal string `json:"briefGoal,omitempty"`
 	// Main is the row's button: answer, read it, open on GitHub.
 	Main Action `json:"main"`
 	// Chat marks a chat waiting on him, not a card: Open is its one action.
@@ -180,7 +199,7 @@ const statusMax = 90
 // come after the cards.
 func BuildToday(in Inputs, track string, now time.Time) Today {
 	names := trackNames(in.Tracks)
-	t := Today{Problems: in.Problems}
+	t := Today{Problems: in.Problems, Engine: in.Engine, Off: offOf(in.Off, now)}
 	if _, ok := names[track]; ok {
 		t.Track, t.TrackName = track, names[track]
 		for _, tr := range in.Tracks {
@@ -193,7 +212,9 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 	var views []CardView
 	for _, c := range cards.Active(in.Cards, now) {
 		if keep(c.Track) {
-			views = append(views, cardView(c, in.Cards, names, now))
+			v := cardView(c, in.Cards, names, now)
+			goalCard(&v, c.Source, in.Goals)
+			views = append(views, v)
 		}
 	}
 	tracksOf := threadTracks(in.Threads)
@@ -212,6 +233,7 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 	}
 	t.Count = len(views)
 	runs, finished := buildRuns(in, names, now)
+	t.Goals = sideGoals(in.Goals)
 	for _, r := range runs {
 		if keep(r.Track) {
 			t.Runs = append(t.Runs, r)
@@ -245,7 +267,7 @@ func threadTracks(threads []Thread) map[string]string {
 func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.Time) CardView {
 	v := CardView{ID: c.ID, Kind: string(c.Kind), Tone: tones[string(c.Kind)], Track: c.Track, TrackName: names[c.Track],
 		Question: c.Question, Pick: c.Pick, Go: c.Go, Undo: c.Undo, Note: c.Note, Where: c.Where, Text: c.Text, Hash: c.Hash,
-		Options: c.Options, Free: c.Free(), Link: web(c.Link), Open: threadURL(c.Thread), Behind: cards.WaitingBehind(all, c),
+		Options: c.Options, Free: c.Free(), Link: web(c.Link), Open: orDefault(threadURL(c.Thread), engineURL(c.Source)), Behind: cards.WaitingBehind(all, c),
 		TakenBack: c.TakenBack, Unneeded: !c.Unneeded.IsZero(), Waited: waited(now.Sub(c.Created)), Since: c.Created, Thread: c.Thread}
 	if v.TrackName == "" {
 		v.Track = ""
@@ -382,7 +404,11 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 			runs = append(runs, r)
 		}
 	}
+	mine := goalCrew(in.Goals)
 	for _, c := range in.Crew {
+		if mine[c.ID] {
+			continue // its goal's row stands for it
+		}
 		r := Run{ID: "run:" + c.ID, Title: c.Goal, Track: c.Track, TrackName: names[c.Track], At: c.Started,
 			Open: Action{Label: labelOpen, URL: runURL(c.ID)}}
 		switch c.State {
@@ -396,6 +422,8 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 			}
 		}
 	}
+	gr, gf := goalRuns(in, names, now)
+	runs, finished = append(runs, gr...), append(finished, gf...)
 	for _, p := range in.PRs {
 		if owned[p.Ref()] || !isWeb(p.URL) {
 			continue
@@ -564,8 +592,9 @@ func runURL(id string) string {
 }
 
 // pagePath is every page of ox's own a link may go to: Today, a track,
-// either at a card, the archive, levels, connections and a run's page.
-var pagePath = regexp.MustCompile(`^/((\?track=[A-Za-z0-9%._~+-]{1,120})?(#card-c[0-9]{1,9})?|archive(\?track=[A-Za-z0-9%._~+-]{1,120})?|levels|connections|runs/[A-Za-z0-9-]{1,64})$`)
+// either at a card, the archive, levels, connections, a run's page and a
+// goal's.
+var pagePath = regexp.MustCompile(`^/((\?track=[A-Za-z0-9%._~+-]{1,120})?(#card-c[0-9]{1,9})?|archive(\?track=[A-Za-z0-9%._~+-]{1,120})?|levels|connections|runs/[A-Za-z0-9-]{1,64}|goals/g[0-9]{1,9})$`)
 
 // isLink says whether a URL is one ox links to: an https page, a chat's,
 // a thread's or a run's page here, or Today, a track, the archive, levels

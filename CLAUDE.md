@@ -20,14 +20,20 @@ also read "Building ox".
     "review <PR>" → review-pr; "park this" / "I'll come back to this" → park
   - "open the PR" / "put it up" → open-pr: draft first, ready once the
     targeted tests pass locally
+  - "stop everything" → `ox goal stop-everything`: every goal's run pauses
+    at its next step and nothing new starts; only his click in ox serve
+    turns it back on
 - Starting work is a sub-thread with a brief. No `ox go`, no task to
   create first.
 - Stops: ask Ashvin only for a stop in `~/.ox/stops.md` (Send, Delete,
-  Merge, Call, Fact), in the discussion thread, and start the question with
-  its kind: "Send: post this reply in #backend?". A sub-thread puts its stop
-  first in its report; the thread that started it asks him. Everything else:
-  do it, then say what you did and how to undo it. The `ox hook ask` hook sends any other question back. A go
-  he gave covers the steps it names.
+  Merge, Call, Fact), and start the question with its kind: "Send: post
+  this reply in #backend?". A discussion thread asks him itself. A
+  sub-thread raises its stop as a card: `ox card add --kind … --question …`
+  with its pick (`--pick`), what Go does (`--go`), the undo (`--undo`) and
+  a Send's exact `--text`; its report says which card it raised ("raised
+  c42: Send …"), and his answer comes back to it. Everything else: do it,
+  then say what you did and how to undo it. The `ox hook ask` hook sends
+  any other question back. A go he gave covers the steps it names.
 - Each thread starts with `ox now --brief` (the `ox-brief` SessionStart hook,
   `ox hook session-start`):
   the thread's role, the top of what's waiting on Ashvin, PR fixes threads
@@ -48,9 +54,10 @@ also read "Building ox".
     for code. One sub-thread per piece of work, one PR per sub-thread.
   - Quick things stay in the discussion thread: a lookup, an ox command, a
     memory edit, an answer from what's known.
-  - Sub-threads report back to the thread that started them. That thread
-    puts any stop to Ashvin there, kind first, and sends his answer back
-    word for word. It never redoes a sub-thread's work: it asks for the
+  - Sub-threads report back to the thread that started them. A
+    sub-thread's stop is the card it raised, answered on Today; a stop it
+    only names in its report, that thread asks him, kind first, and sends
+    his answer back word for word. It never redoes a sub-thread's work: it asks for the
     report (head SHA, tests, DARS/Sonar) instead of re-reading diffs or
     spawning verifiers.
   - The discussion thread signs off. When a sub-thread's work is done (PR
@@ -59,7 +66,7 @@ also read "Building ox".
     archive one with an open PR, an open question or uncommitted work.
   - A sub-thread does the work and owns its PR end to end: opens it, fixes
     CI, merges on Ashvin's go. It never starts threads of its own. Every
-    turn ends with a report for its discussion thread, a stop question
+    turn ends with a report for its discussion thread, the card it raised
     first when there is one, and "For <thread>: …" for memory or skill
     changes it wants. Discussion threads write memory and skills.
 - Tracks are his workstreams, in `~/.ox/tracks.yaml`.

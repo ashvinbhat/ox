@@ -24,6 +24,14 @@ type Brief struct {
 	ReportBack []string `json:"report_back,omitempty"`
 	Repo       string   `json:"repo"`
 	BaseBranch string   `json:"base_branch,omitempty"`
+	// Steps are the run's steps in order. The agent marks each one done
+	// with an <ox-step> line, so the run's page shows where it is.
+	Steps []string `json:"steps,omitempty"`
+	// Asks lets the agent stop and ask Ashvin, with an <ox-ask> block, when
+	// a choice is his. A goal's runs may; a lone crew run works alone.
+	Asks bool `json:"asks,omitempty"`
+	// Context is what the run is part of: its goal's end state and brief.
+	Context string `json:"context,omitempty"`
 }
 
 // LoadBrief reads a brief from a JSON file.
@@ -57,11 +65,34 @@ func (b Brief) Validate() error {
 // Prompt is the brief as the agent reads it.
 func (b Brief) Prompt() string {
 	var s strings.Builder
-	s.WriteString("You're a crew member in ox, working alone from this brief. Nobody answers questions during the run.\n\n")
+	if b.Asks {
+		s.WriteString("You're a crew member in ox, working from this brief. Ashvin answers only through cards: see below.\n\n")
+	} else {
+		s.WriteString("You're a crew member in ox, working alone from this brief. Nobody answers questions during the run.\n\n")
+	}
+	if c := strings.TrimSpace(b.Context); c != "" {
+		fmt.Fprintf(&s, "Context:\n%s\n\n", c)
+	}
 	fmt.Fprintf(&s, "Goal: %s\n", b.Goal)
 	list(&s, "Done when", b.DoneWhen)
 	list(&s, "Stay inside (change files only under these paths)", b.StayInside)
 	list(&s, "Report back", b.ReportBack)
+	if len(b.Steps) > 0 {
+		s.WriteString("\nSteps, in order:\n")
+		for i, st := range b.Steps {
+			fmt.Fprintf(&s, "%d. %s\n", i+1, st)
+		}
+		s.WriteString("When you finish a step, write one line on its own: <ox-step n=\"N\">what it found or changed, in a sentence</ox-step>\n")
+	}
+	if b.Asks {
+		s.WriteString(`
+When a choice is Ashvin's (a direction, a trade-off, something only he knows), stop and ask him. End your message with this block, JSON inside, and nothing after it:
+<ox-ask>
+{"kind": "Call", "question": "the question, in a line", "pick": "what you'd pick, and why", "options": ["your pick first", "the other"]}
+</ox-ask>
+"kind" is Call for a choice, Fact for something only he knows (then leave out options). His answer comes back as your next message.
+`)
+	}
 	s.WriteString(`
 How to work:
 - Work only in the current directory, a git worktree made for this run.

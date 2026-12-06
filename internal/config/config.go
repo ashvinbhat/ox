@@ -82,6 +82,7 @@ type CrewConfig struct {
 	// means CBX1.
 	GeminiOrgs []string        `yaml:"gemini_orgs,omitempty"`
 	Claude     CrewAgentConfig `yaml:"claude,omitempty"`
+	Codex      CrewAgentConfig `yaml:"codex,omitempty"`
 	Gemini     CrewAgentConfig `yaml:"gemini,omitempty"`
 	Opencode   CrewAgentConfig `yaml:"opencode,omitempty"`
 }

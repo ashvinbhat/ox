@@ -615,8 +615,8 @@
 
 - why: no dead ends, every track on the side list opens Today on that track
   file: internal/web/side.go
-  from: "URL: trackURL(tr.Label)})"
-  to: "URL: \"\"})"
+  from: "URL: trackURL(tr.Label), Goals: byTrack[tr.Label]})"
+  to: "URL: \"\", Goals: byTrack[tr.Label]})"
 
 - why: no dead ends, every ⌘K result goes somewhere
   file: internal/web/jump.go
@@ -722,3 +722,48 @@
   file: internal/web/home.go
   from: "if !asked[t.ID] {"
   to: "if false {"
+
+- why: a goal's cards share its key, so one is open and the rest wait behind it
+  file: internal/engine/engine.go
+  from: "c.Goal, c.Track, c.Source = g.Key(), g.Track, cards.SourceEngine+g.ID"
+  to: "c.Goal, c.Track, c.Source = \"\", g.Track, cards.SourceEngine+g.ID"
+
+- why: ox never merges a PR; gh runs only pr view and pr create
+  file: internal/engine/adapters.go
+  from: "if len(args) < 2 || args[0] != \"pr\" || args[1] != \"view\" && args[1] != \"create\" || slices.Contains(args, \"--auto\") {"
+  to: "if len(args) < 0 && slices.Contains(args, \"--auto\") {"
+
+- why: while the off switch is on nothing new starts
+  file: internal/engine/engine.go
+  from: "if off || parked || (r.After && !g.Before(*r)) {"
+  to: "if r.After && !g.Before(*r) {"
+
+- why: the off switch pauses a run at its next step
+  file: internal/engine/turns.go
+  from: "if a.pause && a.why == \"\" {"
+  to: "if false {"
+
+- why: the engine restarts a quiet run twice, then raises a card
+  file: internal/engine/turns.go
+  from: "if r.Restarts < MaxRestarts {"
+  to: "if true {"
+
+- why: the fresh checker never gets the builder's notes
+  file: internal/engine/check.go
+  from: "Run: r.Title, RunBrief: r.Brief, Steps: r.Steps, Base: base}"
+  to: "Run: r.Title, RunBrief: r.Brief, Steps: append(r.Steps, r.Results...), Base: base}"
+
+- why: every run that waits on him has a card
+  file: internal/engine/engine.go
+  from: "case goals.Waiting:\n\t\t\tif e.ensureCard(g, r, byID, now) {"
+  to: "case goals.Waiting:\n\t\t\tif false {"
+
+- why: every desktop thread that waits on him has a card
+  file: internal/engine/waits.go
+  from: "if hasCard(w, all) {"
+  to: "if true {"
+
+- why: no dead ends, so a goal's page is a page ox serves
+  file: internal/web/home.go
+  from: "|goals/g[0-9]{1,9})$"
+  to: ")$"

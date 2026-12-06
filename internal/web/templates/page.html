@@ -16,6 +16,7 @@
 <script src="/static/jump.js" defer></script>
 <script src="/static/rail.js" defer></script>
 <script src="/static/cards.js" defer></script>
+<script src="/static/pages.js" defer></script>
 {{- if eq .Page "today"}}
 <script src="/static/app.js" defer></script>
 {{- if .Dock}}
@@ -36,6 +37,8 @@
 {{- else if eq .Page "levels"}}{{template "levels" .}}
 {{- else if eq .Page "connections"}}{{template "connections" .}}
 {{- else if eq .Page "run"}}{{template "run" .}}
+{{- else if eq .Page "goal"}}<div id="live" data-v="{{.Ver}}">{{template "goal" .}}</div>
+{{- else if eq .Page "goalrun"}}<div id="live" data-v="{{.Ver}}">{{template "goalrun" .}}</div>
 {{- end}}
 </main>
 </div>
@@ -54,7 +57,9 @@
 <h1>{{if $t.Track}}{{$t.TrackName}}{{else}}Today{{end}}</h1>
 <span class="sub">{{if eq $t.Count 1}}1 card{{else}}{{$t.Count}} cards{{end}} for you · {{len $t.Runs}} {{if eq (len $t.Runs) 1}}run{{else}}runs{{end}}</span>
 {{- if $t.Track}}<a class="sub all-today" href="/">All of Today</a>{{end}}
+{{- if and $t.Engine (not $t.Off)}}<button type="button" class="btn soft sm stop-all" data-engine-do="stop" data-where="today">Stop everything</button>{{end}}
 </header>
+{{- if $t.Off}}{{template "offbanner" (offIn $t.Off $t.Engine)}}{{end}}
 {{- with $t.TrackGoal}}<p class="sub track-goal">{{.}}</p>{{end}}
 {{- with $t.Move}}
 <section class="card move" id="card-{{.ID}}" data-id="{{.ID}}" aria-labelledby="move-h">
@@ -128,6 +133,9 @@
 <blockquote class="quote exact">{{$v.Text}}</blockquote>
 <p class="sub exact-note">The exact text. Go sends this, once; an edit after Go takes the Go back. <span class="mono">sha {{short $v.Hash}}</span></p>
 {{- end}}
+{{- if $v.Brief}}
+<div class="brief"><span class="eyebrow">THE BRIEF</span><div class="brief-text">{{$v.Brief}}</div></div>
+{{- end}}
 <dl class="facts">
 {{- with $v.Pick}}<dt>Drover's pick</dt><dd>{{.}}</dd>{{end}}
 {{- with $v.Go}}<dt>Go does</dt><dd>{{.}}</dd>{{end}}
@@ -145,6 +153,7 @@
 {{- range $i, $o := $v.Options}}<button type="button" class="btn sm {{if eq $i 0}}primary{{else}}soft{{end}}" data-answer="{{$o}}">{{$o}}</button>{{end}}
 {{- end}}
 {{- if $v.Edit}}<button type="button" class="btn soft sm" data-card-do="edit">Edit</button>{{end}}
+{{- with $v.BriefGoal}}<button type="button" class="btn soft sm" data-card-do="brief" data-goal="{{.}}">Change the brief</button>{{end}}
 {{- with $v.Snooze}}<button type="button" class="btn soft sm" data-card-do="snooze">{{.}}</button>{{end}}
 </div>
 </div>
@@ -278,12 +287,123 @@
 {{- with .Side.Tracks}}
 <ul>
 {{- range .}}
-<li><a class="rl{{if sideLine .URL $here}} here{{end}}" href="{{href .URL}}"{{if sideLine .URL $here}} aria-current="page"{{end}}><span class="rdot {{if .Working}}d-working{{else}}d-answered{{end}}" title="{{if .Working}}working{{else}}quiet{{end}}"></span><span class="rl-text">{{.Name}}</span>{{with .Count}}<span class="count" aria-label="{{.}} waiting on you">{{.}}</span>{{end}}</a></li>
+<li><a class="rl{{if sideLine .URL $here}} here{{end}}" href="{{href .URL}}"{{if sideLine .URL $here}} aria-current="page"{{end}}><span class="rdot {{if .Working}}d-working{{else}}d-answered{{end}}" title="{{if .Working}}working{{else}}quiet{{end}}"></span><span class="rl-text">{{.Name}}</span>{{with .Count}}<span class="count" aria-label="{{.}} waiting on you">{{.}}</span>{{end}}</a>
+{{- with .Goals}}{{template "sidegoals" (sideGoalsIn . $here)}}{{end}}</li>
 {{- end}}
 </ul>
 {{- else}}
 <p class="rail-empty">No tracks yet. Add one below.</p>
 {{- end}}
+{{- with .Side.Goals}}
+<h2 class="eyebrow side-eyebrow">GOALS</h2>
+{{template "sidegoals" (sideGoalsIn . $here)}}
+{{- end}}
+{{- end}}
+
+{{define "sidegoals" -}}
+<ul class="rl-goals">
+{{- range .Goals}}
+<li><a class="rl rl-goal{{if sideLine .URL $.Here}} here{{end}}" href="{{href .URL}}"{{if sideLine .URL $.Here}} aria-current="page"{{end}}><span class="rdot {{if .Working}}d-working{{else}}d-answered{{end}}" title="{{if .Working}}working{{else}}quiet{{end}}"></span><span class="rl-text">{{.Title}}</span></a></li>
+{{- end}}
+</ul>
+{{- end}}
+
+{{define "offbanner" -}}
+<section class="card off-banner" role="status" aria-label="The off switch is on">
+<span class="off-mark" aria-hidden="true">■</span>
+<span class="off-text"><b>Everything is stopped</b> since {{.Off.Since}}{{with .Off.By}}, {{.}}{{end}}. Runs pause at their next step and nothing new starts. Your cards stay where they are.</span>
+{{- if .Act}}<button type="button" class="btn primary sm" data-engine-do="on">Turn back on</button>{{end}}
+</section>
+{{- end}}
+
+{{define "goal" -}}
+{{- $d := .Goal -}}{{- $g := $d.G -}}
+<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a>{{if $d.TrackURL}}<span class="slash" aria-hidden="true">/</span><a href="{{href $d.TrackURL}}">{{$d.TrackName}}</a>{{end}}<span class="slash" aria-hidden="true">/</span><b>{{$g.Title}}</b></nav>
+{{- if $d.Off}}{{template "offbanner" (offIn $d.Off $d.Act)}}{{end}}
+<section class="card pad goal-head">
+<div class="goal-title"><span class="chip lavender">Goal</span><h1>{{$g.Title}}</h1><span class="sub">{{$d.Line}}</span></div>
+<dl class="facts endstate"><dt>End state</dt><dd>{{$g.EndState}}</dd><dt>Done when</dt><dd>{{$g.DoneWhen}}</dd>{{with $g.Repo}}<dt>Repo</dt><dd class="mono">{{.}}</dd>{{end}}</dl>
+<details class="fold" id="goal-brief"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>The brief{{with $d.Approved}} · {{.}}{{else}} · waiting on your Go{{end}}</span></summary><div class="fold-body brief-text">{{$g.Brief}}</div></details>
+</section>
+<section class="sec" aria-labelledby="goal-card-h">
+<h2 id="goal-card-h" class="eyebrow">ITS ONE OPEN CARD</h2>
+{{- with $d.Card}}
+<a class="card goal-card" href="{{href $d.CardURL}}"><span class="chip {{.Tone}}">{{.Kind}}</span><b>{{.Question}}</b>{{if $d.Behind}}<span class="sub goal-behind">{{$d.Behind}} more {{if eq $d.Behind 1}}waits{{else}}wait{{end}} behind it</span>{{end}}</a>
+{{- else}}
+<p class="card quiet-note">Nothing waits on you here.</p>
+{{- end}}
+</section>
+<section class="sec" aria-labelledby="goal-runs-h">
+<h2 id="goal-runs-h" class="eyebrow">RUNS</h2>
+<div class="card rows">
+{{- range $d.Runs}}
+<a class="grow" href="{{href .URL}}"><span class="mark m-{{.Mark}}" aria-hidden="true">{{if eq .Mark "done"}}✓{{else if eq .Mark "stopped"}}✕{{end}}</span><b class="grow-title">{{.Title}}</b><span class="sub">{{.Who}}</span><span class="sub grow-state">{{.State}}</span></a>
+{{- end}}
+{{- range $d.Threads}}
+<a class="grow" href="{{href .Open.URL}}"><span class="mark m-next" aria-hidden="true"></span><b class="grow-title">{{.Title}}</b><span class="sub">desktop thread</span><span class="sub grow-state">{{.State}}</span></a>
+{{- end}}
+</div>
+</section>
+{{- if and $d.Act $d.Open}}
+<div class="actions goal-actions">
+<details class="inline-form" id="add-run"><summary class="btn soft sm">Add a run</summary>
+<form class="pform" data-post="/goals/{{$g.ID}}/runs" autocomplete="off">
+<label for="ar-title">What it does</label><input id="ar-title" name="title" type="text" maxlength="200" required placeholder="Frontend: show each page's role">
+<label for="ar-steps">Steps <span class="sub">(one a line, optional)</span></label><textarea id="ar-steps" name="steps" rows="3"></textarea>
+<label for="ar-agent">Agent</label><select id="ar-agent" name="agent">{{range $d.Agents}}<option value="{{.}}"{{if eq . $g.Agent}} selected{{end}}>{{if eq . "codex"}}Codex{{else}}Claude{{end}}</option>{{end}}</select>
+<label class="check"><input type="checkbox" name="after"> Start once the runs before it are done</label>
+<p class="say-error" role="alert" hidden></p>
+<div class="actions"><button type="submit" class="btn primary sm">Add the run</button></div>
+<p class="sub">It starts on your Go on its Start card.</p>
+</form>
+</details>
+{{- if eq $g.State "parked"}}<button type="button" class="btn soft sm" data-goal-do="unpark" data-goal="{{$g.ID}}">Carry on</button>{{else}}<button type="button" class="btn soft sm" data-goal-do="park" data-goal="{{$g.ID}}">Park the goal</button>{{end}}
+<details class="inline-form confirm"><summary class="btn soft sm">Stop it</summary><div class="confirm-body"><p>Stop the goal? Its runs end, its cards are withdrawn and nothing merges.</p><button type="button" class="btn primary sm" data-goal-do="stop" data-goal="{{$g.ID}}">Stop the goal</button></div></details>
+{{- if not $d.Off}}<button type="button" class="btn soft sm stop-all" data-engine-do="stop" data-where="goal">Stop everything</button>{{end}}
+</div>
+{{- else}}
+<div class="actions"><a class="btn soft sm" href="/">Back to Today</a></div>
+{{- end}}
+{{- end}}
+
+{{define "goalrun" -}}
+{{- $d := .GoalRun -}}{{- $r := $d.R -}}
+<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a>{{if $d.TrackURL}}<span class="slash" aria-hidden="true">/</span><a href="{{href $d.TrackURL}}">{{$d.TrackName}}</a>{{end}}<span class="slash" aria-hidden="true">/</span><a href="{{href $d.GoalURL}}">{{$d.G.Title}}</a><span class="slash" aria-hidden="true">/</span><b>{{$r.Title}}</b></nav>
+{{- if $d.Off}}{{template "offbanner" (offIn $d.Off $d.Act)}}{{end}}
+<section class="card pad run-head">
+<div class="goal-title"><h1>{{$r.Title}}</h1><span class="chip grey">{{$d.Who}} · {{$d.Repo}}</span>
+{{- if $d.Fly}}
+<div class="pilot" role="group" aria-label="Who has the controls">{{if eq $r.Mode "fly"}}<button type="button" class="btn sm" data-run-do="autopilot" data-run="{{$r.ID}}">Autopilot</button><span class="btn sm on" aria-current="true">You fly</span>{{else}}<span class="btn sm on" aria-current="true">Autopilot</span><button type="button" class="btn sm" data-run-do="fly" data-run="{{$r.ID}}">You fly</button>{{end}}</div>
+{{- end}}
+</div>
+<p class="run-what"><b>This run:</b> {{if $r.Brief}}{{$r.Brief}}{{else}}{{$r.Title}}{{end}} <span class="sub">Run {{$r.N}} of {{$d.Of}} in the goal “{{$d.G.Title}}”.</span></p>
+{{- if $d.ChatURL}}<p class="fly-here"><span class="chip lavender">You fly</span> You have the controls. <a href="{{href $d.ChatURL}}">Open its chat</a></p>{{end}}
+{{- with $d.Card}}<a class="goal-card waits" href="{{href $d.CardURL}}"><span class="chip {{.Tone}}">{{.Kind}}</span><b>{{.Question}}</b><span class="sub goal-behind">Answer it on Today</span></a>{{end}}
+<ol class="steps">
+{{- range $d.Steps}}
+<li class="step s-{{.Mark}}"><span class="mark m-{{.Mark}}" aria-hidden="true">{{if eq .Mark "done"}}✓{{else if eq .Mark "stopped"}}✕{{end}}</span><span class="step-text">{{if eq .Mark "now"}}<b>{{.Text}}</b>{{else}}{{.Text}}{{end}}</span><span class="sub step-when">{{.When}}</span>{{if or .Note .Link}}<span></span><span class="sub step-note">{{.Note}}{{with .Link}} <a href="{{href .}}" target="_blank" rel="noopener noreferrer">The PR ↗<span class="sr"> (opens in a new tab)</span></a>{{end}}</span>{{end}}</li>
+{{- end}}
+</ol>
+{{- if and $d.Act $d.Open (ne $r.State "flying")}}
+<div class="actions">
+<details class="inline-form" id="msg-run"><summary class="btn soft sm">Message it</summary>
+<form class="pform" data-post="/runs/{{$r.ID}}/message" autocomplete="off"><label for="mr-text" class="sr">Your message</label><textarea id="mr-text" name="text" rows="3" maxlength="4000" required placeholder="Try the other way first"></textarea><p class="say-error" role="alert" hidden></p><div class="actions"><button type="submit" class="btn primary sm">Send</button></div></form>
+</details>
+<details class="inline-form confirm"><summary class="btn soft sm">Stop it</summary><div class="confirm-body"><p>Stop this run? Its agent ends, its card goes, and nothing merges. Its worktree stays.</p><button type="button" class="btn primary sm" data-run-do="stop" data-run="{{$r.ID}}">Stop the run</button></div></details>
+{{- if not $d.Off}}<button type="button" class="btn soft sm stop-all" data-engine-do="stop" data-where="run">Stop everything</button>{{end}}
+</div>
+{{- else if not $d.Open}}
+<div class="actions"><a class="btn soft sm" href="{{href $d.GoalURL}}">Back to its goal</a></div>
+{{- end}}
+<details class="fold" id="run-log"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>{{$d.LogLine}}</span></summary><div class="fold-body">{{range $d.Log}}<span>{{.}}</span>{{else}}<span class="sub">Nothing yet.</span>{{end}}</div></details>
+<details class="fold" id="run-touched"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>{{$d.Touched.Line}}</span></summary><div class="fold-body">
+{{- with $d.Touched.Outside}}<b class="outside">Outside its worktree</b>{{range .}}<span class="mono">{{.}}</span>{{end}}{{end}}
+{{- with $d.Touched.Files}}<b>Files</b>{{range .}}<span class="mono">{{.}}</span>{{end}}{{end}}
+{{- with $d.Touched.Commands}}<b>Commands</b>{{range .}}<span class="mono">{{.}}</span>{{end}}{{end}}
+{{- if not (or $d.Touched.Files $d.Touched.Commands $d.Touched.Outside)}}<span class="sub">Nothing yet.</span>{{end}}
+</div></details>
+</section>
+{{- if $d.Fly}}<p class="card fly-about"><b>You fly</b> opens this run's own chat. You steer it directly, and Drover and the engine leave it alone until you switch back to Autopilot.</p>{{end}}
 {{- end}}
 
 {{define "jump" -}}

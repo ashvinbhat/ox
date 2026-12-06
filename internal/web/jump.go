@@ -59,7 +59,22 @@ func jumps(t Today, in Inputs, chats []drover.Meta) []Jump {
 		}
 		out = append(out, Jump{Kind: "Chat", Tone: toneLavender, Title: th.Title, Where: stateWords(th.State), Go: Action{Label: labelOpen, URL: u}, At: th.LastActive, what: jumpChat})
 	}
+	mine := goalCrew(in.Goals)
+	for _, g := range in.Goals {
+		state, _ := goalState(g, in.Off.On, in.Live)
+		if u := goalURL(g.ID); u != "" {
+			out = append(out, Jump{Kind: "Goal", Tone: toneLavender, Title: g.Title, Where: state, Go: Action{Label: labelOpen, URL: u}, At: g.Updated, what: jumpOther})
+		}
+		for _, r := range g.Runs {
+			if u := runURL(r.ID); u != "" {
+				out = append(out, Jump{Kind: "Run", Tone: toneSky, Title: r.Title, Where: g.Title + ": " + runLine(r, in.Off.On), Go: Action{Label: labelOpen, URL: u}, At: r.Created, what: jumpOther})
+			}
+		}
+	}
 	for _, c := range in.Crew {
+		if mine[c.ID] {
+			continue // listed as its goal's run
+		}
 		if u := runURL(c.ID); u != "" {
 			out = append(out, Jump{Kind: "Run", Tone: toneSky, Title: c.Goal, Where: c.Agent + " run, " + c.State, Go: Action{Label: labelOpen, URL: u}, At: c.Started, what: jumpOther})
 		}

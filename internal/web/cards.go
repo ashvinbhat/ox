@@ -123,6 +123,8 @@ func sentTo(c cards.Card) string {
 		return "It went to the Drover chat that asked."
 	case strings.HasPrefix(c.Source, cards.SourceAsk) && c.Kind == cards.Start:
 		return "Drover is on it."
+	case strings.HasPrefix(c.Source, cards.SourceEngine):
+		return "ox carries it on."
 	}
 	return ""
 }
@@ -185,6 +187,11 @@ func (s *Server) send(c cards.Card, now time.Time) error {
 		}
 		_, err := s.Chats.Say(reply, "")
 		return later(err)
+	case strings.HasPrefix(c.Source, cards.SourceEngine):
+		if s.Engine == nil {
+			return errLater // the engine picks it up when it runs
+		}
+		return s.Engine.Answered(c)
 	}
 	return nil // asked from a terminal: whoever asked reads it with ox card show
 }
@@ -263,6 +270,13 @@ func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		context = cardContext(c)
+	}
+	if stopWords(in.Text) && s.Engine != nil {
+		if err := s.Engine.StopEverything("drover"); err != nil {
+			http.Error(w, "Couldn't stop everything: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		context = strings.TrimSpace(stopContext + "\n\n" + context)
 	}
 	meta, err := s.Chats.Say(in.Text, context)
 	if errors.Is(err, drover.ErrBusy) {

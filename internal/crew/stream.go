@@ -145,14 +145,27 @@ func approvalReason(msg string) string {
 	return firstLine(msg)
 }
 
-// say is a message from the agent; the last one is its final message.
+// stepMark is the line an agent writes when it finishes a step of its
+// brief: <ox-step n="2">what it found</ox-step>.
+var stepMark = regexp.MustCompile(`<ox-step(?:\s+n="?(\d{1,3})"?)?\s*>([^<]*)</ox-step>`)
+
+// say is a message from the agent; the last one is its final message. Each
+// step it marks done is a step event of its own, after the note.
 func (t *tracker) say(raw []byte, text string) []Event {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil
 	}
 	t.out.final = text
-	return []Event{t.event(raw, KindNote, text)}
+	evs := []Event{t.event(raw, KindNote, text)}
+	for _, m := range stepMark.FindAllStringSubmatch(text, -1) {
+		n := m[1]
+		if n == "" {
+			n = "0"
+		}
+		evs = append(evs, t.event(raw, KindStep, n+": "+clip(strings.Join(strings.Fields(m[2]), " "), 300)))
+	}
+	return evs
 }
 
 // end is the stream's own last line.

@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","cwd":"@WORKDIR@","session_id":"8e2f3a4b-5c6d-4e7f-8a81-223344556677","model":"claude-test"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_diff1","name":"Bash","input":{"command":"git diff 0f3a9c1..HEAD"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_diff1","content":"+added by the crew"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_test1","name":"Bash","input":{"command":"go test ./..."}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_test1","content":"--- FAIL: TestRoles (0.00s)\n    roles_test.go:12: the second page lost its role\nFAIL\tscratch\t0.01s","is_error":true}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"<ox-report>{\"status\": \"failed\", \"summary\": \"TestRoles fails: the second page loses its role.\", \"unsure\": []}</ox-report>"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"<ox-report>{\"status\": \"failed\", \"summary\": \"TestRoles fails: the second page loses its role.\", \"unsure\": []}</ox-report>","session_id":"8e2f3a4b-5c6d-4e7f-8a81-223344556677","num_turns":3,"duration_ms":2000}

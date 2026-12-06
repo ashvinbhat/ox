@@ -134,6 +134,14 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 	now := s.Now()
 	sh := s.cached(now)
 	id := r.PathValue("id")
+	for _, g := range sh.in.Goals {
+		for _, run := range g.Runs {
+			if run.ID == id {
+				s.goalRunPage(w, r, sh, g, run)
+				return
+			}
+		}
+	}
 	for _, c := range sh.in.Crew {
 		if c.ID != id {
 			continue

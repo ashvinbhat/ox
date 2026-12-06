@@ -32,6 +32,9 @@
 </span>
 </header>
 <main class="card chat" id="chat">
+{{- with .RunURL}}
+<section class="about fly-note" aria-label="The run you fly"><span class="chip lavender">You fly</span><span class="about-text">This chat steers a run in its own worktree. Drover and the engine leave the run alone until you hand it back.</span><a class="btn soft sm" href="{{href .}}">Hand it back on its page</a></section>
+{{- end}}
 {{- with .Ask}}
 <section class="about" aria-label="The ask this chat is about">
 <span class="chip {{$.AskTone}}">{{.Kind}}</span><span class="about-text">{{.Text}}</span>{{with .Where}}<span class="where">{{.}}</span>{{end}}
@@ -50,7 +53,11 @@
 {{- end}}
 {{- range .Blocks}}{{template "block" .}}{{end}}
 </div>
+{{- if .RunURL}}
+<p class="hello when-empty">Tell the run what to do. It works in its own worktree, on its own session, and asks here before anything your settings don't allow.</p>
+{{- else}}
 <p class="hello when-empty">Ask Drover anything. It works in the ox checkout with your settings, memory and skills, and asks here before anything your settings don't allow.</p>
+{{- end}}
 <div class="closed when-closed"><span>This chat is closed.</span><button type="button" class="btn soft sm" data-action="reopen">Reopen</button><a class="btn soft sm" href="/">Back to Today</a></div>
 {{- with .Thread}}
 <p class="held" id="held"{{if not .Queued}} hidden{{end}}><span>Your reply goes when it finishes: <q id="held-text">{{.Queued}}</q></span><button type="button" class="btn soft sm" data-action="unqueue">Take it back</button></p>

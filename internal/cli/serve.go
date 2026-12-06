@@ -7,15 +7,19 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/config"
 	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/desktop"
 	"github.com/ashvinbhat/ox/internal/drover"
+	"github.com/ashvinbhat/ox/internal/engine"
+	"github.com/ashvinbhat/ox/internal/goals"
 	"github.com/ashvinbhat/ox/internal/jobs"
 	"github.com/ashvinbhat/ox/internal/livepath"
 	"github.com/ashvinbhat/ox/internal/park"
@@ -29,6 +33,10 @@ const AddrEnv = "OX_ADDR"
 // DroverDirEnv names the folder Drover chats work in; the folder ox serve
 // starts in by default.
 const DroverDirEnv = "OX_DROVER_DIR"
+
+// QuietEnv changes how long a goal's run may go quiet before the engine
+// restarts it (20 minutes); live checks shorten it.
+const QuietEnv = "OX_ENGINE_QUIET"
 
 var serveAllowRemote bool
 
@@ -49,6 +57,15 @@ The side list filters Today by track, with each track's count and a dot
 while work runs in it; + New track appends one to tracks.yaml, keeping the
 file as it was. Archive lists answered and withdrawn cards; Connections,
 ox's background jobs. ⌘K jumps to a card, a chat, a run or a track.
+
+Goals (` + "`ox goal`" + `) run here: each starts as a Start card holding its brief,
+and his Go starts its first run. The engine moves runs along in their own
+worktrees, restarts a quiet one twice before it asks, raises a card for
+every wait (a desktop thread waiting on him included), runs a fresh check
+before a run closes, and ends at a PR and a Merge card that opens GitHub:
+ox never merges. A goal's page is /goals/<id>, a run's /runs/<id>. Stop
+everything, on Today or those pages, pauses every run at its next step and
+starts nothing; only his click turns it back on.
 
 A desktop thread opens at /thread/<id> as a chat, its card pinned on top.
 Replying forks the thread's Claude session into a Drover chat (claude
@@ -86,7 +103,13 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if home, err := livepath.Home(); err == nil {
 		_ = os.Setenv("PATH", toolPath(os.Getenv("PATH"), home))
 	}
-	srv := web.New(func(now time.Time) web.Inputs { return todayInputs(cfg.Home, desktop.DefaultDir(), now) })
+	var waits atomic.Pointer[[]engine.ThreadWait]
+	srv := web.New(func(now time.Time) web.Inputs {
+		in := todayInputs(cfg.Home, desktop.DefaultDir(), now)
+		w := threadWaits(in, forkedThreads(cfg.Home))
+		waits.Store(&w)
+		return in
+	})
 	srv.AllowRemote = serveAllowRemote
 	srv.OxHome = cfg.Home
 	srv.Refresh = func(now time.Time) { refreshPRsIfDue(cfg.Home, now) }
@@ -99,10 +122,72 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	eng, err := goalEngine(ctx, cfg, chats, func() []engine.ThreadWait {
+		if w := waits.Load(); w != nil {
+			return *w
+		}
+		return nil
+	}, srv.Changed)
+	if err != nil {
+		return err
+	}
+	srv.Engine = eng
+	go eng.Run()
 	go sweepChats(ctx, chats)
 	defer chats.Shutdown(5 * time.Second)
 	fmt.Fprintf(cmd.OutOrStdout(), "ox home: http://%s (Ctrl-C stops it)\nDrover works in %s\n", ln.Addr(), dir)
 	return srv.Serve(ctx, ln)
+}
+
+// goalEngine is the engine ox serve runs goals with: crew runs on Claude or
+// Codex (Codex only on his ChatGPT sign-in), PRs through gh (it can't
+// merge), goals' tasks in yoke, You fly in a Drover chat, and the desktop
+// threads waiting on him.
+func goalEngine(ctx context.Context, cfg *config.Config, chats *drover.Manager, threads func() []engine.ThreadWait, changed func()) (*engine.Engine, error) {
+	secrets, err := crew.ReadSecrets(filepath.Join(cfg.Home, "secrets.env"))
+	if err != nil {
+		return nil, err
+	}
+	var quiet time.Duration
+	if q := os.Getenv(QuietEnv); q != "" {
+		if quiet, err = time.ParseDuration(q); err != nil || quiet < 10*time.Second {
+			return nil, fmt.Errorf("%s=%q: give a duration of 10s or more, like 90s", QuietEnv, q)
+		}
+	}
+	return engine.New(ctx, engine.Config{
+		Quiet:    quiet,
+		Home:     cfg.Home,
+		Agent:    func(name string) (crew.Agent, error) { return crew.FromConfig(name, cfg.Crew, secrets) },
+		Policy:   crew.PolicyFrom(cfg.Crew),
+		Publish:  engine.GH{},
+		Tasks:    engine.Yoke{},
+		Fly:      flyer{chats},
+		Threads:  threads,
+		OnChange: changed,
+	}), nil
+}
+
+// flyer opens his chat with a run as a Drover chat in its worktree.
+type flyer struct{ m *drover.Manager }
+
+func (f flyer) Fly(r engine.FlyRun) (string, error) {
+	meta, err := f.m.Fly(drover.FlyRef{Run: r.ID, Title: r.Title, Dir: r.Dir, Session: r.Session, Brief: r.Brief})
+	return meta.ID, err
+}
+
+func (f flyer) Land(chat string) (string, error) { return f.m.Land(chat) }
+
+// threadWaits are the desktop threads waiting on him, for the engine's
+// "every wait has a card": not one he dropped (Today leaves those out) or
+// continued in ox, whose Drover chat stands for it.
+func threadWaits(in web.Inputs, forked map[string]bool) []engine.ThreadWait {
+	var out []engine.ThreadWait
+	for _, t := range in.Threads {
+		if t.State == desktop.StateNeedsYou && !forked[t.ID] {
+			out = append(out, engine.ThreadWait{ID: t.ID, Title: t.Title, Track: t.Track, Since: t.LastActive})
+		}
+	}
+	return out
 }
 
 // droverChats is the chat manager ox serve runs: claude on PATH with the
@@ -196,6 +281,9 @@ func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 		in.Threads = append(in.Threads, wt)
 	}
 	in.Crew = crewRuns(oxHome, ts)
+	if f, err := goals.Load(oxHome); err == nil {
+		in.Goals, in.Off = f.Goals, f.Off
+	}
 	return in
 }
 
