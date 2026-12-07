@@ -193,10 +193,12 @@ type CardView struct {
 	Chat bool `json:"chat,omitempty"`
 	// Waited is the age in words. It's left out of the page's version, so
 	// a minute passing doesn't push a refresh.
-	Waited string    `json:"-"`
-	Since  time.Time `json:"-"`
-	Thread string    `json:"-"`
-	goal   string
+	Waited string `json:"-"`
+	// FromChat is the track's chat that raised it: "the Onboarding chat".
+	FromChat string    `json:"fromChat,omitempty"`
+	Since    time.Time `json:"-"`
+	Thread   string    `json:"-"`
+	goal     string
 }
 
 // Fact is one line of what a card says it does.
@@ -360,6 +362,9 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 	}
 	if chat, ok := strings.CutPrefix(c.Source, cards.SourceDrover); ok {
 		v.Open = orDefault(v.Open, "/chats/"+chat)
+		if c.Track != "" && strings.HasSuffix(c.Where, " chat") {
+			v.FromChat = c.Where // a track's chat raised it
+		}
 		if c.Label == drover.PlanLabel {
 			v.PlanChat = chat
 		}
@@ -539,6 +544,15 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 		if c.Thread != "" || c.Main {
 			continue
 		}
+		if tr := c.OnTrack(); tr != "" {
+			// A track's chat is docked on its page: it shows here only
+			// while it works, so its track's line has a working dot.
+			if names[tr] != "" && (c.State == drover.StateWorking || c.State == drover.StatePermit) {
+				runs = append(runs, Run{ID: chatPrefix + c.ID, Title: "The " + names[tr] + " chat", Track: tr, TrackName: names[tr], At: c.Updated,
+					Open: Action{Label: labelOpen, URL: trackURL(tr)}, State: "working", Dot: dotWorking})
+			}
+			continue
+		}
 		r := Run{ID: chatPrefix + c.ID, Title: c.Title, At: c.Updated, Open: openChat(c.Meta)}
 		switch {
 		case c.State == drover.StateWorking || c.Queued != "":
@@ -654,7 +668,7 @@ const (
 const chatPrefix = "chat:"
 
 // chatPath is a Drover chat's page on this server.
-var chatPath = regexp.MustCompile(`^/chats/[a-z0-9-]{1,64}$`)
+var chatPath = regexp.MustCompile(`^/chats/[a-z0-9-]{1,64}(/past/[0-9]{8}-[0-9]{6})?$`)
 
 // openChat opens a chat's page, or the thread's page for a chat that
 // continues one.

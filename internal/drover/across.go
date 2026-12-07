@@ -82,7 +82,9 @@ type askTrackIn struct {
 	Question string `json:"question" jsonschema:"the question, in a sentence or two"`
 }
 
-func handTool(ask bool) string {
+// HandTool names a message Drover sent a track's chat, and its lines:
+// "ask" for a question, "hand" for a hand-over.
+func HandTool(ask bool) string {
 	if ask {
 		return "ask"
 	}
@@ -132,12 +134,12 @@ func (m *Manager) handOver(ctx context.Context, chat Meta, tr TrackInfo, text st
 	if target.ID == chat.ID {
 		return "", errors.New("that's this chat")
 	}
-	m.log(chat.ID, Event{Kind: KindHand, ID: target.ID, Track: tr.Label, Text: tr.Name, Tool: handTool(ask), Context: text})
+	m.log(chat.ID, Event{Kind: KindHand, ID: target.ID, Track: tr.Label, Text: tr.Name, Tool: HandTool(ask), Context: text})
 	h := Handoff{ID: randHex(6), Drover: chat.ID, Ask: ask}
 	heard := m.waitHeard(h.ID)
 	defer m.heardDone(h.ID, "", "")
 	deadline := time.Now().Add(handWait)
-	you := Event{Text: text, Context: handFrame(tr.Name, ask), From: FromDrover, Tool: handTool(ask)}
+	you := Event{Text: text, Context: handFrame(tr.Name, ask), From: FromDrover, Tool: HandTool(ask)}
 	for {
 		ch, cancel := m.Subscribe(target.ID)
 		_, err = m.sendAs(target.ID, you, func(ev Event) error {
@@ -158,12 +160,12 @@ func (m *Manager) handOver(ctx context.Context, chat Meta, tr TrackInfo, text st
 		}
 		cancel()
 		if time.Now().After(deadline) {
-			m.log(chat.ID, Event{Kind: KindHeard, ID: target.ID, Track: tr.Label, Text: "The " + tr.Name + " chat stayed busy, so nothing went over.", Tool: handTool(ask)})
+			m.log(chat.ID, Event{Kind: KindHeard, ID: target.ID, Track: tr.Label, Text: "The " + tr.Name + " chat stayed busy, so nothing went over.", Tool: HandTool(ask)})
 			return "", fmt.Errorf("the %s chat is still busy with its last message: try again in a few minutes, or tell him", tr.Name)
 		}
 	}
 	if err != nil {
-		m.log(chat.ID, Event{Kind: KindHeard, ID: target.ID, Track: tr.Label, Text: "Nothing went over: " + err.Error(), Tool: handTool(ask)})
+		m.log(chat.ID, Event{Kind: KindHeard, ID: target.ID, Track: tr.Label, Text: "Nothing went over: " + err.Error(), Tool: HandTool(ask)})
 		return "", err
 	}
 	left := time.Until(deadline)

@@ -49,6 +49,13 @@ func newChatServer(t *testing.T, in Inputs, setup ...func(*Server)) *chatServer 
 		Env:       append(os.Environ(), "FAKE_OUT="+t.TempDir(), "FAKE_HELLO="+hello),
 		PermitURL: url + "/drover/mcp",
 		OnChange:  s.Changed,
+		Tracks: func() []drover.TrackInfo {
+			var out []drover.TrackInfo
+			for _, t := range in.Tracks {
+				out = append(out, drover.TrackInfo{Label: t.Label, Name: t.Name, Goal: t.Goal})
+			}
+			return out
+		},
 	})
 	for _, f := range setup {
 		f(s)

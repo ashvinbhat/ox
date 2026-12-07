@@ -25,9 +25,10 @@
 <div class="page chat-shell">
 <header class="top">
 <button type="button" class="rail-show" data-rail="show" aria-controls="rail" aria-expanded="false" title="Show the list (⌘\)">{{template "mark"}}<span class="sr">Show the list</span></button>
-<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a><span class="slash" aria-hidden="true">/</span><b id="chat-title">{{if .Title}}{{.Title}}{{else}}New chat{{end}}</b></nav>
-<span class="chip grey">chat</span>
+<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a><span class="slash" aria-hidden="true">/</span>{{if .TrackName}}<a href="{{href (print "/?track=" .Track)}}">{{.TrackName}}</a><span class="slash" aria-hidden="true">/</span>{{end}}<b id="chat-title">{{if .TrackName}}This track's chat{{else if .Title}}{{.Title}}{{else}}New chat{{end}}</b></nav>
+<span class="chip grey">{{if .TrackName}}tells Drover a line after each turn{{else}}chat{{end}}</span>
 <span class="head-actions">
+{{- if .Fresh}}<button type="button" class="btn soft sm when-open" data-action="fresh"{{if not .CanFresh}} hidden{{end}} title="Start a new session from what carries over. This one goes to Archive.">New chat</button>{{end}}
 <button type="button" class="btn soft sm when-open when-chat" data-action="close">Close chat</button>
 </span>
 </header>
@@ -96,10 +97,57 @@
 </html>
 {{- end}}
 
+{{define "past" -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ox-token" content="{{.Token}}">
+<title>{{.Title}} · ox</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/chat.css">
+<script src="/static/railpref.js"></script>
+<script src="/static/jump.js" defer></script>
+<script src="/static/rail.js" defer></script>
+<script src="/static/cards.js" defer></script>
+</head>
+<body class="chat-page past-page">
+<div class="shell">
+{{template "side" .Side}}
+<div class="scrim" data-rail="close" hidden></div>
+<div class="page chat-shell">
+<header class="top">
+<button type="button" class="rail-show" data-rail="show" aria-controls="rail" aria-expanded="false" title="Show the list (⌘\)">{{template "mark"}}<span class="sr">Show the list</span></button>
+<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a><span class="slash" aria-hidden="true">/</span><a href="/archive">Archive</a><span class="slash" aria-hidden="true">/</span><b>{{.Title}}</b></nav>
+<span class="chip grey">past session</span>
+</header>
+<main class="card chat" id="chat">
+<section class="about" aria-label="This session"><span class="chip grey">Read-only</span><span class="about-text">{{.Why}} This is the session before.</span><a class="btn soft sm" href="{{href .Back}}">Back to the chat</a></section>
+<div id="thread" class="thread">
+{{- range .Blocks}}{{template "block" .}}{{end}}
+</div>
+</main>
+</div>
+</div>
+{{template "toast"}}
+{{template "jump"}}
+</body>
+</html>
+{{- end}}
+
 {{define "mark"}}<svg class="a1" viewBox="0 0 120 120" aria-hidden="true"><rect width="120" height="120" rx="30" fill="#232e6b"/><path d="M30 34 Q60 72 90 34" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round"/><circle cx="60" cy="78" r="18" fill="none" stroke="#fff" stroke-width="11"/><path d="M60 16 Q61.92 26.08 72 28 Q61.92 29.92 60 40 Q58.08 29.92 48 28 Q58.08 26.08 60 16 Z" fill="#ffc27a"/></svg>{{end}}
 
 {{define "block" -}}
-{{if .You -}}
+{{if .Fresh -}}
+<p class="fresh-line" id="{{.ID}}"><span>{{.Fresh.Text}}</span>{{with .Fresh.URL}}<span class="sub"> · <a href="{{href .}}">the chat before is in Archive</a></span>{{end}}</p>
+{{- else if and .You .You.Drover -}}
+<div class="msg from-drover" id="{{.ID}}"><span class="chip grey">{{if eq .You.Drover "asked"}}Drover asked{{else}}Drover handed this over{{end}}</span><p class="bubble">{{.You.Text}}</p><span class="sub">Drover's words, not Ashvin's. His answer is his click on a card.</span></div>
+{{- else if .You -}}
 <div class="msg you" id="{{.ID}}">{{with .You.Ask}}<span class="you-about">About: {{.}}</span>{{end}}<p class="bubble">{{.You.Text}}</p>{{if .You.Steer}}<span class="steer-note{{if .You.Read}} read{{end}}">{{if .You.Read}}Drover read this before its next step{{else}}Drover reads this before its next step{{end}}</span>{{end}}</div>
 {{- else -}}
 <div class="msg drover" id="{{.ID}}"><span class="avatar" aria-label="Drover">{{template "mark"}}</span><div class="turn">
@@ -113,6 +161,10 @@
 {{if .Card}}{{template "card" .Card}}
 {{- else if .Act}}<p class="act{{if .Act.Undone}} undone{{end}}"><span class="tick" aria-hidden="true">✓</span><span class="act-line">{{.Act.Line}}</span>{{if .Act.Undone}}<span class="act-state">undone</span>{{else if .Act.ID}}<button type="button" class="btn soft sm" data-undo="{{.Act.ID}}">Undo</button>{{end}}</p>
 {{- else if .CardID}}{{with .Raised}}{{template "raised" .}}{{end}}
+{{- else if .Hand}}{{with .Hand}}
+{{- if .Ask}}<details class="tools hand" data-key="ask-{{.Track}}-{{.Text}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">Asked <a href="{{href .URL}}">the {{.Name}} chat</a></span>{{if not .Line}}<span class="spin" aria-label="waiting for its answer"></span>{{end}}</summary><p class="hand-q">{{.Text}}</p>{{with .Answer}}<div class="md hand-a">{{md .}}</div>{{else}}{{with .Line}}<p class="sub">{{.}}</p>{{end}}{{end}}</details>
+{{- else}}<div class="hand"><p class="hand-to">→ Handed to <a href="{{href .URL}}">the {{.Name}} chat</a>{{if not .Line}} <span class="spin" aria-label="it's working"></span>{{end}}</p>{{with .Line}}<p class="hand-line">{{.}}</p>{{end}}</div>
+{{- end}}{{end}}
 {{- else if .Tools}}
 <details class="tools" data-key="{{(index .Tools.Calls 0).Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Tools.Summary}}{{with .Tools.Yours}} · <b class="yours">{{.}}</b>{{end}}</span>{{if .Tools.Running}}<span class="spin" aria-label="running"></span>{{end}}</summary>
 <ul class="calls">

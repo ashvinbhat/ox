@@ -225,9 +225,16 @@ func TestAskTrackGetsTheAnswer(t *testing.T) {
 		t.Fatal("no Onboarding chat")
 	}
 	ev := tr.waitFor(ob.ID, func(ev Event) bool { return ev.Kind == KindYou })
-	if ev.From != FromDrover || ev.Tool != handTool(true) {
+	if ev.From != FromDrover || ev.Tool != HandTool(true) {
 		t.Errorf("asked = %+v", ev)
 	}
+}
+
+// dayStart830 is the start of his hours: 8:30 in India.
+func dayStart830(now time.Time) time.Time {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	l := now.In(ist)
+	return time.Date(l.Year(), l.Month(), l.Day(), 8, 30, 0, 0, ist)
 }
 
 // clock is a time the test moves.
@@ -256,7 +263,7 @@ func TestFreshStartCarriesTheNote(t *testing.T) {
 	clk := &clock{t: time.Date(2026, 12, 7, 7, 0, 0, 0, ist)}
 	tr := newToolRig(t, withTracks, func(c *Config) {
 		c.Now = clk.now
-		c.DayStart = DefaultDayStart
+		c.DayStart = dayStart830
 	})
 	chat := tr.trackChat("onboarding")
 	before, _ := tr.store.Get(chat)

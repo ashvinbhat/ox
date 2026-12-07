@@ -161,7 +161,8 @@
   async function reloadDock() {
     const dc = document.getElementById('dock-cards');
     if (!dc) return;
-    const res = await fetch('/dock', { cache: 'no-store' });
+    const track = document.getElementById('dock').dataset.track || '';
+    const res = await fetch('/dock' + (track ? '?track=' + encodeURIComponent(track) : ''), { cache: 'no-store' });
     if (!res.ok) return;
     const open = new Set(Array.from(dc.querySelectorAll('.dcard details[open]')).map((d) => d.closest('.dcard').dataset.id));
     dc.innerHTML = await res.text();

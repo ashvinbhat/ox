@@ -269,7 +269,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	d := s.pageData(sh, title, here)
 	d.Page, d.Today = "today", &t
-	d.Dock = s.dock(sh, now)
+	d.Dock = s.dock(sh, now, track)
 	s.render(w, "page", d)
 }
 

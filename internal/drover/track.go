@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -26,9 +25,6 @@ import (
 
 // TrackInfo is a track from tracks.yaml.
 type TrackInfo struct{ Label, Name, Goal string }
-
-// trackChatLabel is a track's label, as a track chat keeps it.
-var trackChatLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 // tracks are the tracks a chat can belong to.
 func (m *Manager) tracks() []TrackInfo {
@@ -70,7 +66,7 @@ func (m *Manager) findTrack(s string) (TrackInfo, error) {
 // track's name.
 func (m *Manager) TrackChat(label string) (Meta, error) {
 	tr, ok := m.track(label)
-	if !ok || !trackChatLabel.MatchString(label) {
+	if !ok || !trackLabel.MatchString(label) {
 		return Meta{}, fmt.Errorf("there's no track %q", label)
 	}
 	m.forkMu.Lock()
@@ -108,21 +104,12 @@ const (
 	FreshNew     = "New chat"
 )
 
-// rolls says a chat starts fresh each morning and on New chat: Drover's
+// Rolls says a chat starts fresh each morning and on New chat: Drover's
 // own and each track's.
+func Rolls(meta Meta) bool { return rolls(meta) }
+
 func rolls(meta Meta) bool {
 	return roleOf(meta) == roleDrover && (meta.Main || meta.OnTrack() != "")
-}
-
-// DefaultDayStart is the start of his hours until slice 3's hours are
-// set: 8:30 in India.
-func DefaultDayStart(now time.Time) time.Time {
-	loc, err := time.LoadLocation("Asia/Kolkata")
-	if err != nil {
-		loc = time.FixedZone("IST", 5*3600+1800)
-	}
-	l := now.In(loc)
-	return time.Date(l.Year(), l.Month(), l.Day(), 8, 30, 0, 0, loc)
 }
 
 // dueFresh says a chat starts fresh with its next message: its session
@@ -248,7 +235,7 @@ func NotePath(oxHome, label string) string {
 // ReadNote is a track's note and when it last changed; "" before the
 // track chat first writes it.
 func ReadNote(oxHome, label string) (string, time.Time) {
-	if !trackChatLabel.MatchString(label) {
+	if !trackLabel.MatchString(label) {
 		return "", time.Time{}
 	}
 	p := NotePath(oxHome, label)
@@ -410,7 +397,7 @@ func (m *Manager) turnEnded(id string) {
 	}
 	for _, h := range done {
 		line, answer := outcome(name, evs, h, m.Home())
-		m.log(h.Drover, Event{Kind: KindHeard, ID: id, Track: meta.OnTrack(), Text: line, Context: answer, Tool: handTool(h.Ask)})
+		m.log(h.Drover, Event{Kind: KindHeard, ID: id, Track: meta.OnTrack(), Text: line, Context: answer, Tool: HandTool(h.Ask)})
 		m.heardDone(h.ID, line, answer)
 	}
 	m.changed(id)

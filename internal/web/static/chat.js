@@ -26,6 +26,8 @@
   const threadID = body.dataset.thread || '';
   let chat = body.dataset.chat || '';
   let events = null;
+  // New chat, on Drover's own chat and a track's.
+  const fresh = document.querySelector('[data-action="fresh"]');
 
   const draftKey = () => 'ox.draft.' + (threadID ? 'thread:' + threadID : chat || 'new');
   function keepDraft() {
@@ -115,6 +117,15 @@
     events.addEventListener('block', (e) => {
       const d = JSON.parse(e.data);
       put(d.id, d.html);
+      if (d.id.startsWith('y') && fresh) fresh.hidden = false;
+    });
+    // The chat started fresh: the session before goes (it's in Archive),
+    // and the new one's blocks follow.
+    events.addEventListener('reset', () => {
+      for (const el of Array.from(thread.children)) {
+        if (/^[ytf][0-9]+$/.test(el.id)) el.remove();
+      }
+      if (fresh) fresh.hidden = true;
     });
     events.addEventListener('plan', (e) => {
       const d = JSON.parse(e.data);

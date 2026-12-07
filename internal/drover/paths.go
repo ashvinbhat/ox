@@ -119,7 +119,7 @@ func (r Roots) resolve(area Area, p string) (string, error) {
 		root = filepath.Join(r.OxHome, "tracks")
 		rel, ok := under(root, p)
 		parts := strings.Split(rel, string(filepath.Separator))
-		if !ok || len(parts) != 2 || !trackChatLabel.MatchString(parts[0]) || parts[1] != "note.md" {
+		if !ok || len(parts) != 2 || !trackLabel.MatchString(parts[0]) || parts[1] != "note.md" {
 			return "", fmt.Errorf("%s isn't a track note: ~/.ox/tracks/<track>/note.md", p)
 		}
 	default:
