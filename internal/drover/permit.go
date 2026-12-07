@@ -5,9 +5,13 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ashvinbhat/ox/internal/livepath"
 )
 
 // permitIn is what Claude Code sends the permission prompt tool: the tool
@@ -67,6 +71,10 @@ func (m *Manager) addPermit(srv *mcp.Server) {
 		if err != nil {
 			return answer(Deny, nil), nil, nil
 		}
+		res, v := m.before(meta, in)
+		if res != nil {
+			return res, nil, nil
+		}
 		if roleOf(meta) == roleDrover {
 			if ok, why := m.gate(chat, in.ToolName, in.Input); !ok {
 				return refuse(why), nil, nil
@@ -75,8 +83,121 @@ func (m *Manager) addPermit(srv *mcp.Server) {
 		}
 		input, _ := json.Marshal(in.Input)
 		decision := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input)
+		if decision == Allow && v.Kind == kindSend {
+			// His Allow covers this send again within the hour, with its
+			// file as it was when the card went up.
+			m.rememberGo(chat, v.Send)
+		}
 		return answer(decision, in.Input), nil, nil
 	})
+}
+
+// sendGo is a send he allowed on a card in a thread's chat: the same send
+// runs again within the hour with no second card.
+type sendGo struct {
+	chat string
+	key  string
+	at   time.Time
+}
+
+// bashKeys are what a Bash call may carry for ox to judge it: a call in
+// the background ends before its command does.
+var bashKeys = []string{"command", "description", "timeout"}
+
+// prove judges a Bash or Read call from what it does.
+func (m *Manager) prove(meta Meta, in permitIn) (shellVerdict, bool) {
+	switch in.ToolName {
+	case "Bash":
+		for k := range in.Input {
+			if !slices.Contains(bashKeys, k) {
+				return shellVerdict{Kind: kindAsk, Why: "the call carries " + k}, true
+			}
+		}
+		cmd, _ := in.Input["command"].(string)
+		return classifyBash(cmd, m.policy(meta)), true
+	case "Read":
+		for k := range in.Input {
+			if k != "file_path" && k != "offset" && k != "limit" {
+				return shellVerdict{Kind: kindAsk}, true
+			}
+		}
+		path, _ := in.Input["file_path"].(string)
+		return classifyRead(path, m.policy(meta)), true
+	}
+	return shellVerdict{Kind: kindAsk}, false
+}
+
+// before is what ox decides before any card. A read runs and folds into
+// the turn's "Looked at" line; a secret is refused, not asked;
+// bookkeeping runs and shows as ✓ lines once its result is back; a send he
+// already allowed in this chat runs again. A nil result goes on to his
+// card (a thread's chat) or Drover's gate.
+func (m *Manager) before(meta Meta, in permitIn) (*mcp.CallToolResult, shellVerdict) {
+	v, ok := m.prove(meta, in)
+	if !ok {
+		return nil, v
+	}
+	switch v.Kind {
+	case kindRefuse:
+		return refuse(secretRefusal + v.Why + "."), v
+	case kindRead:
+		if in.ToolName == "Bash" {
+			m.log(meta.ID, Event{Kind: KindLooked, Text: in.ToolUseID})
+		}
+		return answer(Allow, in.Input), v
+	case kindBook:
+		m.expect(meta.ID, in.ToolUseID, v.Books)
+		return answer(Allow, in.Input), v
+	case kindSend:
+		if roleOf(meta) != roleDrover && m.goCovers(meta.ID, v.Send) {
+			m.log(meta.ID, Event{Kind: KindAct, Text: "Ran again under your Allow this hour: " + clipRunes(v.Send.Line, 160)})
+			return answer(Allow, in.Input), v
+		}
+	}
+	return nil, v
+}
+
+// secretRefusal starts what Claude reads when ox refuses a secret read.
+const secretRefusal = "ox refused this read: "
+
+// policy is where a chat's commands run and what their reads may touch.
+func (m *Manager) policy(meta Meta) shellPolicy {
+	dir := m.cfg.Dir
+	if roleOf(meta) != roleDrover && isDir(meta.Dir) {
+		dir = meta.Dir
+	}
+	home := m.cfg.Home
+	if home == "" {
+		home, _ = livepath.Home()
+	}
+	return readPolicy(home, m.Home(), dir)
+}
+
+// goCovers says he allowed the same send in this chat within the hour.
+func (m *Manager) goCovers(chat string, s *sendCall) bool {
+	now := m.cfg.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, g := range m.gos {
+		if g.chat == chat && g.key == s.Key && now.Sub(g.at) <= goFor {
+			return true
+		}
+	}
+	return false
+}
+
+// rememberGo keeps his Allow of a send for the hour, dropping stale ones.
+func (m *Manager) rememberGo(chat string, s *sendCall) {
+	now := m.cfg.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.gos[:0]
+	for _, g := range m.gos {
+		if now.Sub(g.at) <= goFor {
+			kept = append(kept, g)
+		}
+	}
+	m.gos = append(kept, sendGo{chat: chat, key: s.Key, at: now})
 }
 
 // refuse is the permit tool's no, with why.

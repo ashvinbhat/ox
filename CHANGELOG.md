@@ -55,6 +55,24 @@ mission harness is frozen.
   comes back saying so, and your next Go lets the call through again.
 - `OX_CLOCK_FILE` moves ox serve's clock by the duration in a file, for
   live checks of the day.
+- Drover and thread chats ask only when you're needed. Reads never ask: ox
+  parses each Bash command with a real shell parser (bash and zsh) and lets
+  it run with no card when every part is a known read with safe flags
+  (`gh pr view|list|checks|diff`, `gh api` GETs, `git show|log|diff|…`,
+  `cat`, `grep`, `jq`, ox and yoke reads; pipelines, `;`, `&&`, `||`, `cd`,
+  variables, loops and `$(…)` of reads). It folds into the turn's
+  "Looked at" line. A redirect to a file, `tee`, a writing flag, an
+  unknown command, `python -c`, `eval` or anything ox can't parse still
+  asks. Reads of secret files are refused, not asked: every path is
+  resolved (`cd`, `~`, `$HOME`, symlinks, globs, `grep -r` walks) against
+  the secret denies, and reads outside the working folder, `~/.ox`,
+  `~/.claude` and temp ask. A send you allowed isn't asked again within
+  the hour: the same command, PR and words, and the same file contents for
+  `--file`, with any pipe tail. ox and yoke bookkeeping (`yoke add|done|note`,
+  `ox journal add`, `ox review record|ask`) just runs and shows as ✓ lines
+  with Undo, read from yoke's log, the journal and the review ledger: Undo
+  marks an added task dropped, puts a status back, takes a journal entry
+  out, or puts a ledger file back if nobody changed it since.
 - Drover's typed tools, in the dock and a Drover chat's page. Drover
   changes things only through ox's tools, and each tool writes its own
   card from what it does. A change on this machine (memory files, skills,

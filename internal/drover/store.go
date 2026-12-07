@@ -114,6 +114,7 @@ const (
 	KindCard    Kind = "card"    // a card a tool raised (ID): it shows in the chat
 	KindPlan    Kind = "plan"    // a plan's card (ID)
 	KindRead    Kind = "read"    // Drover read the message he sent mid-turn (ID: its seq)
+	KindLooked  Kind = "looked"  // ox proved a call (Text: its tool_use id) only reads: it ran with no card
 )
 
 // Fixes an error can offer, beyond Try again.

@@ -93,6 +93,7 @@ type Call struct {
 	Answer  string // his answer to its card: Allow, Deny, Why or Ended
 	card    bool   // a card was raised for it
 	standIn bool   // made from a card that matched no call
+	looked  bool   // ox proved it only reads, so it ran with no card
 }
 
 // Card is a permission card.
@@ -121,9 +122,13 @@ func View(evs []Event, state State, draft string) []Block {
 	var order []*Call
 	cardCall := map[string]*Call{}
 	answered := map[string]bool{}
+	looked := map[string]bool{}
 	for _, ev := range evs {
-		if ev.Kind == KindDecided {
+		switch ev.Kind {
+		case KindDecided:
 			answered[ev.ID] = true
+		case KindLooked:
+			looked[ev.Text] = true
 		}
 	}
 	acts := map[string]*ActLine{}
@@ -178,7 +183,7 @@ func View(evs []Event, state State, draft string) []Block {
 				continue
 			}
 			g := group(open())
-			c := &Call{id: ev.ID, Tool: toolName(ev.Tool), Detail: detail(ev.Input)}
+			c := &Call{id: ev.ID, Tool: toolName(ev.Tool), Detail: detail(ev.Input), looked: looked[ev.ID]}
 			if ev.Tool == "mcp__ox__"+toolLook {
 				var in lookIn
 				_ = json.Unmarshal(ev.Input, &in)
@@ -450,6 +455,8 @@ func summarizeTop(calls []*Call, top int) string {
 			continue
 		}
 		switch {
+		case raw == "Bash" && c.looked:
+			add("look", c.Detail)
 		case raw == "Bash":
 			add("run", c.Detail)
 		case raw == "Read" || raw == "NotebookRead":

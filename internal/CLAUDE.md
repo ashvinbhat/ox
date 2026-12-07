@@ -227,10 +227,28 @@ It sits here so threads that aren't about ox don't load it.
     `/drover/mcp`): each permission prompt is a card, Allow once, Deny or
     Ask Drover why; an answered card folds into its call's tool line, "3
     you allowed". They load his user, project and local settings.
+  - Before any card or gate, `before` (`permit.go`) judges Bash and Read
+    calls from what they do: `classifyBash` (`shell.go`) parses the command
+    with mvdan.cc/sh as bash and as zsh and walks it with the folders it may
+    be in and its variables; `shellcmds.go` lists each known command and
+    its safe flags. A proven read runs and logs `KindLooked` (the fold's
+    "looked at"). A secret read is refused, never asked (`readpath.go`:
+    the `secrets` denies as regexps over resolved paths, reads only inside
+    `shellPolicy.Roots`, bounded walks for `grep -r`, `ls -R` and globs).
+    Bookkeeping (`yoke add|done|note`, `ox journal add`, `ox review
+    record|ask`) runs; `books.go` notes what it may change (`expect`) and,
+    once its result is back (`landed`), records what it did as ✓ acts with
+    Undo from yoke's log (`Config.Yoke`), the journal day file and the
+    ledger file (`ActStatus`, `ActNote`, `ActLedger`). A send (`gh
+    pr|issue comment`, `ox review post`) is keyed on what it sends, each
+    `--file` with its hash; a thread chat's Allow covers that key for
+    `goFor` (`goCovers`). Anything else asks. `Config.Home` is $HOME
+    (tests set it).
   - Drover gets ox's typed tools on the same MCP server (`tools.go`,
     `look.go`; `ToolNames`), and its permit tool refuses every call its
     rules don't allow (`gate`) except the one call a Send or Delete card's
-    Go covers, exactly as the card showed it, once, within `goFor`
+    Go covers, exactly as the card showed it, once, within `goFor` (a Bash
+    send again, as the same send, `sameBashSend`, within that hour)
     (`stillGo` re-reads the card and wants his click, `byHim`). A Bash send
     is only `gh pr|issue comment` (`bashSend`), a Bash delete one plain
     allowlisted command (`bashDelete`); the card's headline is the call

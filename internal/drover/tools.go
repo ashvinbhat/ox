@@ -1706,6 +1706,14 @@ func (m *Manager) Undo(id string) (Act, error) {
 		} else {
 			err = removeBlock(a.Journal, a.Block, a.Fresh)
 		}
+	case ActStatus:
+		if m.cfg.Yoke == nil {
+			err = errors.New("yoke isn't reachable here")
+		} else {
+			err = m.cfg.Yoke.SetStatus(a.Task, a.Was)
+		}
+	case ActLedger:
+		err = undoLedger(home, a.Files)
 	}
 	if err != nil {
 		return a, err
@@ -1746,6 +1754,11 @@ func (m *Manager) SendAnswer(c cards.Card) error {
 // allow is refused, except the one exact call a Send or Delete card's Go
 // covers, once.
 func (m *Manager) gate(chat, tool string, input map[string]any) (bool, string) {
+	meta, _ := m.cfg.Store.Get(chat)
+	var v shellVerdict
+	if tool == "Bash" {
+		v, _ = m.prove(meta, permitIn{ToolName: tool, Input: input})
+	}
 	answerMu.Lock()
 	defer answerMu.Unlock()
 	home := m.Home()
@@ -1753,10 +1766,21 @@ func (m *Manager) gate(chat, tool string, input map[string]any) (bool, string) {
 	want, _ := json.Marshal(callInput(tool, input))
 	acts, _ := LoadActs(home)
 	for _, a := range acts {
-		if a.Chat != chat || a.State != ActGo || a.Call == nil || a.Call.Tool != tool {
+		if a.Chat != chat || a.Call == nil || a.Call.Tool != tool {
 			continue
 		}
-		if !sameJSON(a.Call.Input, want) || !stillGo(home, a, input, now) {
+		// A Bash send matches on what it sends, not its text: a retry
+		// within the hour of his Go, or the same send with a different
+		// pipe tail, goes through. Anything else is the exact call, once.
+		sameSend := tool == "Bash" && v.Kind == kindSend && a.Kind == ActSend && m.sameBashSend(meta, a, v.Send)
+		if a.State == ActUsed && sameSend && stillGo(home, a, input, now) {
+			m.log(chat, Event{Kind: KindAct, Text: "Ran again under your Go this hour: " + clipRunes(v.Send.Line, 160)})
+			return true, ""
+		}
+		if a.State != ActGo {
+			continue
+		}
+		if !(sameJSON(a.Call.Input, want) || sameSend) || !stillGo(home, a, input, now) {
 			continue
 		}
 		if _, err := updateAct(home, a.ID, now, func(x *Act) error {
@@ -1772,6 +1796,18 @@ func (m *Manager) gate(chat, tool string, input map[string]any) (bool, string) {
 		return true, ""
 	}
 	return false, refusal
+}
+
+// sameBashSend says a Bash call is the send a Go covers: the same command
+// and words, where it runs, and the same file contents.
+func (m *Manager) sameBashSend(meta Meta, a Act, s *sendCall) bool {
+	var in map[string]any
+	if json.Unmarshal(a.Call.Input, &in) != nil {
+		return false
+	}
+	cmd, _ := in["command"].(string)
+	v := classifyBash(cmd, m.policy(meta))
+	return v.Kind == kindSend && v.Send.Key == s.Key
 }
 
 // stillGo checks the card behind a Go as it stands now: still answered
@@ -1795,7 +1831,7 @@ func stillGo(home string, a Act, input map[string]any, now time.Time) bool {
 		return s == c.Text
 	}
 	cmd, _ := input["command"].(string)
-	return strings.Contains(cmd, c.Text)
+	return strings.Contains(cmd, c.Text) && bashBody(cmd) == c.Text
 }
 
 // goFor is how long a Send or Delete Go lets its one call through. After

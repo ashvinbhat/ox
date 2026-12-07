@@ -1099,3 +1099,64 @@
   file: internal/web/home.go
   from: "t.Start = startOf(t, in.Tracks)"
   to: "_ = startOf(t, in.Tracks)"
+||||||| parent of f8fb5b3 (CB-0000: reads never ask, a send you allowed goes once more, bookkeeping just happens)
+
+- why: a read ox proves runs with no card
+  file: internal/drover/permit.go
+  from: "\t\treturn answer(Allow, in.Input), v\n\tcase kindBook:"
+  to: "\t\treturn nil, v\n\tcase kindBook:"
+
+- why: a redirect to a file in a read's shape still asks
+  file: internal/drover/shell.go
+  from: "if !v.known || v.glob || !quietSink(v.s) {"
+  to: "if !v.known || v.glob {"
+
+- why: gh api with a method other than GET still asks
+  file: internal/drover/shellcmds.go
+  from: "if !strings.EqualFold(v, \"GET\") {"
+  to: "if false {"
+
+- why: a read of a secret path is refused
+  file: internal/drover/readpath.go
+  from: "if isSecret(a.p.Home, p) || isSecret(a.p.Home, real) {"
+  to: "if false {"
+
+- why: a secret read is refused with no card
+  file: internal/drover/permit.go
+  from: "return refuse(secretRefusal + v.Why + \".\"), v"
+  to: "return nil, v"
+
+- why: a command ox can't parse asks
+  file: internal/drover/shell.go
+  from: "return shellVerdict{Kind: kindAsk, Why: \"ox can't parse it as \" + lang.String()}"
+  to: "return shellVerdict{Kind: kindRead}"
+
+- why: his Allow covers the same send only, to the same PR
+  file: internal/drover/permit.go
+  from: "g.chat == chat && g.key == s.Key && now.Sub(g.at) <= goFor"
+  to: "g.chat == chat && now.Sub(g.at) <= goFor"
+
+- why: his Allow covers the same send only, with the same file
+  file: internal/drover/shellcmds.go
+  from: "key = append(key, flag, path+\"#\"+fileHash(path))"
+  to: "key = append(key, flag, path)"
+
+- why: Drover's Go covers the same Bash send only
+  file: internal/drover/tools.go
+  from: "return v.Kind == kindSend && v.Send.Key == s.Key"
+  to: "return v.Kind == kindSend"
+
+- why: a bookkeeping ✓ line carries its Undo
+  file: internal/drover/books.go
+  from: "if !a.Undoable() {\n\t\t\tev.ID = \"\""
+  to: "if true {\n\t\t\tev.ID = \"\""
+
+- why: Undo of a yoke done puts the status back
+  file: internal/drover/tools.go
+  from: "err = m.cfg.Yoke.SetStatus(a.Task, a.Was)"
+  to: "_ = a.Was"
+
+- why: Undo leaves a review ledger that changed since alone
+  file: internal/drover/books.go
+  from: "if !same(now, o.After) {"
+  to: "if _ = now; false {"

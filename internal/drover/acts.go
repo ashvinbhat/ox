@@ -34,6 +34,9 @@ const (
 	ActDecision ActKind = "decision" // a decision logged in the journal
 	ActSend     ActKind = "send"     // a Send card's exact call
 	ActDelete   ActKind = "delete"   // a Delete card's exact call
+	ActStatus   ActKind = "status"   // a yoke task's status changed (yoke done)
+	ActNote     ActKind = "note"     // a note on a yoke task: no Undo, yoke keeps notes
+	ActLedger   ActKind = "ledger"   // ox's review ledger written (ox review record or ask)
 )
 
 // ActState is where an act stands.
@@ -81,6 +84,7 @@ type Act struct {
 	CardID string `json:"cardId,omitempty"`
 	Why    string `json:"why,omitempty"` // the withdraw's reason, so Undo restores only that
 	Task   int    `json:"task,omitempty"`
+	Was    string `json:"was,omitempty"` // a status change: the status before, for Undo
 	// A decision: the day file and the exact block ox appended.
 	Journal string     `json:"journal,omitempty"`
 	Block   string     `json:"block,omitempty"`
@@ -103,8 +107,10 @@ func (a Act) Undoable() bool {
 		return false
 	}
 	switch a.Kind {
-	case ActChange, ActMemory, ActSnooze, ActDrop, ActTask, ActDecision:
+	case ActChange, ActMemory, ActSnooze, ActDrop, ActTask, ActDecision, ActLedger:
 		return true
+	case ActStatus:
+		return a.Was != "" && a.Task > 0
 	}
 	return false
 }

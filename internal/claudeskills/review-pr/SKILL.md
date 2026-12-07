@@ -28,6 +28,12 @@ Add `--json` if you need to parse it. It prints:
 
 On his own PR, GitHub allows COMMENT only.
 
+Reads run with no card when each command only reads: `gh pr view|checks|diff`,
+`gh api` GETs, `git`, `jq`, `cat`, `grep`, piped and chained. Read
+`round.json` and the ledger (`~/.ox/reviews/`) with `jq` or the Read tool,
+never `python -c`. Keep reads and posts in separate commands: a post asks him
+either way.
+
 Run `gh pr checks <n> --repo <owner/repo>`. For a red required check, read
 the failed job's log and name the cause (a test, the compile, a Sonar gate) in
 the verdict. Never re-run CI.

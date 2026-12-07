@@ -55,6 +55,11 @@ type Config struct {
 	MemoryAsk bool
 	Ox        string                                                                // the ox binary; empty means ox on PATH
 	Run       func(ctx context.Context, bin string, args ...string) ([]byte, error) // empty means exec
+	// Home is his home folder, for ~ and $HOME in a command ox checks;
+	// empty means the real one. Yoke is yoke's event log, for the ✓
+	// lines of bookkeeping a command did.
+	Home string
+	Yoke Yoke
 }
 
 // Manager runs each open chat's claude process and the permission cards
@@ -69,6 +74,8 @@ type Manager struct {
 	subs    map[string]map[chan struct{}]struct{}
 	closing bool
 	engine  Engine
+	expects map[string]*expected // tool_use id → bookkeeping waiting on its result
+	gos     []sendGo             // sends he allowed in a thread's chat
 
 	sendMu sync.Mutex // one message at a time: the busy check and the send
 	forkMu sync.Mutex // one chat per desktop thread
@@ -115,7 +122,7 @@ func NewManager(cfg Config) *Manager {
 	if cfg.Run == nil {
 		cfg.Run = runOut
 	}
-	return &Manager{cfg: cfg, live: map[string]*proc{}, tokens: map[string]string{}, permits: map[string]*permit{}, subs: map[string]map[chan struct{}]struct{}{}}
+	return &Manager{cfg: cfg, live: map[string]*proc{}, tokens: map[string]string{}, permits: map[string]*permit{}, subs: map[string]map[chan struct{}]struct{}{}, expects: map[string]*expected{}}
 }
 
 // Store is the chats' store.
@@ -555,6 +562,7 @@ func (m *Manager) take(p *proc, got parsed) {
 	if woke {
 		m.settle(p.chat)
 	}
+	var results []string
 	for _, ev := range got.events {
 		if got.turnEnd && stopping {
 			// The turn ended because he stopped it: say so, not the error.
@@ -562,6 +570,12 @@ func (m *Manager) take(p *proc, got parsed) {
 		}
 		ev.Time = now
 		m.log(p.chat, ev)
+		if ev.Kind == KindResult {
+			results = append(results, ev.ID)
+		}
+	}
+	if len(results) > 0 || got.turnEnd {
+		m.landed(p.chat, results, got.turnEnd)
 	}
 	if !got.turnEnd {
 		return
@@ -590,6 +604,7 @@ func (m *Manager) exited(p *proc) {
 	}
 	now := m.cfg.Now()
 	m.log(p.chat, Event{Time: now, Kind: KindProc, Text: "closed"})
+	m.landed(p.chat, nil, true)
 	switch {
 	case busy && stopping:
 		m.log(p.chat, Event{Time: now, Kind: KindEnd, Text: "stopped"})
