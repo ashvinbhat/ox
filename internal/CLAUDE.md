@@ -349,7 +349,7 @@ It sits here so threads that aren't about ox don't load it.
   (stops what ox started on its own), `Reopen` (a goal closed on Friday,
   with its cards). `day.go` runs after the goals each tick: `applyLevels`
   (rule, then the track's level; a countdown starts only inside his
-  hours), `dayCards` (morning within `MorningFor` of his start, evening at
+  hours; a card Today hasn't filed yet, `TrackOf` false, waits), `dayCards` (morning within `MorningFor` of his start, evening at
   his end with a ping, Friday from 17:00; `sweepDay` withdraws stale
   ones), `trust` (on slow ticks, inside hours), `pings` (a new card once,
   batched; a reminder after `levels.RemindAfter` with `news`; cards from

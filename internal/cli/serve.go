@@ -170,13 +170,13 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return nil
 	}, srv.Changed, dayParts{
 		now: clock,
-		trackOf: func(c cards.Card) string {
+		trackOf: func(c cards.Card) (string, bool) {
 			if m := cardTracks.Load(); m != nil {
 				if t, ok := (*m)[c.ID]; ok {
-					return t
+					return t, true
 				}
 			}
-			return c.Track
+			return c.Track, c.Track != ""
 		},
 		notify: notifier(cfg.Home, os.Getenv(NotifyEnv)),
 		sends:  drover.SendCheck{Home: cfg.Home, Dir: dir, GH: drover.RunGH},
@@ -201,7 +201,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 // check.
 type dayParts struct {
 	now     func() time.Time
-	trackOf func(c cards.Card) string
+	trackOf func(c cards.Card) (string, bool)
 	notify  notify.Notifier
 	sends   engine.SendChecker
 }

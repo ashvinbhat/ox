@@ -245,8 +245,8 @@ func BuildEvening(day time.Time, h Hours, all []cards.Card, acts []drover.Act, g
 				l.Undo = "/cards/" + c.ID + "/undo"
 			}
 			e.Lines = append(e.Lines, l)
-		case c.State == cards.Open && !c.Undone.IsZero() && in(c.Undone):
-			e.Lines = append(e.Lines, Line{ID: c.ID, Text: autoWords(c), Track: c.Track, At: c.Undone, Undone: true})
+		case c.State == cards.Open && !c.Undone.IsZero() && in(oxAt(c)):
+			e.Lines = append(e.Lines, Line{ID: c.ID, Text: autoWords(c), Track: c.Track, At: oxAt(c), Undone: true})
 		case c.State == cards.Withdrawn && c.Auto && strings.Contains(c.Why, "merged") && in(c.Updated):
 			e.Lines = append(e.Lines, Line{ID: c.ID, Text: fmt.Sprintf("Closed %q: %s", clip(c.Question), c.Why), Track: c.Track, At: c.Updated,
 				Undo: "/cards/" + c.ID + "/keep"})
@@ -267,6 +267,15 @@ func BuildEvening(day time.Time, h Hours, all []cards.Card, acts []drover.Act, g
 	return e
 }
 
+// oxAt is when ox answered a card he then undid: the note that listed it
+// keeps it, marked undone, even when he undid it after the day's end.
+func oxAt(c cards.Card) time.Time {
+	if !c.OxAt.IsZero() {
+		return c.OxAt
+	}
+	return c.Undone
+}
+
 // autoWords say what ox did on a card on its own.
 func autoWords(c cards.Card) string {
 	q := strings.TrimSuffix(clip(c.Question), "?")
@@ -274,16 +283,22 @@ func autoWords(c cards.Card) string {
 	if answer == "" {
 		answer = c.Noted
 	}
+	why := ", on the track's level"
 	switch c.AnsweredIn {
 	case cards.InAhead:
-		return fmt.Sprintf("%s: %s, after its 15-minute wait", answer, q)
+		why = ", after its 15-minute wait"
 	case cards.InRule:
-		return fmt.Sprintf("%s: %s, as you said ox didn't need to ask", answer, q)
+		why = ", as you said ox didn't need to ask"
 	}
 	if !c.Undone.IsZero() && c.State == cards.Open {
-		return fmt.Sprintf("%s: %s, on the track's level", c.Noted, q)
+		answer, why = c.Noted, "" // his Undo cleared how ox answered it
 	}
-	return fmt.Sprintf("%s: %s, on the track's level", answer, q)
+	// "Start the goal: X" says what was done; "Start: Start the goal: X"
+	// says it twice.
+	if a, w := strings.Fields(answer), strings.Fields(q); len(a) > 0 && len(w) > 0 && strings.EqualFold(a[0], w[0]) {
+		return q + why
+	}
+	return answer + ": " + q + why
 }
 
 func plural(n int, one, many string) string {

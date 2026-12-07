@@ -61,6 +61,22 @@ func dayFixture() Inputs {
 	return in
 }
 
+// The day's cards lead Today, ahead of a card a reminder raised: the
+// morning's answer orders the rest.
+func TestTheDaysCardsLeadToday(t *testing.T) {
+	in := dayFixture()
+	in.Cards = append(in.Cards, cards.Card{ID: "c26", Kind: cards.Call, State: cards.Open, Track: "delight", Question: "Retry the import?",
+		Options: []string{"Retry", "Leave it"}, Source: cards.SourceCLI, Created: dayNow.Add(-time.Hour), Reminded: dayNow.Add(-time.Minute)})
+	td := BuildToday(in, "", dayNow)
+	if td.Move == nil || td.Move.ID != "c20" || len(td.Also) < 2 || td.Also[0].ID != "c21" || td.Also[1].ID != "c26" {
+		var got []string
+		for _, v := range td.Also {
+			got = append(got, v.ID)
+		}
+		t.Fatalf("move %v, then %v; want c20, then c21, c26", td.Move, got)
+	}
+}
+
 // No dead ends in what levels and the day add: the Levels page, the day's
 // cards, the countdown, the evening note and the archive's Reopen.
 func TestNoDeadEndsInLevelsAndTheDay(t *testing.T) {
@@ -68,12 +84,12 @@ func TestNoDeadEndsInLevelsAndTheDay(t *testing.T) {
 	s.Now = func() time.Time { return dayNow }
 	h := s.Handler()
 	for path, wants := range map[string][]string{
-		"/": {`data-card-do="stop">Stop</button>`, `data-goes="`, `data-items-mode="reorder"`, `data-items-mode="swap"`, `data-item-do="in"`,
+		"/": {`data-card-do="stop">Stop</button>`, `<span class="crow-goes" data-goes="`, `data-items-mode="reorder"`, `data-items-mode="swap"`, `data-item-do="in"`,
 			`data-item-check value="goal:g5" checked>`, `data-item-check value="goal:g6">`, "What I did without asking today",
 			`data-post="/cards/c24/undo">Undo</button>`, `data-post="/cards/c25/keep">Undo</button>`, "Saved a memory: the QA org id</span></li>",
 			"Never on this list: sends as you, merges, deletes, prod.", `data-post="/day/2026-12-04/seen">Got it</button>`},
 		"/levels":  {"Let Reviews go ahead unless you stop it?", `data-answer="Yes"`, `data-post="/levels/rules/r1/undo">Undo that</button>`, "Now: ox goes with Drover&#39;s pick", "· 1 THIS WEEK"},
-		"/archive": {`data-goal-do="reopen" data-goal="g9">Reopen</button>`, "ox answered “Snooze it” by ox, on a track that tells you after"},
+		"/archive": {`data-goal-do="reopen" data-goal="g9">Reopen</button>`, "ox answered “Snooze it”, on a track that tells you after"},
 	} {
 		rec := get(t, h, path)
 		if rec.Code != http.StatusOK {

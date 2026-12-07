@@ -994,3 +994,18 @@
   file: internal/web/levels.go
   from: "mux.HandleFunc(\"POST /day/{day}/seen\", s.mutating(s.daySeen))"
   to: "_ = s.daySeen"
+
+- why: a card Today hasn't filed yet keeps its countdown, so a restart never moves it
+  file: internal/engine/day.go
+  from: "if !known {"
+  to: "if known && false {"
+
+- why: a line he undid stays on the evening note he undid it from, marked undone
+  file: internal/levels/day.go
+  from: "case c.State == cards.Open && !c.Undone.IsZero() && in(oxAt(c)):"
+  to: "case c.State == cards.Open && !c.Undone.IsZero() && in(c.Undone):"
+
+- why: the day's own cards lead Today, ahead of reminders
+  file: internal/web/home.go
+  from: "case v.Day == \"morning\" || v.Day == \"friday\":"
+  to: "case v.Day == \"never\":"

@@ -153,9 +153,10 @@ type CardView struct {
 	Steps    []cards.Step `json:"steps,omitempty"`
 	Facts    []Fact       `json:"facts,omitempty"`
 	PlanChat string       `json:"planChat,omitempty"`
-	// GoesAt is when a card on a "Goes ahead" track goes with Goes, its
-	// first button, in Unix milliseconds: the page counts down to it.
-	GoesAt int64  `json:"goesAt,omitempty"`
+	// GoesIn is how long until a card on a "Goes ahead" track goes with
+	// Goes, its first button, in milliseconds as the page was drawn: the
+	// page counts down from it, so a skewed browser clock can't mislead.
+	GoesIn int64  `json:"goesIn,omitempty"`
 	Goes   string `json:"goes,omitempty"`
 	// Day marks one of the day's cards (morning, friday, trust); Items and
 	// Folded are what it lists, FoldLine the fold's words.
@@ -330,7 +331,7 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 		Label: c.Label, Detail: c.Detail, Steps: c.Steps, Items: c.Items, Folded: c.Folded, FoldLine: c.FoldLine,
 		Always: cards.AlwaysAsks(c), Reminded: !c.Reminded.IsZero(), goal: c.Goal}
 	if !c.GoesAt.IsZero() && c.State == cards.Open && len(c.Options) > 0 {
-		v.GoesAt, v.Goes = c.GoesAt.UnixMilli(), c.Options[0]
+		v.GoesIn, v.Goes = max(c.GoesAt.Sub(now).Milliseconds(), 1), c.Options[0]
 	}
 	if d, ok := strings.CutPrefix(c.Source, cards.SourceDay); ok {
 		v.Day, _, _ = strings.Cut(d, "-")
@@ -378,6 +379,8 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 func topFirst(views []CardView, top []string) {
 	order := func(v CardView) int {
 		switch {
+		case v.Day == "morning" || v.Day == "friday":
+			return -1 // the day's own question leads: its answer orders the rest
 		case v.Reminded:
 			return 0
 		case v.goal != "" && slices.Contains(top, v.goal):

@@ -34,11 +34,11 @@ const MorningFor = 4 * time.Hour
 func isDay(c cards.Card) bool { return strings.HasPrefix(c.Source, cards.SourceDay) }
 
 // trackOf is the track a card shows under.
-func (e *Engine) trackOf(c cards.Card) string {
+func (e *Engine) trackOf(c cards.Card) (string, bool) {
 	if e.cfg.TrackOf != nil {
 		return e.cfg.TrackOf(c)
 	}
-	return c.Track
+	return c.Track, true
 }
 
 // topFirst is the goals' order for a tick: his top 3 first.
@@ -123,7 +123,13 @@ func (e *Engine) applyLevels(all []cards.Card, ts []tracks.Track, st levels.Stat
 			}
 			continue
 		}
-		track := e.trackOf(c)
+		// A card Today hasn't filed yet (ox serve just started, or it's
+		// new since the last look) waits: its level isn't known, and
+		// treating it as "Asks you" would restart its countdown.
+		track, known := e.trackOf(c)
+		if !known {
+			continue
+		}
 		if r := levels.Match(st.Rules, c, track); r != nil {
 			if _, err := cards.GoWithPick(e.cfg.Home, c.ID, cards.InRule, r.ID, now); err == nil {
 				_ = levels.Skipped(e.cfg.Home, r.ID, now)
@@ -198,7 +204,7 @@ func (e *Engine) dayCards(ts []tracks.Track, st levels.State, h levels.Hours, gf
 		}
 		all, _ := cards.Load(e.cfg.Home)
 		for i := range all {
-			all[i].Track = e.trackOf(all[i])
+			all[i].Track, _ = e.trackOf(all[i])
 		}
 		acts, _ := drover.LoadActs(e.cfg.Home)
 		ev := levels.BuildEvening(now, h, all, acts, gf.Goals)
@@ -251,7 +257,7 @@ func (e *Engine) trust(ts []tracks.Track, st levels.State, h levels.Hours, now t
 	}
 	open := map[string]bool{}
 	for i := range all {
-		all[i].Track = e.trackOf(all[i])
+		all[i].Track, _ = e.trackOf(all[i])
 		if all[i].State == cards.Open && strings.HasPrefix(all[i].Source, cards.SourceDay+"trust-") {
 			open[strings.TrimPrefix(all[i].Source, cards.SourceDay+"trust-")] = true
 		}

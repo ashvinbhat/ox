@@ -66,7 +66,7 @@ func buildArchive(in Inputs, chats []drover.Meta, track string, now time.Time) [
 			r.Outcome += ". You didn't need to be asked"
 		}
 		if c.ByOx() {
-			r.Outcome = "ox answered " + quoteWord(c.Answer) + " " + c.WhereWords()
+			r.Outcome = "ox answered " + quoteWord(c.Answer) + ", " + strings.TrimPrefix(c.WhereWords(), "by ox, ")
 			if !c.Undone.IsZero() {
 				r.Outcome += ". You undid it"
 			}

@@ -157,8 +157,10 @@ type Card struct {
 	Stopped time.Time `json:"stopped,omitzero"`
 	// Rule is his "Didn't need to ask me" rule that answered it.
 	Rule string `json:"rule,omitempty"`
-	// Undone is when he undid ox's own answer.
+	// Undone is when he undid ox's own answer, and OxAt when ox gave it,
+	// so the evening note keeps the line where it was, marked undone.
 	Undone time.Time `json:"undone,omitzero"`
+	OxAt   time.Time `json:"oxAt,omitzero"`
 	// Pinged is the card's last ping, Reminded its last reminder, which
 	// raises it on Today.
 	Pinged   time.Time `json:"pinged,omitzero"`
@@ -399,7 +401,7 @@ func (c Card) Reply() string {
 		fmt.Fprintf(&b, "\n%s", c.Link)
 	}
 	if c.ByOx() {
-		fmt.Fprintf(&b, "\n\n(ox answered card %s with Drover's pick, %s: %q. Ashvin can undo it tonight.)", c.ID, whereWords(c.AnsweredIn), c.Question)
+		fmt.Fprintf(&b, "\n\n(ox answered card %s with Drover's pick, %s: %q. Ashvin can undo it tonight.)", c.ID, strings.TrimPrefix(whereWords(c.AnsweredIn), "by ox, "), c.Question)
 		return b.String()
 	}
 	fmt.Fprintf(&b, "\n\n(Ashvin answered card %s %s: %q.)", c.ID, whereWords(c.AnsweredIn), c.Question)

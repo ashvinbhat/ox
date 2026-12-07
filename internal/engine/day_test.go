@@ -209,6 +209,34 @@ func TestGoesAheadWaits15MinutesAndStopCancels(t *testing.T) {
 	}
 }
 
+// A card Today hasn't filed yet, as right after ox serve starts, keeps
+// the countdown it had and starts none: its level isn't known yet.
+func TestAnUnfiledCardKeepsItsCountdown(t *testing.T) {
+	r := newDayRig(t, ist7("10:00"))
+	c := r.add(cards.Card{Question: "Re-run the persona spec?"})
+	filed := false
+	r.eng.cfg.TrackOf = func(x cards.Card) (string, bool) {
+		if !filed {
+			return "", false
+		}
+		return "bugs", true
+	}
+	r.at(ist7("10:00"))
+	if got := r.card(c.ID); !got.GoesAt.IsZero() {
+		t.Fatalf("an unfiled card counts down: %v", got.GoesAt)
+	}
+	filed = true
+	r.at(ist7("10:01"))
+	if got := r.card(c.ID); !got.GoesAt.Equal(ist7("10:16")) {
+		t.Fatalf("filed under Bugs it goes at %v, want 10:16", got.GoesAt)
+	}
+	filed = false
+	r.at(ist7("10:05"))
+	if got := r.card(c.ID); !got.GoesAt.Equal(ist7("10:16")) {
+		t.Errorf("a restart moved its countdown to %v", got.GoesAt)
+	}
+}
+
 // "Didn't need to ask me" stops that kind on its track: the next card like
 // it goes with Drover's pick, counted on the rule; Undo that brings the
 // cards back.

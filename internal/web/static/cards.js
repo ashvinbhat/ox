@@ -257,7 +257,7 @@
     const list = f.querySelector('ol[data-items]');
     if (!list) return;
     list.querySelectorAll(':scope > li').forEach((li, i) => {
-      li.classList.remove('out');
+      li.classList.remove('swap-out');
       li.querySelector('.item-up').hidden = mode !== 'reorder' || i === 0;
       li.querySelector('.item-out').hidden = mode !== 'swap';
     });
@@ -280,12 +280,12 @@
         return;
       }
       case 'out':
-        list.querySelectorAll(':scope > li').forEach((x) => x.classList.toggle('out', x === li));
+        list.querySelectorAll(':scope > li').forEach((x) => x.classList.toggle('swap-out', x === li));
         for (const b of f.querySelectorAll('.item-in')) b.hidden = false;
         say('Now pick the goal to put in its place.');
         return;
       case 'in': {
-        const out = list.querySelector(':scope > li.out');
+        const out = list.querySelector(':scope > li.swap-out');
         if (!out) { say('Pick the one to swap out first.'); return; }
         setItems(f, refs.map((r) => (r === out.dataset.ref ? li.dataset.ref : r)));
         return;
@@ -301,11 +301,13 @@
     setItems(f, refs);
   });
 
-  // The countdown on a card that goes unless he stops it. When it's up,
-  // the page asks for a redraw: ox answers it on its next tick.
+  // The countdown on a card that goes unless he stops it, from the time
+  // left when ox drew it. When it's up, the page asks for a redraw: ox
+  // answers it on its next tick.
   function tick() {
     for (const el of document.querySelectorAll('[data-goes]')) {
-      const left = Number(el.dataset.goes) - Date.now();
+      if (!el.dataset.t0) el.dataset.t0 = String(Date.now());
+      const left = Number(el.dataset.goes) - (Date.now() - Number(el.dataset.t0));
       const out = el.querySelector('.goes-left');
       if (!out) continue;
       if (left <= 0) {

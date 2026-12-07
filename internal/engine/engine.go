@@ -73,9 +73,9 @@ type Config struct {
 	Quiet    time.Duration
 	Every    time.Duration
 	OnChange func() // goals or runs moved
-	// TrackOf is the track a card shows under, as Today files it; nil
-	// means the card's own.
-	TrackOf func(c cards.Card) string
+	// TrackOf is the track a card shows under, as Today files it, and
+	// whether Today has filed it yet; nil means the card's own.
+	TrackOf func(c cards.Card) (string, bool)
 	// Notify pings him, inside his hours only; nil means no pings.
 	Notify notify.Notifier
 	// Sends checks that each send landed; nil means none are checked.

@@ -122,7 +122,7 @@ func TestReopenUndoesOxsAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.State != Open || c.Undone.IsZero() || c.Stopped.IsZero() || c.Answer != "" || c.TakenBack != "You undid it." {
+	if c.State != Open || c.Undone.IsZero() || !c.OxAt.Equal(now) || c.Stopped.IsZero() || c.Answer != "" || c.TakenBack != "You undid it." {
 		t.Fatalf("after Reopen: %+v", c)
 	}
 	if _, err := GoWithPick(home, c.ID, InAfter, "", now.Add(2*time.Hour)); err != nil {

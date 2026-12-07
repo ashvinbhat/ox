@@ -163,7 +163,7 @@ func Reopen(oxHome, id, why string, ping bool, now time.Time) (Card, error) {
 			c.Pinged, c.Reminded = time.Time{}, time.Time{}
 		}
 		if c.ByOx() {
-			c.Undone = now.UTC()
+			c.Undone, c.OxAt = now.UTC(), c.AnsweredAt
 		}
 		c.State, c.Answer, c.AnsweredIn, c.AnsweredAt, c.GoHash, c.Delivered = Open, "", "", time.Time{}, "", time.Time{}
 		c.GoesAt, c.Rule, c.TakenBack = time.Time{}, "", oneLine(why)

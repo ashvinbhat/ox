@@ -238,6 +238,10 @@ func TestTellsYouAfterShowsInTheEveningNote(t *testing.T) {
 	undone.Undone = at("14:00")
 	merged := call("c5", "oncall", "Re-review backend#7101?")
 	merged.State, merged.Auto, merged.Why, merged.Updated = cards.Withdrawn, true, "its PR merged", at("15:00")
+	// Undone after the day's end, from the note he was reading: it stays
+	// on that note, marked undone.
+	late := call("c9", "delight", "Snooze the post?")
+	late.Undone, late.OxAt, late.Noted = at("23:00"), at("18:00"), "Snooze"
 	all := []cards.Card{
 		by("c1", cards.InAfter, at("10:00")),
 		by("c2", cards.InAhead, at("11:00")),
@@ -247,6 +251,7 @@ func TestTellsYouAfterShowsInTheEveningNote(t *testing.T) {
 		by("c6", cards.InAfter, at("22:40")), // after the day's end: tomorrow's note
 		by("c7", cards.InAfter, at("08:00").Add(-24*time.Hour)),             // yesterday
 		answered("c8", "delight", "Yes", "Yes", cards.InToday, at("12:00")), // his own answer
+		late,
 	}
 	acts := []drover.Act{
 		{ID: "a1", Kind: drover.ActMemory, State: drover.ActDone, Line: "Saved a memory", Done: at("09:00")},
@@ -258,7 +263,7 @@ func TestTellsYouAfterShowsInTheEveningNote(t *testing.T) {
 	for _, l := range e.Lines {
 		got = append(got, l.ID+":"+l.Undo)
 	}
-	want := "a1:/drover/acts/a1/undo,c1:/cards/c1/undo,c2:/cards/c2/undo,c3:/cards/c3/undo,c4:,c5:/cards/c5/keep"
+	want := "a1:/drover/acts/a1/undo,c1:/cards/c1/undo,c2:/cards/c2/undo,c3:/cards/c3/undo,c4:,c5:/cards/c5/keep,c9:"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("lines = %v\nwant %s", got, want)
 	}
@@ -267,6 +272,17 @@ func TestTellsYouAfterShowsInTheEveningNote(t *testing.T) {
 	}
 	if !strings.Contains(e.Lines[2].Text, "after its 15-minute wait") || !strings.Contains(e.Lines[3].Text, "didn't need to ask") {
 		t.Errorf("words = %q, %q", e.Lines[2].Text, e.Lines[3].Text)
+	}
+	start := cards.Card{Kind: cards.Start, Question: "Start the goal: Sample?", Answer: "Start", AnsweredIn: cards.InAfter}
+	snooze := cards.Card{Kind: cards.Call, Question: "Re-review it?", Answer: "Later", AnsweredIn: cards.InRule}
+	if got := autoWords(start); got != "Start the goal: Sample, on the track's level" {
+		t.Errorf("start words = %q", got)
+	}
+	if got := autoWords(snooze); got != "Later: Re-review it, as you said ox didn't need to ask" {
+		t.Errorf("rule words = %q", got)
+	}
+	if got := autoWords(late); got != "Snooze the post" {
+		t.Errorf("undone words = %q", got)
 	}
 	if !strings.Contains(Never, "sends as you, merges, deletes, prod") {
 		t.Errorf("never = %q", Never)

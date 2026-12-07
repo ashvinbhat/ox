@@ -115,7 +115,9 @@
   let loading = false;
   const busyTyping = () => {
     const a = document.activeElement;
-    return (a && today.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.value) || today.querySelector('.editing');
+    // A tick box has a value too, but nothing is being typed into it.
+    const typing = a && today.contains(a) && a.matches('textarea, input:not([type=checkbox]):not([type=radio])') && a.value;
+    return typing || today.querySelector('.editing');
   };
   async function reload(force) {
     if (loading) return;

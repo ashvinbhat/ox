@@ -85,7 +85,7 @@
 <div class="crow-line">
 <span class="chip {{.Tone}}">{{.Chip}}</span>{{if .TrackName}}<span class="chip grey">{{.TrackName}}</span>{{else}}<span class="nochip"></span>{{end}}
 {{- if .Chat}}<a class="crow-text" href="{{href .Open}}">{{.Question}}</a>
-{{- else}}<button type="button" class="crow-text" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Question}}</button>{{end}}
+{{- else}}<button type="button" class="crow-text" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Question}}{{if .GoesIn}}<span class="crow-goes" data-goes="{{.GoesIn}}">Goes with “{{.Goes}}” in <b class="goes-left">15:00</b> unless you stop it</span>{{end}}</button>{{end}}
 {{- if .Main.URL}}<a class="btn soft sm main" href="{{href .Main.URL}}"{{if .Main.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Main.Label}}{{if .Main.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>
 {{- else if .Main.Answer}}<button type="button" class="btn soft sm main" data-answer="{{.Main.Answer}}" data-card="{{.ID}}" data-hash="{{.Hash}}" data-where="today">{{.Main.Label}}</button>
 {{- else}}<button type="button" class="btn soft sm main" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Main.Label}}</button>{{end}}
@@ -129,7 +129,7 @@
 {{- $v := .V -}}
 <div class="cfull" data-card="{{$v.ID}}" data-hash="{{$v.Hash}}" data-where="{{.Where}}" data-kind="{{$v.Kind}}">
 {{- with $v.TakenBack}}<p class="taken">{{.}}</p>{{end}}
-{{- if $v.GoesAt}}<p class="goes" data-goes="{{$v.GoesAt}}"><span class="goes-text">Goes with “{{$v.Goes}}” in <b class="goes-left">15 min</b> unless you stop it.</span><button type="button" class="btn soft sm" data-card-do="stop">Stop</button></p>{{end}}
+{{- if $v.GoesIn}}<p class="goes" data-goes="{{$v.GoesIn}}"><span class="goes-text">Goes with “{{$v.Goes}}” in <b class="goes-left">15 min</b> unless you stop it.</span><button type="button" class="btn soft sm" data-card-do="stop">Stop</button></p>{{end}}
 {{- with $v.Note}}<p class="cnote">{{.}}</p>{{end}}
 {{- if eq $v.Day "morning"}}{{template "morningitems" $v}}{{else if eq $v.Day "friday"}}{{template "fridayitems" $v}}{{end}}
 {{- if $v.Text}}
