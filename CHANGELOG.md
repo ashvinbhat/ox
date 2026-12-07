@@ -481,6 +481,9 @@ mission harness is frozen.
   backup is an "ox problem:" line.
 
 ### Fixed
+- Today could show a Drover chat's permission as "Drover asks before
+  running something" instead of the command it asks about, when Claude's
+  tool line reached the chat's log after the card.
 - The engine raised a card for a thread whose question you had dropped,
   asking "What should it do?". A thread whose question you dropped or
   snoozed, or a merged PR settled, now gets no engine card, and Today again

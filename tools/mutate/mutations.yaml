@@ -643,6 +643,11 @@
   from: "if answered[ev.ID] {"
   to: "if false {"
 
+- why: Today shows the waiting card's command even when the tool line logs after it
+  file: internal/drover/view.go
+  from: "if m.State == StatePermit {"
+  to: "if false {"
+
 - why: Ask Drover why never lets the call run
   file: internal/drover/permit.go
   from: "out = map[string]any{\"behavior\": \"deny\", \"message\": \"Ashvin hasn't said no."
