@@ -147,6 +147,46 @@
   from: "case p.State == \"OPEN\" && isOpen[ref]:"
   to: "case p.State == \"OPEN\":"
 
+- why: a session with no Notion token skips the ticket sync, recording no attempt or failure
+  file: internal/cli/work.go
+  from: "if r.noToken {\n\t\tskippedTickets(r.home, now)"
+  to: "if false {\n\t\tskippedTickets(r.home, now)"
+
+- why: a session whose environment lost the token secrets.env names doesn't sync tickets
+  file: internal/cli/work.go
+  from: "return !ok || token == \"\""
+  to: "return !ok && ok && token == token"
+
+- why: a Drover chat or a crew run doesn't sync tickets
+  file: internal/cli/work.go
+  from: "if v, ok := lookup(marker); ok && v != \"\" {"
+  to: "if v, ok := lookup(marker); false && ok && v != \"\" {"
+
+- why: a session with the Notion token syncs tickets
+  file: internal/cli/work.go
+  from: "return !ok || token == \"\""
+  to: "return ok || !ok || token == token"
+
+- why: the hook keeps work in yoke when it skips the ticket sync
+  file: internal/cli/work.go
+  from: "_, workErr := jobs.Run(r.home, jobWork, workEvery, workLimit, r.keep)"
+  to: "_, workErr := jobs.Run(r.home, jobWork, workEvery, workLimit, func() error { if r.noToken { return nil }; return r.keep() })"
+
+- why: a refresh by hand keeps work in yoke when it can't sync tickets
+  file: internal/cli/work.go
+  from: "\tworkErr := r.keep()\n"
+  to: "\tvar workErr error; if !r.noToken { workErr = r.keep() }\n"
+
+- why: a refresh by hand with no Notion token says why and runs no yoke sync
+  file: internal/cli/work.go
+  from: "if r.noToken {\n\t\tfmt.Fprintln(r.errOut, noTicketsHere)\n\t} else {\n\t\tticketsErr = r.tickets()"
+  to: "if false {\n\t\tfmt.Fprintln(r.errOut, noTicketsHere)\n\t} else {\n\t\tticketsErr = r.tickets()"
+
+- why: a skipped ticket sync is logged once a day, not every few minutes
+  file: internal/cli/work.go
+  from: "strings.TrimSpace(string(b)) == day {"
+  to: "strings.TrimSpace(string(b)) == \"never\" {"
+
 - why: only pending findings count as waiting for his go
   file: internal/cli/now.go
   from: "case t.HasTag(work.TagFinding) && t.Status == yokecli.StatusPending:"
@@ -396,6 +436,11 @@
   file: internal/crew/env.go
   from: "if _, secret := secrets[name]; secret && !want[name] {"
   to: "if false {"
+
+- why: every crew agent process names its run, so its hooks know it has no secret
+  file: internal/crew/agent.go
+  from: "cmd.Env = append(c.env, RunEnv+\"=\"+filepath.Base(s.Dir))"
+  to: "cmd.Env = c.env"
 
 - why: a refusal Claude reports on its own line shows as blocked
   file: internal/crew/claude.go

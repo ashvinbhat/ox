@@ -189,6 +189,11 @@ func Sync() (string, error) {
 	return Exec("sync")
 }
 
+// SyncDryRun reads Notion and says what Sync would change, writing nothing.
+func SyncDryRun() (string, error) {
+	return Exec("sync", "--dry-run")
+}
+
 // HasTag reports a task carrying tag.
 func (t Task) HasTag(tag string) bool {
 	for _, x := range t.Tags {
