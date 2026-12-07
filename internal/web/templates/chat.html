@@ -25,7 +25,7 @@
 <div class="page chat-shell">
 <header class="top">
 <button type="button" class="rail-show" data-rail="show" aria-controls="rail" aria-expanded="false" title="Show the list (⌘\)">{{template "mark"}}<span class="sr">Show the list</span></button>
-<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a><span class="slash" aria-hidden="true">/</span>{{if .TrackName}}<a href="{{href (print "/?track=" .Track)}}">{{.TrackName}}</a><span class="slash" aria-hidden="true">/</span>{{end}}<b id="chat-title">{{if .TrackName}}This track's chat{{else if .Title}}{{.Title}}{{else}}New chat{{end}}</b></nav>
+<nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a><span class="slash" aria-hidden="true">/</span>{{if .TrackName}}<a href="{{href (print "/?track=" .Track)}}">{{.TrackName}}</a><span class="slash" aria-hidden="true">/</span>{{end}}<b id="chat-title"{{if .TrackName}} data-fixed="1"{{end}}>{{if .TrackName}}This track's chat{{else if .Title}}{{.Title}}{{else}}New chat{{end}}</b></nav>
 <span class="chip grey">{{if .TrackName}}tells Drover a line after each turn{{else}}chat{{end}}</span>
 <span class="head-actions">
 {{- if .Fresh}}<button type="button" class="btn soft sm when-open" data-action="fresh"{{if not .CanFresh}} hidden{{end}} title="Start a new session from what carries over. This one goes to Archive.">New chat</button>{{end}}

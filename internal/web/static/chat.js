@@ -147,7 +147,8 @@
         showHeld(d.queued || '');
       }
       if (steers) showHeld(d.queued || '');
-      if (d.title) {
+      // A track's chat keeps its name: the track's, in the crumbs.
+      if (d.title && !title.dataset.fixed) {
         title.textContent = d.title;
         document.title = d.title + ' · ox';
       }

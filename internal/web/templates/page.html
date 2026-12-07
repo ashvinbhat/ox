@@ -124,7 +124,7 @@
 
 {{define "startbox" -}}
 <form class="start" id="start" data-post="/drover/say" data-track="{{.Track}}" autocomplete="off">
-<label for="start-box" class="sr">Start something with Drover</label>
+<label for="start-box" class="sr">{{if .Track}}Start something with this track&#39;s chat{{else}}Start something with Drover{{end}}</label>
 <input id="start-box" type="text" maxlength="4000" placeholder="{{.Placeholder}}" enterkeyhint="send">
 {{- with .Picks}}
 <label for="start-track" class="sr">Track</label>
