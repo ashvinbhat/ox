@@ -4,11 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
+	"syscall"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -20,6 +23,12 @@ import (
 // every command it would run, and allows it with no card only when every one
 // is a known read with safe flags. Anything it can't prove still asks: a
 // parse error, an unknown command, an interpreter, a redirect to a file.
+//
+// What runs is what ox checked: an allowed command runs rewritten, each
+// tool as "command cat" or "builtin cd", so an alias or a function in his
+// shell (cat is bat, grep is Claude's own) can't run in its place, and git
+// as "git -c safe.bareRepository=explicit", so a bare repo a PR commits
+// into a folder can't bring its own config.
 
 // cmdKind is what a command is, from the least to the most a card is needed.
 type cmdKind int
@@ -38,6 +47,7 @@ type shellVerdict struct {
 	Why   string     // for an ask or a refusal: what ox couldn't prove, or the secret
 	Books []bookCall // the bookkeeping commands, in order
 	Send  *sendCall  // the one send
+	Run   string     // the command to run when ox allows it: rewritten past aliases
 }
 
 // shellPolicy is what a command is checked against.
@@ -80,16 +90,23 @@ func classifyBash(cmd string, p shellPolicy) shellVerdict {
 	if strings.TrimSpace(cmd) == "" {
 		return shellVerdict{Kind: kindAsk, Why: "it's empty"}
 	}
+	if len(cmd) > maxCommand {
+		return shellVerdict{Kind: kindAsk, Why: "it's too long for ox to check"}
+	}
 	var out shellVerdict
+	var edits map[uint][]string
 	for i, lang := range []syntax.LangVariant{syntax.LangBash, syntax.LangZsh} {
 		f, err := syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(cmd), "")
 		if err != nil {
 			return shellVerdict{Kind: kindAsk, Why: "ox can't parse it as " + lang.String()}
 		}
-		a := &analysis{p: p}
+		a := &analysis{p: p, record: i == 0, edits: map[uint][]string{}, seen: map[string]bool{}}
 		e := newEnv(p)
 		a.stmts(f.Stmts, e)
 		v := a.verdict()
+		if i == 0 {
+			edits = a.edits
+		}
 		if i == 0 || v.Kind > out.Kind {
 			out = v
 		}
@@ -97,7 +114,47 @@ func classifyBash(cmd string, p shellPolicy) shellVerdict {
 			return out
 		}
 	}
+	out.Run = applyEdits(cmd, edits)
 	return out
+}
+
+// The bounds on what ox checks: past them it asks.
+const (
+	maxCommand = 16 << 10 // bytes in a command
+	maxSteps   = 2000     // statements ox follows, loops' passes counted
+	maxVars    = 256      // variables a command sets
+	maxPasses  = 16       // passes through a loop before its state settles
+)
+
+// builtinNames run as "builtin x", commandNames as "command x": the shell's
+// own, or the program on PATH, never an alias or a function.
+var (
+	builtinNames = []string{"cd", "echo", "test", "[", "read", "pwd", "true", "false", ":"}
+	commandNames = []string{"cat", "head", "tail", "wc", "cut", "sort", "uniq", "tr", "grep", "egrep", "fgrep", "jq", "shasum",
+		"stat", "ls", "date", "basename", "dirname", "realpath", "printf", "git", "gh", "ox", "yoke"}
+)
+
+// insert notes text to put in the command at a byte offset.
+func (a *analysis) insert(at uint, text string) {
+	if a.record && !slices.Contains(a.edits[at], text) {
+		a.edits[at] = append(a.edits[at], text)
+	}
+}
+
+// applyEdits puts each insertion into the command, last first.
+func applyEdits(cmd string, edits map[uint][]string) string {
+	at := make([]uint, 0, len(edits))
+	for k := range edits {
+		at = append(at, k)
+	}
+	sort.Slice(at, func(i, j int) bool { return at[i] > at[j] })
+	for _, k := range at {
+		if int(k) > len(cmd) {
+			continue
+		}
+		cmd = cmd[:k] + strings.Join(edits[k], "") + cmd[k:]
+	}
+	return cmd
 }
 
 // analysis walks one parse tree.
@@ -110,6 +167,15 @@ type analysis struct {
 	depth int
 	// pathArgs are the file values of the flags the last parse read.
 	pathArgs []val
+	// cur is the command being checked, for where to rewrite it.
+	cur *syntax.CallExpr
+	// record says this walk's rewrites are kept: the bash tree's offsets.
+	record bool
+	edits  map[uint][]string
+	steps  int
+	// seen are the paths already checked; walked counts the files looked at.
+	seen   map[string]bool
+	walked int
 }
 
 func (a *analysis) verdict() shellVerdict {
@@ -222,8 +288,10 @@ func (a *analysis) stmts(ss []*syntax.Stmt, e *env) (ok, bad *env) {
 			return e, e
 		}
 		cur := e
-		if i > 0 {
+		if i > 0 && ok != bad {
 			cur = union(ok, bad)
+		} else if i > 0 {
+			cur = ok
 		}
 		ok, bad = a.stmt(s, cur)
 	}
@@ -233,6 +301,11 @@ func (a *analysis) stmts(ss []*syntax.Stmt, e *env) (ok, bad *env) {
 // stmt follows one statement: the state if it succeeds and if it fails.
 func (a *analysis) stmt(s *syntax.Stmt, e *env) (ok, bad *env) {
 	if a.stopped() {
+		return e, e
+	}
+	a.steps++
+	if a.steps > maxSteps {
+		a.ask("it's too long for ox to check")
 		return e, e
 	}
 	if s.Background || s.Coprocess || s.Disown {
@@ -299,9 +372,18 @@ func (a *analysis) command(c syntax.Command, e *env) (ok, bad *env) {
 		u := union(ends...)
 		return u, u
 	case *syntax.WhileClause:
-		co, cb := a.stmts(c.Cond, e)
-		bo, bb := a.stmts(c.Do, co)
-		u := union(e, co, cb, bo, bb)
+		var exits []*env
+		u := a.loop(e, func(s *env) *env {
+			co, cb := a.stmts(c.Cond, s)
+			exits = append(exits, cb)
+			if c.Until {
+				co, cb = cb, co
+				exits[len(exits)-1] = cb
+			}
+			bo, bb := a.stmts(c.Do, co)
+			return union(bo, bb)
+		})
+		u = union(append([]*env{u}, exits...)...)
 		return u, u
 	case *syntax.ForClause:
 		if c.Select {
@@ -324,25 +406,32 @@ func (a *analysis) command(c syntax.Command, e *env) (ok, bad *env) {
 		if len(it.Items) == 0 && it.InPos.IsValid() == false && it.Lparen.IsValid() == false {
 			items = []val{{}} // the positional parameters
 		}
-		ends := []*env{e}
-		each := items
 		known := len(items) <= 32
 		for _, v := range items {
 			if !v.known || v.glob {
 				known = false
 			}
 		}
+		name := it.Name.Value
 		if !known {
-			each = []val{{}}
+			// ox can't list the items: each pass sets the name to something
+			// unknown, until the state settles.
+			u := a.loop(e, func(s *env) *env {
+				be := s.clone()
+				be.vars[name] = val{}
+				bo, bb := a.stmts(c.Do, be)
+				return union(bo, bb)
+			})
+			return u, u
 		}
-		for _, v := range each {
-			be := e.clone()
-			be.vars[it.Name.Value] = val{s: v.s, known: v.known && !v.glob}
+		cur := e
+		for _, v := range items {
+			be := cur.clone()
+			be.vars[name] = val{s: v.s, known: true}
 			bo, bb := a.stmts(c.Do, be)
-			ends = append(ends, bo, bb)
+			cur = union(bo, bb)
 		}
-		u := union(ends...)
-		return u, u
+		return cur, cur
 	case *syntax.CaseClause:
 		a.word(c.Word, e, false)
 		ends := []*env{e}
@@ -372,6 +461,43 @@ func (a *analysis) command(c syntax.Command, e *env) (ok, bad *env) {
 		a.ask("ox doesn't follow %T", c)
 	}
 	return e, e
+}
+
+// loop follows a loop body pass by pass, each from every state the loop
+// may be in at its top, until no pass adds a state. The state is the end
+// of every pass: a loop may stop after any of them.
+func (a *analysis) loop(e *env, pass func(*env) *env) *env {
+	cur := e
+	for i := 0; i < maxPasses; i++ {
+		if a.stopped() {
+			return cur
+		}
+		next := union(cur, pass(cur))
+		if sameEnv(next, cur) {
+			return next
+		}
+		cur = next
+	}
+	a.ask("a loop whose state ox can't settle")
+	return cur
+}
+
+// sameEnv says two states hold the same folders and variables.
+func sameEnv(x, y *env) bool {
+	if (x.cwds == nil) != (y.cwds == nil) || len(x.cwds) != len(y.cwds) || len(x.vars) != len(y.vars) {
+		return false
+	}
+	for _, c := range x.cwds {
+		if !slices.Contains(y.cwds, c) {
+			return false
+		}
+	}
+	for k, v := range x.vars {
+		if w, ok := y.vars[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
 }
 
 // test checks a [[ … ]]: arithmetic and -v can run commands in bash.
@@ -469,6 +595,8 @@ func isDigits(s string) bool {
 // asks.
 var unsafeNames = regexp.MustCompile(`^(PATH|IFS|PAGER|MANPAGER|EDITOR|VISUAL|BROWSER|SHELL|ENV|CDPATH|FPATH|HOME|PWD|OLDPWD|PS[0-9]|PROMPT_COMMAND|TMPDIR|LANG|TERM|TZ|GLOBIGNORE|SHELLOPTS|BASHOPTS|POSIXLY_CORRECT|HISTFILE|MAIL|MAILPATH|FCEDIT|INPUTRC|HOSTALIASES|COLUMNS|LINES|USER|LOGNAME|ZDOTDIR|NULLCMD|READNULLCMD|TMPPREFIX|module_path|path|fpath|cdpath|manpath|(GIT|GH|GITHUB|LESS|LD|DYLD|BASH|XDG|OX|YOKE|JQ|SSH|NODE|NPM|PYTHON|PERL|RUBY|GO|LC|GREP|ZSH|CLAUDE|ANTHROPIC)[A-Za-z0-9_]*)$`)
 
+var zshMod = regexp.MustCompile(`^:[A-Za-z&]`)
+
 var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // varName says a variable may be set: a plain name no allowed command
@@ -502,6 +630,10 @@ func (a *analysis) call(c *syntax.CallExpr, e *env) (ok, bad *env) {
 				v = a.assignWord(as.Value, ne)
 			}
 			ne.vars[as.Name.Value] = val{s: v.s, known: v.known}
+			if len(ne.vars) > maxVars {
+				a.ask("it sets too many variables for ox to follow")
+				return e, e
+			}
 		}
 		return ne, ne
 	}
@@ -517,6 +649,16 @@ func (a *analysis) call(c *syntax.CallExpr, e *env) (ok, bad *env) {
 		a.ask("ox can't tell which command runs")
 		return e, e
 	}
+	switch {
+	case slices.Contains(builtinNames, name.s):
+		a.insert(c.Args[0].Pos().Offset(), "builtin ")
+	case slices.Contains(commandNames, name.s):
+		a.insert(c.Args[0].Pos().Offset(), "command ")
+	}
+	if name.s == "git" {
+		a.insert(c.Args[0].End().Offset(), " -c safe.bareRepository=explicit")
+	}
+	a.cur = c
 	return a.run(name.s, words[1:], e)
 }
 
@@ -548,6 +690,9 @@ func (a *analysis) word(w *syntax.Word, e *env, quoted bool) val {
 	if w == nil {
 		return out
 	}
+	if a.zshModifier(w.Parts) {
+		return val{}
+	}
 	for i, part := range w.Parts {
 		v := a.part(part, e, i == 0, quoted)
 		out.s += v.s
@@ -571,6 +716,9 @@ func (a *analysis) part(p syntax.WordPart, e *env, first, quoted bool) val {
 		return val{s: p.Value, known: true}
 	case *syntax.DblQuoted:
 		out := val{known: true}
+		if a.zshModifier(p.Parts) {
+			return val{}
+		}
 		for _, q := range p.Parts {
 			var v val
 			if l, isLit := q.(*syntax.Lit); isLit {
@@ -608,6 +756,21 @@ func (a *analysis) part(p syntax.WordPart, e *env, first, quoted bool) val {
 		a.ask("ox doesn't follow %T", p)
 	}
 	return val{}
+}
+
+// zshModifier says a $name runs straight into :letter or [..]: zsh reads
+// $v:h, $v:s/a/b/ and $v[1] as a modifier and a subscript, which the parser
+// leaves as text. A colon before anything else stays a colon.
+func (a *analysis) zshModifier(parts []syntax.WordPart) bool {
+	for i := 0; i+1 < len(parts); i++ {
+		pe, isParam := parts[i].(*syntax.ParamExp)
+		l, isLit := parts[i+1].(*syntax.Lit)
+		if isParam && pe.Short && isLit && (zshMod.MatchString(l.Value) || strings.HasPrefix(l.Value, "[")) {
+			a.ask("$%s%s is a zsh modifier or subscript", pe.Param.Value, l.Value)
+			return true
+		}
+	}
+	return false
 }
 
 // lit is an unquoted literal: backslash escapes, ~ at the start, glob
@@ -723,7 +886,9 @@ func (a *analysis) param(p *syntax.ParamExp, e *env, quoted bool) val {
 			return val{}
 		case syntax.RemSmallSuffix, syntax.RemLargeSuffix, syntax.RemSmallPrefix, syntax.RemLargePrefix:
 			if v.known && pat.known {
-				return val{s: trimPattern(v.s, pat.s, p.Exp.Op), known: true}
+				if t, ok := trimPattern(v.s, pat.s, p.Exp.Op); ok {
+					return val{s: t, known: true}
+				}
 			}
 		}
 		return val{}
@@ -739,40 +904,59 @@ func hasVar(e *env, name string) bool {
 	return ok
 }
 
-// trimPattern is ${v%pat}, ${v%%pat}, ${v#pat} and ${v##pat}.
-func trimPattern(v, pat string, op syntax.ParExpOperator) string {
-	re, err := regexp.Compile("^" + globRegexp(pat, true) + "$")
-	if err != nil {
-		return v
+// trimPattern is ${v%pat}, ${v%%pat}, ${v#pat} and ${v##pat}, for a
+// pattern of plain characters, * and ?: anything else (a class, a zsh
+// operator) and ox doesn't know the value.
+func trimPattern(v, pat string, op syntax.ParExpOperator) (string, bool) {
+	var b strings.Builder
+	for i := 0; i < len(pat); i++ {
+		switch ch := pat[i]; {
+		case ch >= 0x80:
+			return "", false
+		case ch == '*':
+			b.WriteString(".*")
+		case ch == '?':
+			b.WriteString(".")
+		case strings.IndexByte(`[]\^#~()|<>`, ch) >= 0:
+			return "", false
+		default:
+			b.WriteString(regexp.QuoteMeta(string(ch)))
+		}
 	}
+	for i := 0; i < len(v); i++ {
+		if v[i] >= 0x80 {
+			return "", false
+		}
+	}
+	re := regexp.MustCompile("(?s)^" + b.String() + "$")
 	n := len(v)
 	switch op {
 	case syntax.RemSmallSuffix:
 		for i := n; i >= 0; i-- {
 			if re.MatchString(v[i:]) {
-				return v[:i]
+				return v[:i], true
 			}
 		}
 	case syntax.RemLargeSuffix:
 		for i := 0; i <= n; i++ {
 			if re.MatchString(v[i:]) {
-				return v[:i]
+				return v[:i], true
 			}
 		}
 	case syntax.RemSmallPrefix:
 		for i := 0; i <= n; i++ {
 			if re.MatchString(v[:i]) {
-				return v[i:]
+				return v[i:], true
 			}
 		}
 	case syntax.RemLargePrefix:
 		for i := n; i >= 0; i-- {
 			if re.MatchString(v[:i]) {
-				return v[i:]
+				return v[i:], true
 			}
 		}
 	}
-	return v
+	return v, true
 }
 
 // globRegexp turns a shell glob into a regexp: * and ** match anything
@@ -821,15 +1005,27 @@ func globRegexp(g string, slashes bool) string {
 	return b.String()
 }
 
-// fileHash is a file's sha256, for a send's key: a changed file is a
-// different send.
-func fileHash(path string) string {
-	b, err := os.ReadFile(path)
+// maxSendFile is the largest file a send's key hashes.
+const maxSendFile = 4 << 20
+
+// sendHash is a file's sha256, for a send's key: a changed file is a
+// different send. A file that isn't a plain file of at most 4 MB (a fifo,
+// a device) has why set, and nothing is read.
+func sendHash(path string) (sum, why string) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "missing"
+		return "", "is missing"
 	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxSendFile {
+		return "", "isn't a plain file of at most 4 MB"
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, maxSendFile+1)); err != nil {
+		return "", "can't be read"
+	}
+	return hex.EncodeToString(h.Sum(nil)), ""
 }
 
 // readPolicy is the policy for a chat: reads may touch its folder (unless
@@ -868,7 +1064,9 @@ func classifyRead(path string, p shellPolicy) shellVerdict {
 		return shellVerdict{Kind: kindAsk, Why: "a relative path"}
 	}
 	a := &analysis{p: p}
-	a.checkPath(path, readOpts{})
+	for _, q := range bothWays(filepath.Clean(path), path) {
+		a.checkPath(q, readOpts{})
+	}
 	return a.verdict()
 }
 

@@ -65,10 +65,12 @@ mission harness is frozen.
   unknown command, `python -c`, `eval` or anything ox can't parse still
   asks. Reads of secret files are refused, not asked: every path is
   resolved (`cd`, `~`, `$HOME`, symlinks, globs, `grep -r` walks) against
-  the secret denies, and reads outside the working folder, `~/.ox`,
-  `~/.claude` and temp ask. A send you allowed isn't asked again within
-  the hour: the same command, PR and words, and the same file contents for
-  `--file`, with any pipe tail. ox and yoke bookkeeping (`yoke add|done|note`,
+  the secret denies (which cover ox's home wherever `OX_HOME` puts it),
+  and reads outside the working folder, ox's home, `~/.claude/projects`
+  and `skills`, and temp ask. gh stays on github.com: a URL to another
+  host, `-R host/owner/repo` or `--hostname` asks. A send you allowed
+  isn't asked again within the hour: the same command, PR and words, and
+  the same file contents for `--file`, with any pipe tail. ox and yoke bookkeeping (`yoke add|done|note`,
   `ox journal add`, `ox review record|ask`) just runs and shows as ✓ lines
   with Undo, read from yoke's log, the journal and the review ledger: Undo
   marks an added task dropped, puts a status back, takes a journal entry

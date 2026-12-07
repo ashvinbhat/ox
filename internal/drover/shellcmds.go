@@ -11,13 +11,16 @@ import (
 
 // The commands ox knows, and what each one may do. A command not here asks.
 
-// argSpec is how a command takes its arguments.
+// argSpec is how a command takes its arguments: every flag it may get is
+// listed, and any other flag asks. Long flags match exactly: the tools take
+// any unambiguous prefix, so an abbreviation could be a flag not listed.
 type argSpec struct {
-	shortVal   string          // short flags that take a value
-	longVal    []string        // long flags that take a value
-	refuse     string          // short flags that write or run something
-	refuseLong []string        // long flags that write or run something; GNU takes any unambiguous prefix
-	pathFlag   map[string]bool // flags whose value is a file it reads ("f", "--from-file")
+	short    string          // short flags that take no value
+	shortVal string          // short flags that take a value
+	long     []string        // long flags that take no value
+	longVal  []string        // long flags that take a value: --x v or --x=v
+	longOpt  []string        // long flags whose value is optional: --x or --x=v
+	pathFlag map[string]bool // flags whose value is a file it reads ("-f", "--file")
 }
 
 // cmdArgs is a command's arguments split into flags and the rest.
@@ -35,7 +38,9 @@ func (p cmdArgs) has(names ...string) bool {
 	return false
 }
 
-// parse splits args by spec. An unknown word asks: it could be any flag.
+// parse splits args by spec. A flag not in the spec asks, and so does a
+// flag after the first other word: BSD tools read it as a file, GNU ones
+// as a flag, and ox can't tell which runs.
 func (a *analysis) parse(cmd string, args []val, s argSpec) (cmdArgs, bool) {
 	out := cmdArgs{flags: map[string][]val{}}
 	add := func(k string, v val) {
@@ -44,64 +49,77 @@ func (a *analysis) parse(cmd string, args []val, s argSpec) (cmdArgs, bool) {
 			a.pathArgs = append(a.pathArgs, v)
 		}
 	}
+	next := func(i *int, name string) (val, bool) {
+		if *i+1 >= len(args) {
+			a.ask("%s %s needs a value", cmd, name)
+			return val{}, false
+		}
+		*i++
+		if !args[*i].known {
+			a.ask("%s %s gets a value ox can't know", cmd, name)
+			return val{}, false
+		}
+		return args[*i], true
+	}
 	for i := 0; i < len(args); i++ {
 		w := args[i]
 		if !w.known {
 			a.ask("%s gets a word ox can't know before it runs", cmd)
 			return out, false
 		}
+		flag := strings.HasPrefix(w.s, "-") && len(w.s) > 1
+		if flag && len(out.pos) > 0 && w.s != "--" {
+			a.ask("%s gets %s after a file name", cmd, w.s)
+			return out, false
+		}
 		switch {
 		case w.s == "--":
 			out.pos = append(out.pos, args[i+1:]...)
 			return out, true
-		case strings.HasPrefix(w.s, "--") && len(w.s) > 2:
+		case strings.HasPrefix(w.s, "--"):
 			name, value, hasValue := strings.Cut(w.s, "=")
-			for _, bad := range s.refuseLong {
-				if name == "--"+bad || (len(name) >= 5 && strings.HasPrefix("--"+bad, name)) {
-					a.ask("%s %s writes or runs something", cmd, name)
+			n := name[2:]
+			switch {
+			case slices.Contains(s.long, n) && !hasValue:
+				add(name, val{known: true})
+			case slices.Contains(s.longOpt, n):
+				add(name, val{s: value, known: true})
+			case slices.Contains(s.longVal, n):
+				if hasValue {
+					add(name, val{s: value, known: true})
+					continue
+				}
+				v, ok := next(&i, name)
+				if !ok {
 					return out, false
 				}
+				add(name, v)
+			default:
+				a.ask("%s %s isn't a flag ox knows", cmd, name)
+				return out, false
 			}
-			if slices.Contains(s.longVal, name[2:]) && !hasValue {
-				if i+1 >= len(args) {
-					a.ask("%s %s needs a value", cmd, name)
-					return out, false
-				}
-				i++
-				if !args[i].known {
-					a.ask("%s %s gets a value ox can't know", cmd, name)
-					return out, false
-				}
-				add(name, args[i])
-				continue
-			}
-			add(name, val{s: value, known: true})
-		case strings.HasPrefix(w.s, "-") && len(w.s) > 1 && !isDigits(w.s[1:]):
+		case flag:
 			cluster := w.s[1:]
 			for j := 0; j < len(cluster); j++ {
 				ch := cluster[j]
-				if strings.IndexByte(s.refuse, ch) >= 0 {
-					a.ask("%s -%c writes or runs something", cmd, ch)
-					return out, false
-				}
-				if strings.IndexByte(s.shortVal, ch) >= 0 {
+				switch {
+				case strings.IndexByte(s.shortVal, ch) >= 0:
 					if j+1 < len(cluster) {
 						add("-"+string(ch), val{s: cluster[j+1:], known: true})
 					} else {
-						if i+1 >= len(args) {
-							a.ask("%s -%c needs a value", cmd, ch)
+						v, ok := next(&i, "-"+string(ch))
+						if !ok {
 							return out, false
 						}
-						i++
-						if !args[i].known {
-							a.ask("%s -%c gets a value ox can't know", cmd, ch)
-							return out, false
-						}
-						add("-"+string(ch), args[i])
+						add("-"+string(ch), v)
 					}
-					break
+					j = len(cluster)
+				case strings.IndexByte(s.short, ch) >= 0:
+					add("-"+string(ch), val{known: true})
+				default:
+					a.ask("%s -%c isn't a flag ox knows", cmd, ch)
+					return out, false
 				}
-				add("-"+string(ch), val{known: true})
 			}
 		default:
 			out.pos = append(out.pos, w)
@@ -110,48 +128,66 @@ func (a *analysis) parse(cmd string, args []val, s argSpec) (cmdArgs, bool) {
 	return out, true
 }
 
-// The plain reads, by how they take their arguments.
+// The plain reads, by how they take their arguments: the BSD tools on his
+// Mac, which ox's rewrite runs past any alias or function of the same name.
 var (
-	catSpec  = argSpec{}
-	headSpec = argSpec{shortVal: "nc", longVal: []string{"lines", "bytes"}}
-	tailSpec = argSpec{shortVal: "ncb", longVal: []string{"lines", "bytes", "pid", "sleep-interval", "max-unchanged-stats"}}
-	wcSpec   = argSpec{pathFlag: map[string]bool{"--files0-from": true}, longVal: []string{"files0-from"}}
-	cutSpec  = argSpec{shortVal: "dfcb", longVal: []string{"delimiter", "fields", "characters", "bytes", "output-delimiter"}}
-	sortSpec = argSpec{shortVal: "ktS", refuse: "oT", longVal: []string{"key", "field-separator", "buffer-size", "parallel", "batch-size", "random-source", "files0-from", "sort"},
-		refuseLong: []string{"output", "temporary-directory", "compress-program"},
-		pathFlag:   map[string]bool{"--random-source": true, "--files0-from": true}}
-	uniqSpec  = argSpec{shortVal: "fsw", longVal: []string{"skip-fields", "skip-chars", "check-chars", "group", "all-repeated"}}
-	grepSpec  = argSpec{shortVal: "efmABCdD", longVal: []string{"regexp", "file", "max-count", "after-context", "before-context", "context", "directories", "devices", "include", "exclude", "exclude-dir", "exclude-from", "label", "binary-files"}, pathFlag: map[string]bool{"-f": true, "--file": true, "--exclude-from": true}}
-	shaSpec   = argSpec{shortVal: "a", refuse: "c", longVal: []string{"algorithm"}, refuseLong: []string{"check"}}
-	statSpec  = argSpec{shortVal: "ftc", longVal: []string{"format", "printf"}}
-	jqSpec    = argSpec{shortVal: "fL", longVal: []string{"indent", "from-file"}, pathFlag: map[string]bool{"-f": true, "--from-file": true}}
-	lsSpec    = argSpec{shortVal: "DI", longVal: []string{"block-size", "color", "format", "hide", "ignore", "indicator-style", "quoting-style", "sort", "time", "time-style", "width", "tabsize"}}
-	dateSpec  = argSpec{shortVal: "rvdzI", refuse: "sf", refuseLong: []string{"set", "file"}, longVal: []string{"date", "reference"}}
-	readSpec  = argSpec{refuse: "aupkqAnstdeEiz"}
-	cdSpec    = argSpec{}
-	trSpec    = argSpec{}
-	printSpec = argSpec{refuse: "v"}
+	catSpec  = argSpec{short: "belnstuv"}
+	headSpec = argSpec{shortVal: "nc"}
+	tailSpec = argSpec{short: "qr", shortVal: "nbc"}
+	wcSpec   = argSpec{short: "clmw"}
+	cutSpec  = argSpec{short: "nsw", shortVal: "bcdf"}
+	sortSpec = argSpec{short: "bcCdfghiMmnRrsuVz", shortVal: "ktS",
+		long: []string{"reverse", "numeric-sort", "unique", "ignore-case", "human-numeric-sort", "version-sort",
+			"general-numeric-sort", "month-sort", "stable", "zero-terminated", "ignore-leading-blanks", "dictionary-order",
+			"ignore-nonprinting", "random-sort", "merge"},
+		longVal: []string{"key", "field-separator", "buffer-size"}}
+	uniqSpec = argSpec{short: "cdiu", shortVal: "fs"}
+	grepSpec = argSpec{short: "abcEFGHhIiLlnoqRrsUuvwxz", shortVal: "ABCefmdD",
+		long: []string{"recursive", "ignore-case", "line-number", "count", "files-with-matches", "files-without-match",
+			"fixed-strings", "extended-regexp", "basic-regexp", "word-regexp", "line-regexp", "invert-match", "only-matching",
+			"no-filename", "with-filename", "null", "quiet", "silent", "no-messages", "text", "byte-offset"},
+		longOpt:  []string{"color", "colour", "context"},
+		longVal:  []string{"regexp", "file", "max-count", "after-context", "before-context", "include", "exclude", "exclude-dir", "directories", "devices"},
+		pathFlag: map[string]bool{"-f": true, "--file": true}}
+	shaSpec      = argSpec{short: "bt", shortVal: "a"}
+	statSpec     = argSpec{short: "FLlnqrsx", shortVal: "ft"}
+	jqSpec       = argSpec{short: "nrjcsSeaCMR", shortVal: "f", long: []string{"raw-output", "join-output", "compact-output", "slurp", "null-input", "exit-status", "sort-keys", "ascii-output", "raw-input", "color-output", "monochrome-output", "tab", "seq", "stream", "stream-errors", "unbuffered", "raw-output0"}, longVal: []string{"indent", "from-file"}, pathFlag: map[string]bool{"-f": true, "--from-file": true}}
+	lsSpec       = argSpec{short: "1@ABCFGHLOPRSTUWabcdefghiklmnopqrstuvwxy%,", longOpt: []string{"color"}}
+	dateSpec     = argSpec{short: "jnRu", shortVal: "rvf"}
+	readSpec     = argSpec{short: "r"}
+	cdSpec       = argSpec{}
+	trSpec       = argSpec{short: "Ccdsu"}
+	basenameSpec = argSpec{short: "a", shortVal: "s"}
+	dirnameSpec  = argSpec{}
+	realpathSpec = argSpec{short: "q"}
 )
 
 // jqUnsafe are jq words that read past its input: the environment, or a
-// module or data file off its search path.
-var jqUnsafe = regexp.MustCompile(`\$ENV\b|\$__prog|\b(env|import|include|input_filename|modulemeta|get_search_list|get_jq_origin|get_prog_origin|getpath)\b`)
+// module or data file off its search path. A word after a dot is a field
+// (.env), not the builtin.
+var jqUnsafe = regexp.MustCompile(`\$ENV\b|\$__prog|(^|[^.\w$])(env|import|include|input_filename|modulemeta|get_search_list|get_jq_origin|get_prog_origin)\b`)
 
 // run checks one command by name.
 func (a *analysis) run(name string, args []val, e *env) (ok, bad *env) {
 	a.pathArgs = nil
 	switch name {
-	case "true", "false", ":", "pwd", "echo", "basename", "dirname", "realpath", "test", "[":
+	case "true", "false", ":", "pwd", "echo":
+		return e, e
+	case "test", "[":
+		a.testArgs(name, args)
+		return e, e
+	case "basename", "dirname", "realpath":
+		a.parse(name, args, map[string]argSpec{"basename": basenameSpec, "dirname": dirnameSpec, "realpath": realpathSpec}[name])
 		return e, e
 	case "printf":
-		if len(args) > 0 && (!args[0].known || args[0].s == "-v") {
-			a.ask("printf -v sets a variable")
-		}
+		a.printf(args)
 		return e, e
 	case "tr":
-		for _, w := range args {
-			if w.known && w.glob {
-				a.ask("tr gets an unquoted glob")
+		if p, ok := a.parse(name, args, trSpec); ok {
+			for _, w := range p.pos {
+				if w.glob {
+					a.ask("tr gets an unquoted glob")
+				}
 			}
 		}
 		return e, e
@@ -187,7 +223,7 @@ func (a *analysis) run(name string, args []val, e *env) (ok, bad *env) {
 		}
 	case "wc":
 		if p, ok := a.parse(name, args, wcSpec); ok {
-			a.readPaths(append(p.pos, a.pathArgs...), e, readOpts{})
+			a.readPaths(p.pos, e, readOpts{})
 		}
 	case "cut":
 		if p, ok := a.parse(name, args, cutSpec); ok {
@@ -195,17 +231,21 @@ func (a *analysis) run(name string, args []val, e *env) (ok, bad *env) {
 		}
 	case "sort":
 		if p, ok := a.parse(name, args, sortSpec); ok {
-			a.readPaths(append(p.pos, a.pathArgs...), e, readOpts{})
+			a.readPaths(p.pos, e, readOpts{})
 		}
 	case "uniq":
 		if p, ok := a.parse(name, args, uniqSpec); ok {
-			if len(p.pos) > 1 {
+			pos := p.pos
+			if len(pos) == 2 && pos[1].known && (pos[1].s == "-" || pos[1].s == "/dev/stdout") {
+				pos = pos[:1]
+			}
+			if len(pos) > 1 {
 				a.ask("uniq's second file is where it writes")
 				break
 			}
-			a.readPaths(p.pos, e, readOpts{})
+			a.readPaths(pos, e, readOpts{})
 		}
-	case "shasum", "sha256sum", "md5", "md5sum":
+	case "shasum":
 		if p, ok := a.parse(name, args, shaSpec); ok {
 			a.readPaths(p.pos, e, readOpts{})
 		}
@@ -215,7 +255,7 @@ func (a *analysis) run(name string, args []val, e *env) (ok, bad *env) {
 		}
 	case "ls":
 		if p, ok := a.parse(name, args, lsSpec); ok {
-			a.readPaths(orHere(p.pos), e, readOpts{recursive: p.has("-R", "--recursive")})
+			a.readPaths(orHere(p.pos), e, readOpts{recursive: p.has("-R")})
 		}
 	case "date":
 		if p, ok := a.parse(name, args, dateSpec); ok {
@@ -243,6 +283,47 @@ func (a *analysis) run(name string, args []val, e *env) (ok, bad *env) {
 	return e, e
 }
 
+// testArgs checks test and [: bash's -v and -R evaluate a subscript, and
+// its number comparisons take only numbers here.
+func (a *analysis) testArgs(name string, args []val) {
+	for i, w := range args {
+		if !w.known {
+			continue
+		}
+		switch w.s {
+		case "-v", "-R":
+			a.ask("%s %s can run commands", name, w.s)
+			return
+		case "-eq", "-ne", "-lt", "-le", "-gt", "-ge":
+			for _, j := range []int{i - 1, i + 1} {
+				if j < 0 || j >= len(args) || !args[j].known || !isDigits(strings.TrimPrefix(args[j].s, "-")) {
+					a.ask("%s %s compares a value ox can't know is a number", name, w.s)
+					return
+				}
+			}
+		}
+	}
+}
+
+// printf runs as the BSD printf: zsh's own evaluates a number argument as
+// arithmetic, which can run a command, so a flag, or an argument that could
+// hold one, asks either way.
+func (a *analysis) printf(args []val) {
+	if len(args) == 0 {
+		return
+	}
+	if !args[0].known || strings.HasPrefix(args[0].s, "-") {
+		a.ask("printf with a flag")
+		return
+	}
+	for _, w := range args[1:] {
+		if w.known && strings.ContainsAny(w.s, "$`[(") {
+			a.ask("printf gets an argument that could run a command")
+			return
+		}
+	}
+}
+
 // numFlag reads head's and tail's -15 as -n 15.
 func numFlag(args []val) []val {
 	out := make([]val, 0, len(args))
@@ -263,7 +344,9 @@ func orHere(pos []val) []val {
 	return pos
 }
 
-// cd moves the shell: the read paths after it resolve there.
+// cd moves the shell: the read paths after it resolve there, through its
+// symlinks or not. A relative folder runs as ./folder, so $CDPATH and zsh's
+// cdable_vars can't send it elsewhere.
 func (a *analysis) cd(args []val, e *env) (ok, bad *env) {
 	p, good := a.parse("cd", args, cdSpec)
 	if !good {
@@ -275,19 +358,34 @@ func (a *analysis) cd(args []val, e *env) (ok, bad *env) {
 		ne.cwds = []string{filepath.Clean(a.p.Home)}
 	case 1:
 		w := p.pos[0]
-		if !w.known || w.glob || w.s == "-" {
+		switch {
+		case !w.known || w.glob || w.s == "-" || strings.HasPrefix(w.s, "+"):
 			ne.cwds = nil
-			break
-		}
-		var dirs []string
-		if filepath.IsAbs(w.s) {
-			dirs = []string{filepath.Clean(w.s)}
-		} else if e.cwds != nil {
+		case w.s == "":
+			a.ask("cd to an empty name")
+			return e, e
+		case filepath.IsAbs(w.s):
+			ne.cwds = bothWays(filepath.Clean(w.s), w.s)
+		case e.cwds == nil:
+			ne.cwds = nil
+		default:
+			var dirs []string
 			for _, c := range e.cwds {
-				dirs = append(dirs, filepath.Join(c, w.s))
+				for _, d := range bothWays(filepath.Join(c, w.s), c+"/"+w.s) {
+					if !slices.Contains(dirs, d) {
+						dirs = append(dirs, d)
+					}
+				}
+			}
+			ne.cwds = dirs
+			if len(dirs) > 8 {
+				ne.cwds = nil
 			}
 		}
-		ne.cwds = dirs
+		if w.known && !w.glob && w.s != "-" && !strings.HasPrefix(w.s, "+") && !filepath.IsAbs(w.s) && !dotted(w.s) && a.cur != nil {
+			at := len(args) - len(p.pos) + 1
+			a.insert(a.cur.Args[at].Pos().Offset(), "./")
+		}
 	default:
 		a.ask("cd with two words replaces part of the path in zsh")
 		return e, e
@@ -295,22 +393,35 @@ func (a *analysis) cd(args []val, e *env) (ok, bad *env) {
 	return ne, e
 }
 
+// dotted says a relative path starts at the folder the shell is in.
+func dotted(p string) bool {
+	return p == "." || p == ".." || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../")
+}
+
 func (a *analysis) grep(name string, args []val, e *env) {
 	p, ok := a.parse(name, args, grepSpec)
 	if !ok {
 		return
 	}
-	o := readOpts{recursive: p.has("-r", "-R", "--recursive", "--dereference-recursive")}
+	o := readOpts{recursive: p.has("-r", "-R", "--recursive")}
 	for _, d := range append(p.flags["-d"], p.flags["--directories"]...) {
-		if d.s == "recurse" {
+		switch d.s {
+		case "read", "skip":
+		case "recurse":
 			o.recursive = true
+		default:
+			a.ask("grep -d %s", d.s)
+			return
+		}
+	}
+	for _, d := range append(p.flags["-D"], p.flags["--devices"]...) {
+		if d.s != "read" && d.s != "skip" {
+			a.ask("grep -D %s", d.s)
+			return
 		}
 	}
 	for _, v := range p.flags["--include"] {
 		o.include = append(o.include, v.s)
-	}
-	for _, v := range p.flags["--exclude-dir"] {
-		o.excludeDir = append(o.excludeDir, v.s)
 	}
 	files := p.pos
 	if !p.has("-e", "--regexp", "-f", "--file") {
@@ -345,16 +456,6 @@ func (a *analysis) jq(args []val, e *env) {
 				}
 				i += 2
 				continue
-			case "--args", "--jsonargs":
-				a.ask("jq %s", w.s)
-				return
-			case "-L":
-				a.ask("jq -L loads modules")
-				return
-			}
-			if strings.HasPrefix(w.s, "-L") {
-				a.ask("jq -L loads modules")
-				return
 			}
 		}
 		rest = append(rest, w)
@@ -389,15 +490,60 @@ func (a *analysis) jqFilter(f val) bool {
 	return true
 }
 
-// gitReads are the git subcommands that only read.
-var gitReads = []string{"show", "log", "diff", "status", "rev-parse", "ls-files", "blame", "cat-file", "grep", "merge-base", "branch"}
+// gitSpec is the flags one git read takes. git takes any unambiguous
+// prefix of a long flag, so only these exact names pass. A long flag's
+// value goes after =; a separate word would be read as a path.
+type gitSpec struct {
+	short     string   // single letters, alone or in a cluster
+	shortVal  string   // a letter whose value is glued or the next word (-n 5)
+	shortGlue string   // a letter whose value is glued, never the next word (-U3)
+	long      []string // --x
+	longEq    []string // --x=value
+	digits    bool     // -5
+	pos       string   // "revs": revisions and paths; "list": git branch's patterns
+}
 
-// gitRefuseLong are git options that write a file or run a program. git
-// takes any unambiguous prefix of a long option.
-var gitRefuseLong = []string{"output", "ext-diff", "no-index", "open-files-in-pager", "untracked", "exec", "upload-pack", "receive-pack"}
+var (
+	gitLogLong = []string{"oneline", "graph", "decorate", "no-decorate", "stat", "shortstat", "numstat", "name-only", "name-status",
+		"patch", "no-patch", "no-merges", "merges", "first-parent", "reverse", "all", "branches", "tags", "remotes", "abbrev-commit",
+		"no-abbrev-commit", "follow", "left-right", "cherry-pick", "cherry-mark", "ancestry-path", "topo-order", "date-order",
+		"author-date-order", "raw", "summary", "full-history", "simplify-by-decoration", "source", "boundary", "no-color",
+		"ignore-all-space", "ignore-space-change", "word-diff", "color-words", "minimal", "histogram", "patience", "full-diff",
+		"relative-date", "compact-summary", "no-renames", "find-renames", "parents", "children", "regexp-ignore-case", "all-match",
+		"invert-grep", "extended-regexp", "fixed-strings", "cached", "staged", "merge-base", "quiet", "exit-code", "check",
+		"no-ext-diff", "no-textconv", "relative", "dirstat", "pretty"}
+	gitLogEq = []string{"format", "pretty", "date", "since", "until", "after", "before", "author", "committer", "grep", "max-count",
+		"skip", "diff-filter", "unified", "stat", "color", "decorate", "abbrev", "relative", "find-renames", "word-diff", "branches",
+		"tags", "remotes", "max-parents", "min-parents", "dirstat"}
+	gitLog = gitSpec{short: "pswuiMRb", shortVal: "n", shortGlue: "USG", long: gitLogLong, longEq: gitLogEq, digits: true, pos: "revs"}
+)
 
-var gitBranchWrites = "dDmMcCfu"
-var gitBranchWritesLong = []string{"delete", "move", "copy", "force", "set-upstream-to", "unset-upstream", "edit-description", "track", "no-track", "create-reflog", "recurse-submodules"}
+// gitSpecs are git's reads and the flags each takes.
+var gitSpecs = map[string]gitSpec{
+	"log":  gitLog,
+	"show": gitLog,
+	"diff": gitLog,
+	"status": {short: "sbzv", shortGlue: "u", long: []string{"short", "branch", "porcelain", "long", "show-stash", "ahead-behind",
+		"no-ahead-behind", "ignored", "verbose", "null"}, longEq: []string{"porcelain", "untracked-files", "ignored"}, pos: "revs"},
+	"rev-parse": {short: "q", long: []string{"abbrev-ref", "short", "verify", "quiet", "show-toplevel", "git-dir", "absolute-git-dir",
+		"is-inside-work-tree", "is-inside-git-dir", "is-bare-repository", "symbolic-full-name", "symbolic", "git-common-dir",
+		"show-prefix", "show-cdup"}, longEq: []string{"short", "abbrev-ref"}, pos: "revs"},
+	"ls-files": {short: "zctvdmoiskux", shortVal: "x", long: []string{"cached", "deleted", "modified", "others", "ignored", "stage",
+		"killed", "unmerged", "directory", "no-empty-directory", "full-name", "error-unmatch", "exclude-standard"},
+		longEq: []string{"exclude", "abbrev", "format"}, pos: "revs"},
+	"blame": {short: "wsltcnefp", shortVal: "L", long: []string{"porcelain", "line-porcelain", "show-email", "show-name",
+		"show-number", "root", "incremental", "minimal"}, longEq: []string{"date", "abbrev"}, pos: "revs"},
+	"cat-file": {short: "ptse", pos: "revs"},
+	"grep": {short: "nilvwcqhHIEFGPzoLaWp", shortVal: "eABCm", long: []string{"line-number", "ignore-case", "invert-match",
+		"word-regexp", "count", "files-with-matches", "files-without-match", "name-only", "extended-regexp", "fixed-strings",
+		"basic-regexp", "perl-regexp", "full-name", "no-color", "heading", "break", "show-function", "function-context",
+		"all-match", "null", "column", "only-matching", "cached", "text", "quiet", "and", "or", "not"},
+		longEq: []string{"context", "after-context", "before-context", "max-count", "max-depth", "color"}, digits: true, pos: "revs"},
+	"merge-base": {long: []string{"is-ancestor", "all", "fork-point", "octopus", "independent"}, pos: "revs"},
+	"branch": {short: "alrv", long: []string{"list", "all", "remotes", "verbose", "show-current", "no-color", "ignore-case",
+		"omit-empty", "no-column"}, longEq: []string{"sort", "format", "contains", "no-contains", "merged", "no-merged",
+		"points-at", "color", "abbrev"}, pos: "list"},
+}
 
 func (a *analysis) git(args []val, e *env) {
 	cwds := e.cwds
@@ -429,99 +575,154 @@ func (a *analysis) git(args []val, e *env) {
 			return
 		}
 	}
-	if i >= len(args) || !slices.Contains(gitReads, args[i].s) {
-		a.ask("only git's reads: %s", strings.Join(gitReads, ", "))
+	if i >= len(args) {
+		a.ask("git with nothing to do")
 		return
 	}
 	sub := args[i].s
+	spec, ok := gitSpecs[sub]
+	if !ok {
+		a.ask("only git's reads: show, log, diff, status, rev-parse, ls-files, blame, cat-file, grep, merge-base, branch --list")
+		return
+	}
+	if cwds == nil {
+		a.ask("ox can't tell which repo git reads")
+		return
+	}
 	for _, c := range cwds {
 		if !a.inRoots(followLinks(c)) {
 			a.ask("git reads a repo outside the folders reads run in")
 			return
 		}
 	}
-	if cwds == nil {
-		a.ask("ox can't tell which repo git reads")
-		return
+	var pos []string
+	rest := args[i+1:]
+	afterDash, list, pattern := false, false, sub == "grep"
+	for _, w := range rest {
+		if w.s == "--" {
+			break
+		}
+		if strings.HasPrefix(w.s, "-") && !strings.HasPrefix(w.s, "--") && strings.Contains(w.s, "e") {
+			pattern = false // the pattern is -e's: every other word is a path
+		}
 	}
-	afterDash := false
-	branchList := false
-	for _, w := range args[i+1:] {
+	for j := 0; j < len(rest); j++ {
+		w := rest[j]
 		if !w.known {
 			a.ask("git %s gets a word ox can't know", sub)
 			return
 		}
 		s := w.s
 		switch {
-		case afterDash:
+		case afterDash || !strings.HasPrefix(s, "-") || s == "-":
+			if pattern {
+				pattern = false
+				continue
+			}
+			if !a.gitArg(sub, w, cwds, afterDash) {
+				return
+			}
+			pos = append(pos, s)
 		case s == "--":
 			afterDash = true
-			continue
 		case strings.HasPrefix(s, "--"):
-			name, _, _ := strings.Cut(s, "=")
-			for _, bad := range gitRefuseLong {
-				if name == "--"+bad || (len(name) >= 5 && strings.HasPrefix("--"+bad, name)) {
-					a.ask("git %s writes a file or runs a program", name)
-					return
-				}
+			name, _, eq := strings.Cut(s[2:], "=")
+			if !(eq && slices.Contains(spec.longEq, name)) && !(!eq && slices.Contains(spec.long, name)) {
+				a.ask("git %s --%s isn't a flag ox knows", sub, name)
+				return
 			}
-			if sub == "branch" {
-				if name == "--list" {
-					branchList = true
-				}
-				for _, bad := range gitBranchWritesLong {
-					if name == "--"+bad || (len(name) >= 5 && strings.HasPrefix("--"+bad, name)) {
-						a.ask("git branch %s changes branches", name)
-						return
+			if name == "list" {
+				list = true
+			}
+		case spec.digits && isDigits(s[1:]):
+		default:
+			cluster := s[1:]
+			for k := 0; k < len(cluster); k++ {
+				ch := cluster[k]
+				switch {
+				case strings.IndexByte(spec.shortGlue, ch) >= 0:
+					k = len(cluster) // a separate value is checked as a path
+
+				case strings.IndexByte(spec.shortVal, ch) >= 0:
+					if k+1 >= len(cluster) {
+						if j+1 >= len(rest) || !rest[j+1].known {
+							a.ask("git %s -%c needs a value", sub, ch)
+							return
+						}
+						j++
 					}
-				}
-			}
-			if name == "--contents" || name == "--ignore-revs-file" {
-				// read below as a path
-			}
-			continue
-		case strings.HasPrefix(s, "-") && len(s) > 1:
-			if sub == "grep" && strings.ContainsAny(s[1:], "Of") {
-				a.ask("git grep -O runs a pager, -f reads a file")
-				return
-			}
-			if sub == "branch" {
-				if strings.ContainsAny(s[1:], gitBranchWrites) {
-					a.ask("git branch %s changes branches", s)
+					k = len(cluster)
+				case strings.IndexByte(spec.short, ch) >= 0:
+					if sub == "branch" && ch == 'l' {
+						list = true
+					}
+				default:
+					a.ask("git %s -%c isn't a flag ox knows", sub, ch)
 					return
 				}
-				if strings.Contains(s[1:], "l") {
-					branchList = true
-				}
 			}
-			if s == "-o" || strings.HasPrefix(s, "-O") {
-				a.ask("git %s writes or reads a file ox doesn't check", s)
-				return
-			}
-			continue
 		}
-		// a revision, a rev:path, or a path: none may name a secret
-		path := s
-		if _, after, found := strings.Cut(s, ":"); found && !afterDash {
-			path = after
-		}
+	}
+	switch {
+	case spec.pos == "list" && len(pos) > 0 && !list:
+		a.ask("git branch with a name makes a branch")
+	case sub == "grep":
+		// git grep reads every tracked file under the folder: one that's
+		// on the deny list asks, as ox can't tell if git tracks it.
+		a.readPaths([]val{{s: ".", known: true}}, &env{cwds: cwds}, readOpts{recursive: true, secretAsks: true})
+	}
+}
+
+// gitArg checks a revision, a rev:path, or a path git reads: none may
+// leave the repo or name a secret.
+func (a *analysis) gitArg(sub string, w val, cwds []string, afterDash bool) bool {
+	s := w.s
+	if !afterDash && strings.HasPrefix(s, ":") {
+		a.ask("git %s %s reads the index or searches messages", sub, s)
+		return false
+	}
+	path := s
+	if _, after, found := strings.Cut(s, ":"); found && !afterDash {
+		path = after
 		if path == "" {
-			continue
+			return true
+		}
+		if filepath.IsAbs(path) || strings.HasPrefix(path, "~") || hasDotDot(path) {
+			a.ask("git %s %s reads outside the repo", sub, s)
+			return false
 		}
 		if secretName(filepath.Base(path)) {
 			a.refuse("git %s reads %s, which is on the secret deny list", sub, path)
-			return
+			return false
 		}
 		for _, c := range cwds {
-			if a.p.isSecret(filepath.Join(c, path)) {
-				a.refuse("git %s reads %s, which is on the secret deny list", sub, path)
-				return
+			for d := c; ; d = filepath.Dir(d) {
+				if a.p.isSecret(filepath.Join(d, path)) {
+					a.refuse("git %s reads %s, which is on the secret deny list", sub, path)
+					return false
+				}
+				if d == filepath.Dir(d) {
+					break
+				}
 			}
 		}
+		return true
 	}
-	if sub == "branch" && !branchList {
-		a.ask("git branch reads only with --list")
+	if filepath.IsAbs(path) || hasDotDot(path) {
+		a.ask("git %s %s reads outside the repo", sub, s)
+		return false
 	}
+	if secretName(filepath.Base(path)) {
+		a.refuse("git %s reads %s, which is on the secret deny list", sub, path)
+		return false
+	}
+	a.readPaths([]val{w}, &env{cwds: cwds}, readOpts{})
+	return !a.stopped()
+}
+
+// hasDotDot says a path climbs out of where it starts.
+func hasDotDot(p string) bool {
+	return slices.Contains(strings.Split(p, "/"), "..")
 }
 
 // ghReads are the gh commands that only read.
@@ -544,7 +745,7 @@ func (a *analysis) gh(args []val, e *env) {
 		a.ask("gh with nothing to do")
 		return
 	}
-	if !a.ghOnGitHub(words) {
+	if !a.ghOnGitHub(words) || !a.ghPlain(words) {
 		return
 	}
 	if words[0] == "api" {
@@ -611,6 +812,24 @@ func (a *analysis) ghOnGitHub(words []string) bool {
 				a.ask("gh -R %s names a host or no repo", value)
 				return false
 			}
+		}
+	}
+	return true
+}
+
+// ghPlain says no word opens a browser or an editor, and no flags are
+// packed into one word: gh reads -cR host/a/b as -c -R host/a/b. A word
+// may start with one flag that takes a value: -Ra/b, -q.x, -Ffile, -bhi.
+func (a *analysis) ghPlain(words []string) bool {
+	for _, w := range words {
+		name, _, _ := strings.Cut(w, "=")
+		switch {
+		case name == "--web" || name == "-w" || name == "--editor" || name == "-e":
+			a.ask("gh %s opens a browser or an editor", name)
+			return false
+		case len(w) > 2 && w[0] == '-' && w[1] != '-' && strings.IndexByte("RqFb", w[1]) < 0:
+			a.ask("gh gets %s, flags packed into one word", w)
+			return false
 		}
 	}
 	return true
@@ -749,7 +968,8 @@ func (a *analysis) book(verb string, args []val, e *env) {
 }
 
 // send notes a send: its key is where it runs, its words, and the hash of
-// each file it sends (fileFlags), so a Go covers only the same send.
+// each file it sends (fileFlags), so a Go covers only the same send. A body
+// from stdin can't be in the key, so it asks.
 func (a *analysis) send(name string, args []val, e *env, fileFlags []string) {
 	words, known := knownWords(args)
 	if !known {
@@ -765,25 +985,39 @@ func (a *analysis) send(name string, args []val, e *env, fileFlags []string) {
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		flag, value, has := strings.Cut(w, "=")
-		isFile := slices.Contains(fileFlags, flag) || flag == "--body-file" || flag == "-F"
-		if isFile {
-			if !has {
-				if i+1 >= len(words) {
-					a.ask("%s %s needs a file", name, flag)
-					return
-				}
-				i++
-				value = words[i]
-			}
-			path := value
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(cwd, path)
-			}
-			a.readPaths([]val{{s: path, known: true}}, e, readOpts{})
-			key = append(key, flag, path+"#"+fileHash(path))
+		if name == "gh" && strings.HasPrefix(w, "-F") && w != "-F" && !has {
+			flag, value, has = "-F", w[2:], true
+		}
+		if !slices.Contains(fileFlags, flag) && flag != "--body-file" && flag != "-F" {
+			key = append(key, w)
 			continue
 		}
-		key = append(key, w)
+		if !has {
+			if i+1 >= len(words) {
+				a.ask("%s %s needs a file", name, flag)
+				return
+			}
+			i++
+			value = words[i]
+		}
+		if value == "-" || value == "/dev/stdin" || strings.HasPrefix(value, "/dev/fd/") {
+			a.ask("%s %s %s sends what comes in on stdin, which ox can't hold a Go to", name, flag, value)
+			return
+		}
+		path := value
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		a.readPaths([]val{{s: path, known: true}}, e, readOpts{})
+		if a.stopped() {
+			return
+		}
+		sum, why := sendHash(path)
+		if why != "" {
+			a.ask("%s %s %s %s", name, flag, value, why)
+			return
+		}
+		key = append(key, flag, path+"#"+sum)
 	}
 	line := []string{name}
 	for _, w := range words {

@@ -855,8 +855,8 @@
 
 - why: Go on a Send covers only the exact call with the text he read
   file: internal/drover/tools.go
-  from: "!sameJSON(a.Call.Input, want) ||"
-  to: "!sameJSON(a.Call.Input, want) && false ||"
+  from: "!(sameJSON(a.Call.Input, want) || sameSend) ||"
+  to: "!(true || sameSend) ||"
 
 - why: undo restores exactly, and only a file nobody changed since
   file: internal/drover/acts.go
@@ -1099,11 +1099,10 @@
   file: internal/web/home.go
   from: "t.Start = startOf(t, in.Tracks)"
   to: "_ = startOf(t, in.Tracks)"
-||||||| parent of f8fb5b3 (CB-0000: reads never ask, a send you allowed goes once more, bookkeeping just happens)
 
 - why: a read ox proves runs with no card
   file: internal/drover/permit.go
-  from: "\t\treturn answer(Allow, in.Input), v\n\tcase kindBook:"
+  from: "\t\treturn answer(Allow, rewritten(in.Input, v)), v\n\tcase kindBook:"
   to: "\t\treturn nil, v\n\tcase kindBook:"
 
 - why: a redirect to a file in a read's shape still asks
@@ -1118,7 +1117,7 @@
 
 - why: a read of a secret path is refused
   file: internal/drover/readpath.go
-  from: "if isSecret(a.p.Home, p) || isSecret(a.p.Home, real) {"
+  from: "if a.p.isSecret(p) || a.p.isSecret(real) {"
   to: "if false {"
 
 - why: a secret read is refused with no card
@@ -1138,8 +1137,8 @@
 
 - why: his Allow covers the same send only, with the same file
   file: internal/drover/shellcmds.go
-  from: "key = append(key, flag, path+\"#\"+fileHash(path))"
-  to: "key = append(key, flag, path)"
+  from: "key = append(key, flag, path+\"#\"+sum)"
+  to: "key = append(key, flag, path+sum[:0])"
 
 - why: Drover's Go covers the same Bash send only
   file: internal/drover/tools.go
@@ -1165,3 +1164,103 @@
   file: internal/drover/readpath.go
   from: "add(o + \"/\" + rest)"
   to: "_ = o + rest"
+
+- why: a flag a read's spec doesn't list asks, abbreviations too
+  file: internal/drover/shellcmds.go
+  from: "default:\n\t\t\t\ta.ask(\"%s %s isn't a flag ox knows\", cmd, name)\n\t\t\t\treturn out, false"
+  to: "default:\n\t\t\t\tadd(name, val{known: true})"
+
+- why: a flag after a file name asks, BSD and GNU read it differently
+  file: internal/drover/shellcmds.go
+  from: "if flag && len(out.pos) > 0 && w.s != \"--\" {"
+  to: "if false {"
+
+- why: an allowed command runs rewritten past aliases and functions
+  file: internal/drover/shell.go
+  from: "out.Run = applyEdits(cmd, edits)"
+  to: "out.Run = cmd + applyEdits(\"\", edits)"
+
+- why: git runs with safe.bareRepository=explicit
+  file: internal/drover/shell.go
+  from: "a.insert(c.Args[0].End().Offset(), \" -c safe.bareRepository=explicit\")"
+  to: "_ = c"
+
+- why: a relative cd runs as ./folder, past $CDPATH
+  file: internal/drover/shellcmds.go
+  from: "a.insert(a.cur.Args[at].Pos().Offset(), \"./\")"
+  to: "_ = at"
+
+- why: a loop is followed until its state settles, not one pass
+  file: internal/drover/shell.go
+  from: "next := union(cur, pass(cur))\n\t\tif sameEnv(next, cur) {"
+  to: "next := union(cur, pass(cur))\n\t\tif true {"
+
+- why: a for loop's items run in turn, each from the last one's state
+  file: internal/drover/shell.go
+  from: "\t\t\tcur = union(bo, bb)\n\t\t}\n\t\treturn cur, cur"
+  to: "\t\t\t_ = union(bo, bb)\n\t\t}\n\t\treturn cur, cur"
+
+- why: a path's .. is followed through symlinks as the system does
+  file: internal/drover/readpath.go
+  from: "for _, q := range bothWays(filepath.Join(c, p), c+\"/\"+p) {"
+  to: "for _, q := range []string{filepath.Join(c, p)} {"
+
+- why: a send's file that isn't a plain file asks and isn't read
+  file: internal/drover/shell.go
+  from: "if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxSendFile {"
+  to: "if err != nil || fi == nil {"
+
+- why: zsh modifiers and subscripts ($v:h, $v[1]) ask
+  file: internal/drover/shell.go
+  from: "\tif a.zshModifier(w.Parts) {\n\t\treturn val{}\n\t}\n"
+  to: "\n"
+
+- why: a trim pattern with a class or a zsh operator makes the value unknown
+  file: internal/drover/shell.go
+  from: "case strings.IndexByte(`[]\\^#~()|<>`, ch) >= 0:\n\t\t\treturn \"\", false"
+  to: "case false:"
+
+- why: gh --web, --editor and packed flags ask
+  file: internal/drover/shellcmds.go
+  from: "if !a.ghOnGitHub(words) || !a.ghPlain(words) {"
+  to: "if !a.ghOnGitHub(words) {"
+
+- why: a command too long to follow asks
+  file: internal/drover/shell.go
+  from: "if a.steps > maxSteps {"
+  to: "if false {"
+
+- why: a command that sets too many variables asks
+  file: internal/drover/shell.go
+  from: "if len(ne.vars) > maxVars {"
+  to: "if false {"
+
+- why: a glob with .. in it asks
+  file: internal/drover/readpath.go
+  from: "if v.glob && hasDotDot(v.s) {"
+  to: "if false {"
+
+- why: a glob through a linked folder asks
+  file: internal/drover/readpath.go
+  from: "if o.recursive || (match != nil && (depth < 0 || level < depth)) {"
+  to: "if o.recursive {"
+
+- why: grep --include is matched on name and path, any case
+  file: internal/drover/readpath.go
+  from: "re, err := regexp.Compile(\"(?is)^(.*/)?\" + globRegexp(g, true) + \"$\")"
+  to: "re, err := regexp.Compile(\"^\" + globRegexp(g, false) + \"$\")"
+
+- why: git takes only each read's listed long flags
+  file: internal/drover/shellcmds.go
+  from: "if !(eq && slices.Contains(spec.longEq, name)) && !(!eq && slices.Contains(spec.long, name)) {"
+  to: "if _ = eq; false {"
+
+- why: git reading a path outside the repo asks (no-index mode)
+  file: internal/drover/shellcmds.go
+  from: "if filepath.IsAbs(path) || hasDotDot(path) {"
+  to: "if false {"
+
+- why: printf with an argument that could run a command asks
+  file: internal/drover/shellcmds.go
+  from: "if w.known && strings.ContainsAny(w.s, \"$`[(\") {"
+  to: "if _ = w; false {"

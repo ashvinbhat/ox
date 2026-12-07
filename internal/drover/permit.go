@@ -144,17 +144,32 @@ func (m *Manager) before(meta Meta, in permitIn) (*mcp.CallToolResult, shellVerd
 		if in.ToolName == "Bash" {
 			m.log(meta.ID, Event{Kind: KindLooked, Text: in.ToolUseID})
 		}
-		return answer(Allow, in.Input), v
+		return answer(Allow, rewritten(in.Input, v)), v
 	case kindBook:
 		m.expect(meta.ID, in.ToolUseID, v.Books)
-		return answer(Allow, in.Input), v
+		return answer(Allow, rewritten(in.Input, v)), v
 	case kindSend:
 		if roleOf(meta) != roleDrover && m.goCovers(meta.ID, v.Send) {
 			m.log(meta.ID, Event{Kind: KindAct, Text: "Ran again under your Allow this hour: " + clipRunes(v.Send.Line, 160)})
-			return answer(Allow, in.Input), v
+			return answer(Allow, rewritten(in.Input, v)), v
 		}
 	}
 	return nil, v
+}
+
+// rewritten is a Bash call's input with the command ox checked, as it
+// runs: past any alias or function in his shell. A call he allows on a
+// card runs as he read it.
+func rewritten(input map[string]any, v shellVerdict) map[string]any {
+	if v.Run == "" {
+		return input
+	}
+	out := make(map[string]any, len(input))
+	for k, x := range input {
+		out[k] = x
+	}
+	out["command"] = v.Run
+	return out
 }
 
 // secretRefusal starts what Claude reads when ox refuses a secret read.

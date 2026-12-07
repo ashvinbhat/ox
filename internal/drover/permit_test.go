@@ -68,6 +68,8 @@ type workRig struct {
 	chat  string
 	yoke  *fakeYoke
 	tasks *fakeTasks
+	// ran is the command the last allowed Bash call runs.
+	ran string
 }
 
 func newWorkRig(t *testing.T) *workRig {
@@ -123,12 +125,14 @@ func (w *workRig) permit(id, tool string, input map[string]any, decide string) (
 		}
 	}
 	var out struct {
-		Behavior string `json:"behavior"`
-		Message  string `json:"message"`
+		Behavior string         `json:"behavior"`
+		Message  string         `json:"message"`
+		Input    map[string]any `json:"updatedInput"`
 	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		w.t.Fatalf("%s: permit answered %q", id, text)
 	}
+	w.ran, _ = out.Input["command"].(string)
 	return out.Behavior, out.Message, card
 }
 
@@ -172,6 +176,9 @@ func TestPermitReplaysTheEvidence(t *testing.T) {
 		if !w.has(KindLooked, id) {
 			t.Errorf("seq %d isn't in the Looked at line", seq)
 		}
+		if !strings.Contains(w.ran, "command gh ") || strings.Contains(w.ran, "command command") {
+			t.Errorf("seq %d runs as %q, not past aliases", seq, w.ran)
+		}
 	}
 	for _, seq := range []int{35, 42, 46} {
 		if _, _, card := w.bash(fmt.Sprintf("t%d", seq), evidence[seq], Deny); !card {
@@ -181,8 +188,14 @@ func TestPermitReplaysTheEvidence(t *testing.T) {
 	if b, _, card := w.bash("t10", evidence[10], Allow); b != "allow" || !card {
 		t.Fatalf("seq 10: %s, card %v; want one card he allows", b, card)
 	}
+	if strings.Contains(w.ran, "command ") {
+		t.Errorf("a call he allowed on a card runs rewritten: %q", w.ran)
+	}
 	if b, _, card := w.bash("t25", evidence[25], Deny); b != "allow" || card {
 		t.Errorf("seq 25: %s, card %v; want the retry to go through", b, card)
+	}
+	if !strings.HasPrefix(w.ran, "command ox review post") || !strings.Contains(w.ran, "| command head -40") {
+		t.Errorf("the retry runs as %q", w.ran)
 	}
 	if !w.has(KindAct, "Ran again under your Allow this hour") {
 		t.Error("the retry left no line in the chat")
