@@ -390,7 +390,9 @@ func TestTheCheckerNeverGetsTheBuildersNotes(t *testing.T) {
 func TestAQuietRunRestartsTwiceThenRaisesACard(t *testing.T) {
 	r := newRig(t, []turn{{stream: stepsDone, sleep: 30}, {stream: stepsDone, sleep: 30}, {stream: stepsDone, sleep: 30},
 		{stream: stepsDone, edit: "README.md"}, {stream: checkPass}},
-		func(c *Config) { c.Quiet = 300 * time.Millisecond })
+		// Long enough for a loaded machine to start the fake agent and
+		// record its stdin before ox calls the turn quiet.
+		func(c *Config) { c.Quiet = time.Second })
 	g := r.goal()
 	r.answer(g.Card, "Start")
 	f := r.until("a card after two restarts", r.waiting(g.ID+"-1"))
