@@ -130,8 +130,17 @@
       const html = await res.text();
       const open = new Set(rows().filter(isOpen).map((el) => el.dataset.id));
       const finished = !!today.querySelector('#finished[open]');
-      const hadFocus = today.contains(document.activeElement);
+      // The Start box stays as he left it: words, the track picked, focus.
+      const start = today.querySelector('#start');
+      const inStart = start && start.contains(document.activeElement) ? document.activeElement : null;
+      const keepStart = start && (inStart || Array.from(start.querySelectorAll('input, select')).some((f) => f.value));
+      const hadFocus = today.contains(document.activeElement) && !inStart;
       today.innerHTML = html;
+      const fresh = today.querySelector('#start');
+      if (keepStart && fresh) {
+        fresh.replaceWith(start);
+        if (inStart) inStart.focus({ preventScroll: true });
+      }
       for (const el of today.querySelectorAll('.nav')) if (open.has(el.dataset.id)) setOpen(el, true);
       const f = today.querySelector('#finished');
       if (f && finished) f.open = true;

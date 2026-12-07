@@ -10,6 +10,12 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- A Start box at the top of Today: one line, "Start something in
+  Onboarding…" on a track's view, "Start something…" with a track to pick
+  on all of Today. Enter hands it to Drover with the track; Drover answers
+  with a plan or a goal's Start card as before, under that track, and
+  nothing runs before your Go. The dock tells Drover the track you're
+  looking at with every message, so you never name it.
 - Levels, per track, on the Levels page: Asks you (every card waits),
   Goes ahead unless you stop it (the card counts down 15 minutes inside
   your hours, then goes with Drover's pick; Stop keeps it for your

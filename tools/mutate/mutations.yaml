@@ -1014,3 +1014,43 @@
   file: internal/web/home.go
   from: "case v.Day == \"morning\" || v.Day == \"friday\":"
   to: "case v.Day == \"never\":"
+
+- why: the Start box's track stays on Drover's chat, so what his words start goes under it
+  file: internal/drover/steer.go
+  from: "func(c *Meta) { c.Track = track }"
+  to: "func(c *Meta) {}"
+
+- why: a plan Drover shows goes under the track he wrote from
+  file: internal/drover/tools.go
+  from: "Source: cards.SourceDrover + chat.ID, Track: track,"
+  to: "Source: cards.SourceDrover + chat.ID, Track: track[:0],"
+
+- why: a goal Drover starts goes under the track he wrote from
+  file: internal/drover/tools.go
+  from: "return chat.Track, nil"
+  to: "return \"\", nil"
+
+- why: a goal Drover starts carries its track
+  file: internal/drover/tools.go
+  from: "goals.Goal{Track: track,"
+  to: "goals.Goal{Track: track[:0],"
+
+- why: a goal Drover starts goes under the track Drover names
+  file: internal/drover/tools.go
+  from: "return named, nil"
+  to: "return chat.Track, nil"
+
+- why: the Start box and the dock hand Drover the track he's on
+  file: internal/web/dock.go
+  from: "return s.Chats.SayIn(track, text,"
+  to: "return s.Chats.SayIn(\"\", text,"
+
+- why: the dock tells Drover which track he's looking at
+  file: internal/web/dock.go
+  from: "case name != \"\":"
+  to: "case false:"
+
+- why: Today has the Start box wherever Drover runs
+  file: internal/web/home.go
+  from: "t.Start = startOf(t, in.Tracks)"
+  to: "_ = startOf(t, in.Tracks)"

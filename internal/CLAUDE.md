@@ -73,8 +73,8 @@ It sits here so threads that aren't about ox don't load it.
   memory.db archive)
 - `ox opencode [dir]` — opencode with ox provider keys wired in
 - `ox serve [--allow-remote]` — Today in a browser on 127.0.0.1:7400
-  (`OX_ADDR`): the cards, YOUR MOVE then ALSO WAITING ON YOU, the runs, and
-  the Drover dock; the side list filters by track (`/?track=<label>`), with
+  (`OX_ADDR`): the Start box, the cards, YOUR MOVE then ALSO WAITING ON
+  YOU, the runs, and the Drover dock; the side list filters by track (`/?track=<label>`), with
   + New track, Archive, Levels and Connections. Pages update over SSE. Desktop threads open and continue at `/thread/<id>`. Drover
   chats run in `OX_DROVER_DIR` or the folder ox serve starts in. ⌘K
   searches `/jump?q=`. Goals run in it: their pages at `/goals/<id>`,
@@ -183,13 +183,18 @@ It sits here so threads that aren't about ox don't load it.
   unpark|stop`, `POST /runs/{id}/message|stop|fly|autopilot` and `POST
   /engine/stop|on` (registered only when `Server.Engine` is set); "stop
   everything" said to Drover (`stopWords`) turns the off switch on. `dock.go`: the dock's cards and the
-  main chat (`Manager.Main`, `Say`), its plan pinned and a held message.
+  main chat (`Manager.Main`, `Say`), its plan pinned and a held message;
+  `sayIn` is the one way his words reach Drover from a page (the dock and
+  Today's Start box, `startOf`), with the track he's on: Drover hears it
+  (`trackContext`) and `Manager.SayIn` keeps it on the chat
+  (`Meta.Track`), so the plan's card and a goal his words start go under
+  it (`trackFor`, unless Drover names another track).
   `drover.go`: `POST /drover/acts/{id}/undo` (a ✓ line's Undo), the cards
   a tool raised shown in its chat (`fillRaised`) and the plan pin
   (`pinOf`). `POST /chats/{id}/send` with `after` and `/unqueue` steer a
   working Drover. Every link goes through `isLink`
   (`pagePath`, `threadURL`, `chatPath`, https); `TestNoDeadEnds` walks every
-  page's links, buttons and cards. A desktop thread opens in ox at
+  page's links, buttons, forms and cards. A desktop thread opens in ox at
   `/thread/<local_id>` (`thread.go`; never `claude://`): its turns from the
   transcript, its card pinned, live over SSE. The first reply forks it into
   a Drover chat and withdraws the cards it raised; a thread mid-turn

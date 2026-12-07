@@ -210,8 +210,11 @@ func TestTheSideListsOtherPages(t *testing.T) {
 var (
 	anchors = regexp.MustCompile(`<a\s[^>]*>`)
 	buttons = regexp.MustCompile(`<button\s[^>]*>`)
-	hrefOf  = regexp.MustCompile(`\shref="([^"]*)"`)
-	attrOf  = func(tag, name string) (string, bool) {
+	forms   = regexp.MustCompile(`<form\s[^>]*>`)
+	// formsHandled is each form's class and the script that sends it.
+	formsHandled = map[string]string{"say": "chat.js", "cfree": "cards.js", "dock-say": "dock.js", "pform": "pages.js", "newtrack-form": "rail.js", "start": "dock.js"}
+	hrefOf       = regexp.MustCompile(`\shref="([^"]*)"`)
+	attrOf       = func(tag, name string) (string, bool) {
 		m := regexp.MustCompile(`\s` + name + `(?:="([^"]*)")?[\s>]`).FindStringSubmatch(tag)
 		if m == nil {
 			return "", false
@@ -291,6 +294,9 @@ func TestNoDeadEnds(t *testing.T) {
 		onToday := path == "/" || strings.HasPrefix(path, "/?")
 		if onToday && !strings.Contains(page, `data-undo=`) {
 			dead("the dock's ✓ line has no Undo")
+		}
+		if onToday && !strings.Contains(page, `<form class="start"`) {
+			dead("Today has no Start box")
 		}
 		if (onToday || path == "/chats/"+mainID(c)) && (!strings.Contains(page, `data-card-do="plan"`) || !strings.Contains(page, `class="planpin"`)) {
 			dead("the plan isn't there to Go or change")
@@ -397,6 +403,18 @@ func deadEnds(t *testing.T, s *Server, path, page string) {
 		}
 		if !found {
 			dead("a button does nothing: %s", b)
+		}
+	}
+	for _, f := range forms.FindAllString(page, -1) {
+		class, _ := attrOf(f, "class")
+		script := formsHandled[strings.Fields(class + " ?")[0]]
+		if script == "" || !strings.Contains(page, `src="/static/`+script+`"`) {
+			dead("a form no script on the page sends: %s", f)
+		}
+		if post, ok := attrOf(f, "data-post"); ok {
+			if _, pattern := mux.Handler(httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7400"+post, nil)); pattern == "" {
+				dead("a form posts to %q, which ox doesn't serve: %s", post, f)
+			}
 		}
 	}
 	for i := strings.Index(page, `<div class="cfull"`); i >= 0; {

@@ -2,8 +2,10 @@
 // streams the chat's turns (blocks swapped in by id, as on a chat's page),
 // sends what he writes, answers Drover's permission cards, and stops a
 // turn. "Ask Drover" on a card puts that card above the box, so the next
-// message carries it. The chat's stream also carries Today's version, which
-// goes on to the page as ox:version.
+// message carries it, and a track filtered on Today goes with every
+// message. Today's Start box sends through the same say, with its track.
+// The chat's stream also carries Today's version, which goes on to the
+// page as ox:version.
 (() => {
   'use strict';
   const dock = document.getElementById('dock');
@@ -112,29 +114,75 @@
     heldText.textContent = text;
   }
 
+  // The track filtered on Today, "" for all of it.
+  const filtered = () => {
+    const stack = document.querySelector('#today .stack');
+    return stack ? stack.dataset.track || '' : '';
+  };
+
+  // say is the one way his words reach Drover from this page: the dock's
+  // box and the Start box. The server picks the chat that hears them.
+  async function say(text, opts) {
+    const working = busy();
+    const r = await post('/drover/say', Object.assign({ text, track: filtered() }, opts));
+    if (working && opts.after) showHeld(text);
+    else dock.dataset.state = 'working';
+    if (r.chat !== chat) {
+      chat = r.chat;
+      dock.dataset.chat = chat;
+      connect();
+    }
+  }
+
   // While Drover works, a message goes in before its next step, or with
   // After it's done once the turn ends.
   async function send(later) {
     const text = box.value.trim();
     if (!text) { box.focus(); return; }
     showError(null);
-    const working = busy();
     try {
-      const r = await post('/drover/say', { text, card, after: !!later });
+      await say(text, { card, after: !!later });
       box.value = '';
       autosize();
       setAbout('', '');
-      if (working && later) showHeld(text);
-      else dock.dataset.state = 'working';
-      if (r.chat !== chat) {
-        chat = r.chat;
-        dock.dataset.chat = chat;
-        connect();
-      }
     } catch (e) {
       showError(e);
     }
   }
+
+  // Today's Start box: Enter hands the line to Drover with the track
+  // filtered, or the one he picked. Its answer shows here, and the plan or
+  // goal's Start card on Today under that track.
+  async function start(form) {
+    const input = form.querySelector('#start-box');
+    const pick = form.querySelector('#start-track');
+    const fail = document.getElementById('start-error');
+    const text = input.value.trim();
+    if (!text) { input.focus(); return; }
+    if (fail) fail.hidden = true;
+    input.readOnly = true;
+    try {
+      await say(text, { track: pick ? pick.value : form.dataset.track || '', start: true });
+      input.value = '';
+      if (pick) pick.value = '';
+      if (window.oxSay) window.oxSay('Sent to Drover. Nothing runs before your Go.');
+    } catch (e) {
+      if (fail) { fail.textContent = String(e.message || e); fail.hidden = false; }
+    } finally {
+      input.readOnly = false;
+    }
+  }
+  document.addEventListener('submit', (e) => {
+    const form = e.target.closest('#start');
+    if (!form) return;
+    e.preventDefault();
+    start(form);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.target.id !== 'start-box' || e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    start(e.target.form);
+  });
 
   form.addEventListener('submit', (e) => { e.preventDefault(); send(false); });
   after.addEventListener('click', () => send(true));

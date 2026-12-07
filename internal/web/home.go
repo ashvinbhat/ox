@@ -112,6 +112,25 @@ type Today struct {
 	// Evening is the evening note, from the end of his hours until he
 	// says Got it or the next morning is under way.
 	Evening *eveningView `json:"evening,omitempty"`
+	// Start is the Start box, where Drover runs: one line that hands new
+	// work to Drover on the track filtered, or the one he picks.
+	Start *startView `json:"start,omitempty"`
+}
+
+// startView is the Start box: its words, and the tracks to pick from when
+// no track is filtered.
+type startView struct {
+	Track       string  `json:"track,omitempty"`
+	Placeholder string  `json:"placeholder"`
+	Picks       []Track `json:"picks,omitempty"`
+}
+
+// startOf lays out the Start box for the track filtered ("" for none).
+func startOf(t Today, ts []Track) *startView {
+	if t.Track != "" {
+		return &startView{Track: t.Track, Placeholder: "Start something in " + t.TrackName + "…"}
+	}
+	return &startView{Placeholder: "Start something…", Picks: ts}
 }
 
 // CardView is a card as the page draws it: on top in full, or a row that
@@ -261,6 +280,9 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 				t.TrackGoal = tr.Goal
 			}
 		}
+	}
+	if in.Drover {
+		t.Start = startOf(t, in.Tracks)
 	}
 	keep := func(label string) bool { return t.Track == "" || label == t.Track }
 	var views []CardView

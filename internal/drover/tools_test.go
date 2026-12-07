@@ -856,6 +856,60 @@ func TestCrewStartsAGoal(t *testing.T) {
 	}
 }
 
+// The track he wrote from reaches what his words start: the plan's card
+// and a goal, unless Drover names another track. From no track, nothing
+// is filed for him.
+func TestTheTrackHeWroteFromReachesThePlanAndTheGoal(t *testing.T) {
+	tr := newToolRig(t)
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	crew := map[string]any{"title": "Fix the hook", "repo": repo, "end_state": "the hook runs", "done_when": "go test passes", "brief": "Fix it."}
+	from := func(track string) string {
+		t.Helper()
+		meta, err := tr.m.SayIn(track, "hello", "", HowNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.waitState(meta.ID, StateYours)
+		if got, _ := tr.store.Get(meta.ID); got.Track != track {
+			t.Fatalf("the chat's track = %q, want %q", got.Track, track)
+		}
+		return tr.store.TokenPath(meta.ID)
+	}
+
+	token := from("onboarding")
+	if text, isErr := callAs(t, token, toolPlan, map[string]any{"title": "Tidy memory", "steps": []map[string]any{{"text": "Read the audit", "kind": "reads"}}}); isErr {
+		t.Fatal(text)
+	}
+	main, _ := tr.m.Main()
+	if c, err := cards.Get(tr.home(), main.Plan.Card); err != nil || c.Track != "onboarding" {
+		t.Errorf("the plan's card is on %q (%v), want onboarding", c.Track, err)
+	}
+	if text, isErr := callAs(t, token, toolPlan, map[string]any{"cancel": true}); isErr {
+		t.Fatal(text)
+	}
+	if text, isErr := callAs(t, token, toolCrew, crew); isErr {
+		t.Fatal(text)
+	}
+	crew["track"] = "oncall"
+	if text, isErr := callAs(t, token, toolCrew, crew); isErr {
+		t.Fatal(text)
+	}
+	delete(crew, "track")
+	if text, isErr := callAs(t, from(""), toolCrew, crew); isErr {
+		t.Fatal(text)
+	}
+	var got []string
+	for _, g := range tr.eng.goals {
+		got = append(got, g.Track)
+	}
+	if want := []string{"onboarding", "oncall", ""}; !slices.Equal(got, want) {
+		t.Errorf("goals' tracks = %q, want %q", got, want)
+	}
+}
+
 // Stop everything is a tool; turning it back on isn't: that's his click.
 func TestNoToolTurnsStopEverythingOff(t *testing.T) {
 	for _, n := range ToolNames {

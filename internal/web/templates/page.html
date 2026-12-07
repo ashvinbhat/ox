@@ -61,6 +61,7 @@
 </header>
 {{- if $t.Off}}{{template "offbanner" (offIn $t.Off $t.Engine)}}{{end}}
 {{- with $t.TrackGoal}}<p class="sub track-goal">{{.}}</p>{{end}}
+{{- with $t.Start}}{{template "startbox" .}}{{end}}
 {{- with $t.Move}}
 <section class="card move" id="card-{{.ID}}" data-id="{{.ID}}" aria-labelledby="move-h">
 <div class="move-meta"><h2 id="move-h" class="eyebrow">YOUR MOVE</h2><span class="chip {{.Tone}}">{{.Chip}}</span>{{with .TrackName}}<span class="chip grey">{{.}}</span>{{end}}<span class="sub when">{{.Waited}}</span>{{if not .Chat}}{{template "cardmore" (cardIn . "today" $.Chats)}}{{end}}</div>
@@ -119,6 +120,18 @@
 <p class="note">{{.}}</p>
 {{- end}}
 </div>
+{{- end}}
+
+{{define "startbox" -}}
+<form class="start" id="start" data-post="/drover/say" data-track="{{.Track}}" autocomplete="off">
+<label for="start-box" class="sr">Start something with Drover</label>
+<input id="start-box" type="text" maxlength="4000" placeholder="{{.Placeholder}}" enterkeyhint="send">
+{{- with .Picks}}
+<label for="start-track" class="sr">Track</label>
+<select id="start-track" class="start-track"><option value="">No track</option>{{range .}}<option value="{{.Label}}">{{.Name}}</option>{{end}}</select>
+{{- end}}
+</form>
+<p class="say-error start-error" id="start-error" role="alert" hidden></p>
 {{- end}}
 
 {{define "runrow" -}}

@@ -264,6 +264,7 @@ func TagWords(tag string) string { return tagWords[tag] }
 
 type planIn struct {
 	Title   string       `json:"title,omitempty" jsonschema:"what the plan does, in a line"`
+	Track   string       `json:"track,omitempty" jsonschema:"the track's short name; left out, the track he wrote from"`
 	Steps   []planStepIn `json:"steps,omitempty" jsonschema:"the steps, in order (at most 12)"`
 	Minutes int          `json:"minutes,omitempty" jsonschema:"about how long it takes, in minutes"`
 	Cancel  bool         `json:"cancel,omitempty" jsonschema:"drop the plan that waits on Go"`
@@ -295,6 +296,10 @@ func (m *Manager) toolPlan(_ context.Context, chat Meta, in planIn) (string, err
 	if in.Minutes < 0 || in.Minutes > 24*60 {
 		return "", errors.New("minutes: give 0 to 1440")
 	}
+	track, err := trackFor(chat, in.Track)
+	if err != nil {
+		return "", err
+	}
 	plan := &Plan{Title: title, Minutes: in.Minutes, Created: now}
 	var steps []cards.Step
 	for i, s := range in.Steps {
@@ -319,7 +324,7 @@ func (m *Manager) toolPlan(_ context.Context, chat Meta, in planIn) (string, err
 		pick += fmt.Sprintf(" · about %d minutes", in.Minutes)
 	}
 	c, err := cards.Add(home, cards.Card{
-		Kind: cards.Start, Label: PlanLabel, Source: cards.SourceDrover + chat.ID,
+		Kind: cards.Start, Label: PlanLabel, Source: cards.SourceDrover + chat.ID, Track: track,
 		Question: "Plan: " + title,
 		Pick:     pick,
 		Go:       "Drover works through the steps in order. Each change still comes as its own card, or a ✓ line with Undo.",
@@ -1077,12 +1082,25 @@ type crewIn struct {
 	DoneWhen string   `json:"done_when" jsonschema:"how he'll know: the checks that pass"`
 	Brief    string   `json:"brief" jsonschema:"the brief the crew works from"`
 	Agent    string   `json:"agent,omitempty" jsonschema:"claude or codex; claude when left out"`
-	Track    string   `json:"track,omitempty" jsonschema:"the track's short name"`
+	Track    string   `json:"track,omitempty" jsonschema:"the track's short name; left out, the track he wrote from"`
 	Steps    []string `json:"steps,omitempty" jsonschema:"the run's steps, in order"`
 	Goal     string   `json:"goal,omitempty" jsonschema:"add a run to this goal (g3) instead of starting a new one"`
 }
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+
+// trackFor is the track a plan or goal goes under: the one Drover names,
+// else the one he wrote from.
+func trackFor(chat Meta, named string) (string, error) {
+	named = strings.TrimSpace(named)
+	if named == "" {
+		return chat.Track, nil
+	}
+	if !trackLabel.MatchString(named) {
+		return "", fmt.Errorf("track %q isn't a track's short name", named)
+	}
+	return named, nil
+}
 
 func (m *Manager) toolCrew(_ context.Context, chat Meta, in crewIn) (string, error) {
 	e := m.eng()
@@ -1104,6 +1122,10 @@ func (m *Manager) toolCrew(_ context.Context, chat Meta, in crewIn) (string, err
 		m.log(chat.ID, Event{Kind: KindAct, Text: fmt.Sprintf("Added run %s to goal %s: %s. It waits on its Start card.", r.ID, in.Goal, title)})
 		return fmt.Sprintf("Run %s waits on its Start card. Nothing runs before his Go.", r.ID), nil
 	}
+	track, err := trackFor(chat, in.Track)
+	if err != nil {
+		return "", err
+	}
 	repo := strings.TrimSpace(in.Repo)
 	if repoName.MatchString(repo) {
 		repo = filepath.Join(m.Home(), "repos", repo)
@@ -1115,7 +1137,7 @@ func (m *Manager) toolCrew(_ context.Context, chat Meta, in crewIn) (string, err
 	if fi, err := os.Stat(filepath.Join(repo, ".git")); err != nil || fi == nil {
 		return "", fmt.Errorf("%s isn't a git checkout", tilde(repo))
 	}
-	g, err := e.NewGoal(goals.Goal{Track: in.Track, Title: title, EndState: in.EndState, DoneWhen: in.DoneWhen, Brief: in.Brief, Repo: repo, Agent: in.Agent}, []goals.RunSpec{{Title: title, Steps: in.Steps}})
+	g, err := e.NewGoal(goals.Goal{Track: track, Title: title, EndState: in.EndState, DoneWhen: in.DoneWhen, Brief: in.Brief, Repo: repo, Agent: in.Agent}, []goals.RunSpec{{Title: title, Steps: in.Steps}})
 	if err != nil {
 		return "", err
 	}

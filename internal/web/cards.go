@@ -294,13 +294,16 @@ var (
 	errThreadBusy = errors.New("It's still working on its last message. Reply when it stops?")
 )
 
-// droverSay sends his message to the docked Drover chat. With a card, the
-// card goes along, so Drover knows what he's asking about.
+// droverSay sends his message to Drover: from the dock, or from Today's
+// Start box (start). With a card, the card goes along, so Drover knows
+// what he's asking about; with a track, the track he's on.
 func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text  string `json:"text"`
 		Card  string `json:"card"`
 		After bool   `json:"after"`
+		Track string `json:"track"`
+		Start bool   `json:"start"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -326,7 +329,7 @@ func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 	if in.After {
 		how = drover.HowAfter
 	}
-	meta, err := s.Chats.SayHow(in.Text, context, how)
+	meta, err := s.sayIn(in.Track, in.Text, context, how, in.Start)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
