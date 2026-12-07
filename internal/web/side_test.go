@@ -579,8 +579,8 @@ func trackChats(t *testing.T, c *chatServer) (ob, oc, past string) {
 		t.Fatal(err)
 	}
 	on := say("oncall")
-	if _, err := c.m.NewChat(on.ID); err != nil {
-		t.Fatal(err)
+	if res := c.post("/chats/"+on.ID+"/fresh", nil); res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
+		t.Fatalf("New chat = %d", res.StatusCode)
 	}
 	pasts := c.m.Store().Pasts(on.ID)
 	if len(pasts) != 1 {

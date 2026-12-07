@@ -875,8 +875,8 @@
 
 - why: no Drover tool turns Stop everything back off
   file: internal/drover/tools.go
-  from: "toolStopAll, toolLook}"
-  to: "toolStopAll, toolLook, \"turn_on\"}"
+  from: "toolMove, toolNote}"
+  to: "toolMove, toolNote, \"turn_on\"}"
 
 - why: the settings floor keeps his edits, a default he took out stays out
   file: internal/drover/settings.go
@@ -920,8 +920,8 @@
 
 - why: stopping a run waits on his Go like every other change
   file: internal/drover/tools.go
-  from: "var beforeGo = []string{toolPlan, toolLook, toolAsk, toolCall, toolStopAll}"
-  to: "var beforeGo = []string{toolPlan, toolLook, toolAsk, toolCall, toolStopRun, toolStopAll}"
+  from: "var beforeGo = []string{toolPlan, toolLook, toolAsk, toolCall, toolStopAll, toolAskT}"
+  to: "var beforeGo = []string{toolPlan, toolLook, toolAsk, toolCall, toolStopRun, toolStopAll, toolAskT}"
 
 - why: a Send or Delete Go lets its call through for an hour only
   file: internal/drover/tools.go
@@ -1060,40 +1060,155 @@
   from: "case v.Day == \"morning\" || v.Day == \"friday\":"
   to: "case v.Day == \"never\":"
 
-- why: the Start box's track stays on Drover's chat, so what his words start goes under it
+- why: his words on a track's page go to that track's chat, not Drover's
   file: internal/drover/steer.go
-  from: "func(c *Meta) { c.Track = track }"
-  to: "func(c *Meta) {}"
+  from: "return m.SayTrack(track, text, context, how)"
+  to: "_ = track"
 
-- why: a plan Drover shows goes under the track he wrote from
+- why: a plan goes under its track
   file: internal/drover/tools.go
   from: "Source: cards.SourceDrover + chat.ID, Track: track,"
   to: "Source: cards.SourceDrover + chat.ID, Track: track[:0],"
 
-- why: a goal Drover starts goes under the track he wrote from
+- why: a track chat's plan goes under its own track
   file: internal/drover/tools.go
-  from: "return chat.Track, nil"
+  from: "return own, nil"
   to: "return \"\", nil"
 
-- why: a goal Drover starts carries its track
+- why: a goal a track chat starts carries its track
   file: internal/drover/tools.go
-  from: "goals.Goal{Track: track,"
-  to: "goals.Goal{Track: track[:0],"
+  from: "goals.Goal{Track: chat.OnTrack(),"
+  to: "goals.Goal{Track: \"\","
 
-- why: a goal Drover starts goes under the track Drover names
+- why: Drover's plan goes under the track Drover names
   file: internal/drover/tools.go
   from: "return named, nil"
-  to: "return chat.Track, nil"
+  to: "return chat.OnTrack(), nil"
 
-- why: the Start box and the dock hand Drover the track he's on
+- why: the Start box and the dock on a track's page reach that track's chat
   file: internal/web/dock.go
   from: "return s.Chats.SayIn(track, text,"
   to: "return s.Chats.SayIn(\"\", text,"
 
-- why: the dock tells Drover which track he's looking at
+- why: Drover hears the track he picked in Today's Start box
   file: internal/web/dock.go
-  from: "case name != \"\":"
+  from: "case start && pick != \"\":"
   to: "case false:"
+
+- why: a track chat's card carries its track
+  file: internal/drover/tools.go
+  from: "c.Track = chat.OnTrack()"
+  to: "c.Track = \"\""
+
+- why: a track chat's card says which chat it's from
+  file: internal/drover/tools.go
+  from: "c.Where = m.whereOf(chat)"
+  to: "c.Where = \"\""
+
+- why: Drover can't start crew work
+  file: internal/drover/across.go
+  from: "case meta.OnTrack() == \"\" && tool == toolCrew:"
+  to: "case false:"
+
+- why: Drover's claude isn't shown the track chats' tools
+  file: internal/drover/across.go
+  from: "names := trackOnly"
+  to: "names := []string(nil)"
+
+- why: a track chat can't hand over, ask another chat or move a goal
+  file: internal/drover/across.go
+  from: "case meta.OnTrack() != \"\" && contains(aboveOnly, tool):"
+  to: "case false:"
+
+- why: only a track's chat keeps its note
+  file: internal/drover/across.go
+  from: "case meta.OnTrack() == \"\" && contains(trackOnly, tool):"
+  to: "case false:"
+
+- why: a handed-over message is marked as Drover's
+  file: internal/drover/across.go
+  from: "From: FromDrover, Tool: HandTool(ask)}"
+  to: "Tool: HandTool(ask)}"
+
+- why: the track chat's claude reads a handed-over message as Drover's words
+  file: internal/drover/manager.go
+  from: "\"\\n\\nDrover's words:\\n\""
+  to: "\"\\n\\n\""
+
+- why: Drover's chat hears what the track chat put up
+  file: internal/drover/track.go
+  from: "m.log(h.Drover, Event{Kind: KindHeard,"
+  to: "_ = (Event{Kind: KindHeard,"
+
+- why: a track chat keeps a line for Drover when its turn ends
+  file: internal/drover/track.go
+  from: "c.Report, c.ReportAt = line, m.cfg.Now()"
+  to: "_ = line"
+
+- why: a chat starts fresh with his first message after the start of his day
+  file: internal/drover/track.go
+  from: "return !now.Before(start) && since.Before(start) && m.sent(meta.ID)"
+  to: "return false && since.Before(start)"
+
+- why: a fresh session's claude gets the track note
+  file: internal/drover/track.go
+  from: "note, _ := ReadNote(m.Home(), tr.Label)"
+  to: "note := \"\""
+
+- why: a fresh session carries the last messages
+  file: internal/drover/track.go
+  from: "b.WriteString(strings.Join(lines, \"\\n\"))"
+  to: "b.WriteString(\"\")"
+
+- why: only Drover's chat and a track's start fresh
+  file: internal/drover/track.go
+  from: "if !rolls(meta) {"
+  to: "if false {"
+
+- why: a chat with nothing of his in it doesn't start fresh
+  file: internal/drover/past.go
+  from: "if !his {"
+  to: "if !his && false {"
+
+- why: Drover's chat is never a track's chat, whatever an earlier ox kept on it
+  file: internal/drover/store.go
+  from: "func (m Meta) OnTrack() string {\n\tif m.Main {"
+  to: "func (m Meta) OnTrack() string {\n\tif false {"
+
+- why: the track note never holds a secret
+  file: internal/drover/paths.go
+  from: "return noSecrets(content)"
+  to: "return nil"
+
+- why: the track note stays in its track's folder
+  file: internal/drover/paths.go
+  from: "parts[1] != \"note.md\""
+  to: "false"
+
+- why: Undo moves a goal back
+  file: internal/drover/tools.go
+  from: "_, err = e.MoveGoal(a.Goal, a.FromTrack)"
+  to: "err = nil"
+
+- why: a goal moves with its open cards
+  file: internal/engine/api.go
+  from: "cards.Retrack(e.cfg.Home, goals.Key(goalID), track, now)"
+  to: "[]string(nil), error(nil)"
+
+- why: New chat on a page starts the chat fresh
+  file: internal/web/chat.go
+  from: "_, err = s.Chats.NewChat(id)"
+  to: "_ = id"
+
+- why: the page drops the session before when a chat starts fresh
+  file: internal/web/chat.go
+  from: "if err := send(\"reset\", map[string]string{}); err != nil {"
+  to: "if err := error(nil); err != nil {"
+
+- why: a past session's page is one ox links to
+  file: internal/web/home.go
+  from: "(/past/[0-9]{8}-[0-9]{6})?$`)"
+  to: "$`)"
 
 - why: Today has the Start box wherever Drover runs
   file: internal/web/home.go

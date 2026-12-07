@@ -315,9 +315,6 @@ func (m *Manager) toolKeepNote(_ context.Context, chat Meta, in noteIn) (string,
 	if err != nil {
 		return "", err
 	}
-	if err := noSecrets(note); err != nil {
-		return "", err
-	}
 	r := m.roots()
 	path, err := r.resolve(AreaNote, NotePath(m.Home(), chat.OnTrack()))
 	if err != nil {

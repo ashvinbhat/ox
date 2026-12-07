@@ -181,18 +181,23 @@ It sits here so threads that aren't about ox don't load it.
   goes to the thread (`continueThread`, as a reply does), the Drover chat
   that raised it, or the docked chat for a sourced Start; a busy asker gets
   it from `DeliverPending` on a later tick, for a day; an engine card's
-  answer goes to `Engine.Answered`. `pages.go`: archive, levels,
-  connections, `/runs/<id>`. `goals.go`: a goal's page `/goals/<id>` and a
+  answer goes to `Engine.Answered`. `pages.go`: archive (finished threads
+  and every chat's past sessions, `buildArchive`), levels, connections,
+  `/runs/<id>`. `goals.go`: a goal's page `/goals/<id>` and a
   goal run's (`/runs/<g1-2>`), with `POST /goals/{id}/brief|runs|park|
   unpark|stop`, `POST /runs/{id}/message|stop|fly|autopilot` and `POST
   /engine/stop|on` (registered only when `Server.Engine` is set); "stop
-  everything" said to Drover (`stopWords`) turns the off switch on. `dock.go`: the dock's cards and the
-  main chat (`Manager.Main`, `Say`), its plan pinned and a held message;
-  `sayIn` is the one way his words reach Drover from a page (the dock and
-  Today's Start box, `startOf`), with the track he's on: Drover hears it
-  (`trackContext`) and `Manager.SayIn` keeps it on the chat
-  (`Meta.Track`), so the plan's card and a goal his words start go under
-  it (`trackFor`, unless Drover names another track).
+  everything" said to Drover (`stopWords`) turns the off switch on.
+  `dock.go`: the dock. On Today it's Drover's chat (`Manager.Main`); on a
+  track's page that track's chat (`ForTrack`), its note folded as "What
+  this chat keeps" (`ReadNote`) and the track's cards. Its plan pinned, a
+  held message, New chat. `sayIn(track, pick, …)` is the one way his
+  words reach a chat from a page (the dock and Today's Start box,
+  `startOf`): a track's page goes to its chat (`Manager.SayIn` →
+  `SayTrack`); Today goes to Drover with the track he picked, if any
+  (`trackContext`), and Drover hands it over (`hand_to_track`), asks him
+  (a Fact card) or offers + New track. `POST /drover/say` answers with
+  the chat and its name ("Sent to the Bugs chat").
   `drover.go`: `POST /drover/acts/{id}/undo` (a ✓ line's Undo), the cards
   a tool raised shown in its chat (`fillRaised`) and the plan pin
   (`pinOf`). `POST /chats/{id}/send` with `after` and `/unqueue` steer a
@@ -203,7 +208,12 @@ It sits here so threads that aren't about ox don't load it.
   transcript, its card pinned, live over SSE. The first reply forks it into
   a Drover chat and withdraws the cards it raised; a thread mid-turn
   refuses it or holds it (`Queued`). A thread with a chat shows once, as a
-  run with its chat's state. A chat at `/chats/<id>`. A page's own SSE
+  run with its chat's state. A chat at `/chats/<id>`; New chat is `POST
+  /chats/{id}/fresh`, and its stream sends `reset` when the session
+  changes, so the page and the dock redraw from the new one. A past
+  session reads at `/chats/<id>/past/<stamp>`, with no buttons that act.
+  A track chat shows in the runs only while it works or waits on a
+  permit, as "The X chat". A page's own SSE
   stream carries Today's `version`, so the side list swaps in from `/side`
   without a second connection. One build (`shot`: Today, the side list,
   inputs, version) is cached for actions, the side list and ⌘K.
@@ -221,8 +231,41 @@ It sits here so threads that aren't about ox don't load it.
   and events.jsonl), `Manager` (one `claude -p` stream-json process per open
   chat; `--session-id` then `--resume`; idle close after 15 minutes; Stop is
   Claude's interrupt, then a kill), and `View`/`Summarize` (blocks for the
-  chat page, a line for home). Two roles (`roleOf`): Drover itself (no
-  thread, no run) and work chats (a desktop thread's fork, a You-fly run).
+  chat page, a line for home). Two roles (`roleOf`): Drover-class chats
+  (no thread, no run: Drover's own chat, `Meta.Main`, and one chat per
+  track) and work chats (a desktop thread's fork, a You-fly run).
+  - Track chats (`track.go`, `across.go`, `past.go`). `Meta.OnTrack()` is
+    the track a chat belongs to, "" for Drover's own chat (`Meta.Main`
+    wins over a legacy `Meta.Track`). `TrackChat`/`SayTrack` make one on
+    its first message. A track chat gets Drover's rules plus its track
+    (`trackRules`): the note, its open goals and cards. Drover's own gets
+    `aboveRules`, with each track's line (`trackLines`). `allowedFor`
+    splits the tools: `hand_to_track`, `ask_track` and `move_goal`
+    (`aboveOnly`) are Drover's; `crew` and `keep_note` (`trackOnly`) a
+    track chat's. `hiddenTools` takes the other side's off the process.
+    A hand-over logs `KindHand` in Drover's chat and sends to the track
+    chat with `From: FromDrover` and `handFrame`, shown as "Drover's
+    words:", never his; it can't carry a card's Go. At each turn end
+    (`turnEnded`) the track chat keeps a one-line `Report` (`reportLine`:
+    goals moving, waiting, parked, open cards, then its last words), and
+    whatever Drover handed it comes back as `KindHeard`. `ask_track` waits
+    for that answer (`waitHeard`). `move_goal` is `Engine.MoveGoal`, which
+    moves the goal's cards too (`cards.Retrack`), with Undo. `keep_note`
+    writes `~/.ox/tracks/<label>/note.md` (`NotePath`, `AreaNote`)
+    through the just-does-it path (`resolve`: no `..`, no symlink out;
+    `checkContent`), refusing text shaped like a secret (`noSecrets`,
+    `secretShapes`), with Undo.
+    A track chat's plan, goals and cards go under its own track
+    (`trackFor`) and say where they came from (`whereOf`: "from the
+    Onboarding chat").
+  - Starting fresh (`rolls`: Drover's chat and track chats). `dueFresh`:
+    the session began before the start of his hours today
+    (`Config.DayStart`, from levels' hours) and that start has come; then
+    the next message starts a new session in place (`startFresh`), as New
+    chat does now (`NewChat`). `Store.rotate` keeps the chat id, moves the
+    old log to `chats/<id>/past/<stamp>.jsonl` (`Pasts`, `Past.URL`), logs
+    `KindFresh` and seeds the new session's first message (`seedFor`: the
+    note, goals and cards, the last messages).
   - Work chats keep the permit tool (`PermitHandler`, an MCP server at
     `/drover/mcp`): each permission prompt is a card, Allow once, Always
     allow (when offered), Deny or Ask Drover why; an answered card folds
@@ -295,7 +338,7 @@ It sits here so threads that aren't about ox don't load it.
     on GitHub (`gh <pr|issue> view N --json comments`) 30s, 2m and 5m
     after it ran; not found, or no call within the hour after Go, the card
     comes back (`cards.Reopen`, pinging him) and the act is pending again. `snooze_ask` and `drop_ask` refuse a run's
-    card and a Merge card (`hideable`). `crew` is `Engine.NewGoal` (repo under `~/.ox/repos` or a
+    card and a Merge card (`hideable`). `crew` (a track chat's only) is `Engine.NewGoal` (repo under `~/.ox/repos` or a
     git folder); `message_run` is `Engine.DroverNote` (a note in the run,
     never his answer to a card), `stop_run` and `stop_everything` go to the
     engine, which Drover's `Engine` interface can't turn back on. `plan`
@@ -321,8 +364,9 @@ It sits here so threads that aren't about ox don't load it.
   so a command with writing subcommands is allowed in exact forms only;
   `internal/cli`'s `TestDroverAllowsNoOxWrite` checks the rules against
   ox's command tree. `Meta.Main`
-  marks the one chat the dock talks to; `Say` makes it on first use and
-  sends a card's context with his message. `Continue` makes the one chat that continues a desktop
+  marks the one chat the dock talks to on Today; `Say` makes it on first
+  use and sends a card's context with his message; `SayIn` routes to a
+  track's chat when given one. `Continue` makes the one chat that continues a desktop
   thread (`Meta.Thread`, `Meta.Fork`): `--resume <thread session>
   --fork-session` on the first turn, `checkFork` refusing anything else,
   then `--resume` of the fork. `HistoryLog` (`history.go`) reads a session's transcript under
@@ -434,7 +478,8 @@ It sits here so threads that aren't about ox don't load it.
 ├── hooks/           # Claude Code hook scripts
 ├── goals/           # goals.json: every goal, its runs, and the off switch
 ├── runs/            # Crew runs: brief, events, report, worktree/ per run
-├── chats/           # Drover chats: meta.json, events.jsonl, settings.json per chat
+├── chats/           # Drover chats: meta.json, events.jsonl, settings.json, past/ sessions per chat
+├── tracks/          # <label>/note.md: what each track's chat keeps
 ├── drover-mcp/      # each chat's MCP config with its token, where no read rule of Drover's reaches
 ├── drover/          # settings.json (his to edit), offered.json, acts.json: what Drover did, for Undo; allowed.json: what he always allows
 ├── levels/          # levels.json: his hours, rules, trust suggestions, the day's cards

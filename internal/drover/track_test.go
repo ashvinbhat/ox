@@ -382,7 +382,7 @@ func TestKeepNote(t *testing.T) {
 			t.Errorf("the note took a secret: %q", text)
 		}
 	}
-	if text, isErr := tr.call(toolNote, map[string]any{"note": "x", "why": "y"}); !isErr {
+	if text, isErr := tr.call(toolNote, map[string]any{"note": "x", "why": "y"}); !isErr || !strings.Contains(text, "a track chat's own tool") {
 		t.Errorf("Drover wrote a track note: %q", text)
 	}
 	a := lastAct(t, tr.home())

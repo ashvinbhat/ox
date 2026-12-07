@@ -10,12 +10,35 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- A chat per track. On a track's view the dock is that track's own chat:
+  its name, New chat, and "What this chat keeps" (the track note) folded
+  at the top. It's Drover-class, with Drover's rules and tools, plus its
+  track's note, open goals and cards. It plans and starts the track's
+  goals, and its cards show on Today "from the Onboarding chat"; your
+  answer goes back to it. It's made on your first message there.
+- The track note, `~/.ox/tracks/<track>/note.md`: the goals, repos, people
+  and decisions the track's chat keeps, written by its `keep_note` tool
+  with Undo. It refuses anything shaped like a secret.
+- Starting fresh: Drover's chat and each track's open a new Claude session
+  with your first message after the start of your hours, seeded with the
+  note, open goals and cards, and the last few messages. New chat does it
+  any time. The session before is in Archive, read-only, with a link from
+  the line the new one opens with.
+- Drover above the tracks, docked on all of Today: it hands an ask to a
+  track's chat (`hand_to_track`, "→ Handed to the Bugs chat" then what
+  that chat put up), asks one a question (`ask_track`, the answer folded
+  under "Asked the Onboarding chat"), moves a goal and its cards to another
+  track (`move_goal`, with Undo) and reads every track's line (`look`
+  "tracks"). It no longer starts crew work itself. A message it hands over
+  is marked as Drover's words, never yours, and can't carry a card's Go.
+- Each track's chat keeps a one-line report for Drover when a turn ends:
+  its goals and cards as ox counts them, and the first sentence of its last
+  words. A working track chat puts a working dot on its track.
 - A Start box at the top of Today: one line, "Start something in
   Onboarding…" on a track's view, "Start something…" with a track to pick
-  on all of Today. Enter hands it to Drover with the track; Drover answers
-  with a plan or a goal's Start card as before, under that track, and
-  nothing runs before your Go. The dock tells Drover the track you're
-  looking at with every message, so you never name it.
+  on all of Today. On a track's view Enter hands it to that track's chat;
+  on all of Today to Drover, which hands it to the right track's chat (the
+  one you picked, if you did). Nothing runs before your Go.
 - Levels, per track, on the Levels page: Asks you (every card waits),
   Goes ahead unless you stop it (the card counts down 15 minutes inside
   your hours, then goes with Drover's pick; Stop keeps it for your

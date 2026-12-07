@@ -193,11 +193,11 @@ type CardView struct {
 	Chat bool `json:"chat,omitempty"`
 	// Waited is the age in words. It's left out of the page's version, so
 	// a minute passing doesn't push a refresh.
-	Waited string `json:"-"`
+	Waited string    `json:"-"`
+	Since  time.Time `json:"-"`
+	Thread string    `json:"-"`
 	// FromChat is the track's chat that raised it: "the Onboarding chat".
-	FromChat string    `json:"fromChat,omitempty"`
-	Since    time.Time `json:"-"`
-	Thread   string    `json:"-"`
+	FromChat string `json:"fromChat,omitempty"`
 	goal     string
 }
 

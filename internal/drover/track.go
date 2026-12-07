@@ -199,7 +199,7 @@ func (m *Manager) seedFor(meta Meta, evs []Event, why string) string {
 	if meta.OnTrack() != "" {
 		b.WriteString(" The track note, this track's open goals and its cards are in your instructions.)")
 	} else {
-		b.WriteString(" Each track's last line is in your instructions; look with what \"tracks\" reads them live.)")
+		b.WriteString(" Each track's last line is in your instructions; look with what \"tracks\" reads them now.)")
 	}
 	var lines []string
 	for _, ev := range evs {

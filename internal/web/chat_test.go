@@ -542,3 +542,42 @@ func TestUndoOnATickLine(t *testing.T) {
 		}
 	}
 }
+
+// New chat on a track's chat: the page's stream drops the session before
+// and sends the new one, which opens with where the old one went.
+func TestNewChatResetsTheStream(t *testing.T) {
+	c := newChatServer(t, fixture())
+	res := c.post("/drover/say", map[string]string{"text": "hello", "track": "onboarding"})
+	var out struct{ Chat string }
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	res.Body.Close()
+	id := out.Chat
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if m, _ := c.m.Store().Get(id); m.Started && m.State == drover.StateYours {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the Onboarding chat never answered")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	events := c.stream(ctx, id)
+	reset := false
+	for e := range events {
+		switch {
+		case e.event == "version" && !reset:
+			if res := c.post("/chats/"+id+"/fresh", nil); res.StatusCode >= 300 {
+				t.Fatalf("New chat = %d", res.StatusCode)
+			}
+		case e.event == "reset":
+			reset = true
+		case e.event == "block" && reset && strings.Contains(e.data, "Started fresh from the track note"):
+			if !strings.Contains(e.data, "/chats/"+id+"/past/") {
+				t.Errorf("the fresh line has no way to the session before: %s", e.data)
+			}
+			return
+		}
+	}
+	t.Fatalf("no reset, or no fresh line after it (reset %v)", reset)
+}
