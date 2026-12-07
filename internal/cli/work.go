@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,7 +14,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/desktop"
+	"github.com/ashvinbhat/ox/internal/drover"
 	"github.com/ashvinbhat/ox/internal/jobs"
 	"github.com/ashvinbhat/ox/internal/tracks"
 	"github.com/ashvinbhat/ox/internal/work"
@@ -53,36 +56,143 @@ the thread's key and its PRs' keys, created under the ticket a PR names,
 started while a PR is open, and done once its PRs merged.
 
 The hook runs it with --if-due: tickets hourly, work every 10 minutes. Every
-yoke command it runs is logged to ~/.ox/logs/work.log. --dry-run prints the
-work commands and runs nothing.`,
+yoke command it runs is logged to ~/.ox/logs/work.log. --dry-run runs
+yoke sync --dry-run, prints the work commands and changes nothing.
+
+A Drover chat or a crew run has no Notion token: ox keeps every secrets.env
+name out of them. There the ticket sync is skipped, never counted as a
+failure, and the work is still kept.`,
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := requireConfig()
-		if workDryRun {
-			steps, err := planWork(cfg.Home)
-			for _, s := range steps {
-				fmt.Println("yoke " + shellQuote(s))
-			}
-			return err
+		r := refresher{
+			home:    cfg.Home,
+			noToken: noNotionToken(cfg.Home, os.LookupEnv),
+			sync:    yokecli.Sync,
+			keep:    func() error { return keepWork(cfg.Home) },
+			out:     cmd.OutOrStdout(),
+			errOut:  cmd.ErrOrStderr(),
 		}
-		tickets := func() error {
-			out, err := yokecli.Sync()
-			logWork(cfg.Home, "yoke sync", out, err)
-			return err
+		switch {
+		case workDryRun:
+			return r.dryRun()
+		case workIfDue:
+			return r.ifDue(time.Now())
 		}
-		keep := func() error { return keepWork(cfg.Home) }
-		if workIfDue {
-			_, ticketsErr := jobs.Run(cfg.Home, jobTickets, ticketsEvery, ticketsLimit, tickets)
-			_, workErr := jobs.Run(cfg.Home, jobWork, workEvery, workLimit, keep)
-			return errors.Join(ticketsErr, workErr)
-		}
-		ticketsErr := tickets()
-		jobs.Note(cfg.Home, jobTickets, ticketsErr)
-		workErr := keep()
-		jobs.Note(cfg.Home, jobWork, workErr)
-		return errors.Join(ticketsErr, workErr)
+		return r.now()
 	},
+}
+
+// notionTokenEnv is the variable yoke's config reads its Notion token from.
+const notionTokenEnv = "NOTION_TOKEN"
+
+// noTicketsSaid is what a refresh says, and logs once a day, when this
+// session can't sync tickets.
+const noTicketsSaid = "yoke sync skipped: this session has no Notion token (Drover chat or crew run)"
+
+// noNotionToken reports a session ox started without the Notion token on
+// purpose: a Drover chat, a crew run, or any process whose environment lost
+// the token secrets.env names. yoke would send its config's placeholder and
+// fail with "API token is invalid", a token that's fine everywhere else.
+// Only the names in secrets.env are read.
+func noNotionToken(oxHome string, lookup func(string) (string, bool)) bool {
+	for _, marker := range []string{drover.ChatEnv, crew.RunEnv} {
+		if v, ok := lookup(marker); ok && v != "" {
+			return true
+		}
+	}
+	secrets, err := crew.ReadSecrets(filepath.Join(oxHome, "secrets.env"))
+	if err != nil {
+		return false
+	}
+	if _, named := secrets[notionTokenEnv]; !named {
+		return false
+	}
+	token, ok := lookup(notionTokenEnv)
+	return !ok || token == ""
+}
+
+// refresher is one `ox work refresh`: the ticket sync, then the work kept.
+type refresher struct {
+	home    string
+	noToken bool // this session can't sync tickets: noNotionToken
+	sync    func() (string, error)
+	keep    func() error
+	out     io.Writer
+	errOut  io.Writer
+}
+
+func (r refresher) tickets() error {
+	out, err := r.sync()
+	logWork(r.home, "yoke sync", out, err)
+	return err
+}
+
+// ifDue is the hook's run: each half only when due. With no Notion token
+// the ticket sync is skipped, recording no attempt and no failure, so the
+// brief's "ox problem:" line stays for real failures; the work is kept.
+func (r refresher) ifDue(now time.Time) error {
+	var ticketsErr error
+	if r.noToken {
+		skippedTickets(r.home, now)
+	} else {
+		_, ticketsErr = jobs.Run(r.home, jobTickets, ticketsEvery, ticketsLimit, r.tickets)
+	}
+	_, workErr := jobs.Run(r.home, jobWork, workEvery, workLimit, r.keep)
+	return errors.Join(ticketsErr, workErr)
+}
+
+// now is a refresh typed by hand: both halves at once, each outcome noted.
+func (r refresher) now() error {
+	var ticketsErr error
+	if r.noToken {
+		fmt.Fprintln(r.errOut, noTicketsHere)
+	} else {
+		ticketsErr = r.tickets()
+		jobs.Note(r.home, jobTickets, ticketsErr)
+	}
+	workErr := r.keep()
+	jobs.Note(r.home, jobWork, workErr)
+	return errors.Join(ticketsErr, workErr)
+}
+
+// noTicketsHere is why a refresh by hand in such a session syncs no
+// tickets, instead of yoke's "API token is invalid".
+const noTicketsHere = "Tickets not synced: this session has no Notion token. ox keeps secrets.env out of Drover chats and crew runs; a desktop thread or ox serve syncs tickets hourly."
+
+// dryRun reads Notion with yoke sync --dry-run and prints the work commands.
+// It changes nothing.
+func (r refresher) dryRun() error {
+	var ticketsErr error
+	if r.noToken {
+		fmt.Fprintln(r.errOut, noTicketsHere)
+	} else {
+		out, err := yokecli.SyncDryRun()
+		if out != "" {
+			fmt.Fprintln(r.out, out)
+		}
+		ticketsErr = err
+	}
+	steps, err := planWork(r.home)
+	for _, s := range steps {
+		fmt.Fprintln(r.out, "yoke "+shellQuote(s))
+	}
+	return errors.Join(ticketsErr, err)
+}
+
+// skippedTickets logs the skip to work.log the first time each day: the hook
+// runs every few minutes in a Drover chat, and one line says it.
+func skippedTickets(oxHome string, now time.Time) {
+	mark := filepath.Join(jobs.Dir(oxHome), jobTickets+".skipped")
+	day := now.Format("2006-01-02")
+	if b, err := os.ReadFile(mark); err == nil && strings.TrimSpace(string(b)) == day {
+		return
+	}
+	if os.MkdirAll(jobs.Dir(oxHome), 0o755) != nil || os.WriteFile(mark, []byte(day+"\n"), 0o644) != nil {
+		return
+	}
+	logWork(oxHome, noTicketsSaid, "", nil)
 }
 
 // keepWork runs the plan. A failed command doesn't stop the rest; the first
@@ -234,7 +344,7 @@ func shellQuote(args []string) string {
 
 func init() {
 	workRefreshCmd.Flags().BoolVar(&workIfDue, "if-due", false, "Run each part only when due: tickets hourly, work every 10 minutes (the hook uses this)")
-	workRefreshCmd.Flags().BoolVar(&workDryRun, "dry-run", false, "Print the work commands, run nothing")
+	workRefreshCmd.Flags().BoolVar(&workDryRun, "dry-run", false, "Run yoke sync --dry-run and print the work commands; change nothing")
 	workCmd.AddCommand(workRefreshCmd)
 	rootCmd.AddCommand(workCmd)
 }

@@ -490,6 +490,18 @@ mission harness is frozen.
 - Today could show a Drover chat's permission as "Drover asks before
   running something" instead of the command it asks about, when Claude's
   tool line reached the chat's log after the card.
+- Every thread's brief said "ox problem: The ticket sync failed N times in
+  a row: … API token is invalid." The token was fine: Drover chats and crew
+  runs start without any secrets.env name, the Notion token among them, so
+  their sessions' hook ran `yoke sync` on yoke's config placeholder every
+  few minutes. `ox work refresh` now skips the ticket sync in a session with
+  no Notion token (a Drover chat, a crew run, or secrets.env naming
+  `NOTION_TOKEN` and the environment lacking it), records no attempt and no
+  failure, and logs the skip to `work.log` once a day. Keeping work in yoke
+  still runs there. Desktop threads and ox serve keep syncing hourly, and
+  their next success clears the streak. By hand it says why tickets weren't
+  synced. Every crew agent process now carries `OX_CREW_RUN`.
+  `--dry-run` also runs `yoke sync --dry-run`.
 - The engine raised a card for a thread whose question you had dropped,
   asking "What should it do?". A thread whose question you dropped or
   snoozed, or a merged PR settled, now gets no engine card, and Today again

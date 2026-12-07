@@ -135,7 +135,7 @@ func start(ctx context.Context, c command, s Spec) (*Run, error) {
 	errTail := &tailWriter{max: 2048}
 	cmd := exec.Command(c.bin, c.args...)
 	cmd.Dir = s.Workdir
-	cmd.Env = c.env
+	cmd.Env = append(c.env, RunEnv+"="+filepath.Base(s.Dir))
 	cmd.Stderr = io.MultiWriter(stderr, errTail)
 	if c.stdin != "" {
 		cmd.Stdin = strings.NewReader(c.stdin)
