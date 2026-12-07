@@ -58,10 +58,15 @@ func MemoryDir(claude, dir string) string {
 var settingsFiles = []string{"drover/settings.json", "tracks.yaml", "stops.md"}
 
 // resolve checks a path a tool names for an area: it gives the absolute
-// path, or why it can't be written. A path may start with ~/.
+// path, or why it can't be written. A path may start with ~/: ~/.ox/ and
+// ~/.claude/ are ox's and Claude's folders, as ox's own messages name them.
 func (r Roots) resolve(area Area, p string) (string, error) {
 	p = strings.TrimSpace(p)
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+	if rest, ok := strings.CutPrefix(p, "~/.ox/"); ok {
+		p = filepath.Join(r.OxHome, rest)
+	} else if rest, ok := strings.CutPrefix(p, "~/.claude/"); ok {
+		p = filepath.Join(r.Claude, rest)
+	} else if rest, ok := strings.CutPrefix(p, "~/"); ok {
 		p = filepath.Join(filepath.Dir(r.Claude), rest)
 	}
 	if !filepath.IsAbs(p) {

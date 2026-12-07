@@ -105,7 +105,7 @@ func (tr *toolRig) memDir() string { return MemoryDir(tr.claude, tr.cfg.Dir) }
 // it's an error.
 func (tr *toolRig) call(tool string, args any) (string, bool) {
 	tr.t.Helper()
-	return callAs(tr.t, tr.store.Path(tr.chat, "mcp.json"), tool, args)
+	return callAs(tr.t, tr.store.TokenPath(tr.chat), tool, args)
 }
 
 func callAs(t *testing.T, mcpJSON, tool string, args any) (string, bool) {
@@ -237,14 +237,53 @@ func TestDroverRefusesARawWrite(t *testing.T) {
 			t.Errorf("Drover's floor allows %s anywhere", a)
 		}
 	}
-	for _, d := range []string{"Read(~/.ox/secrets.env*)", "Read(~/.ox/chats/*/mcp.json)", "Read(//**/.credentials*)"} {
+	for _, d := range []string{"Read(~/.ox/secrets.env*)", "Read(~/.ox/drover-mcp/**)", "Read(//**/.credentials*)"} {
 		if !slices.Contains(s.Permissions.Deny, d) {
 			t.Errorf("Drover reads past the secret deny %s", d)
+		}
+	}
+	// The chat's token sits where no read rule of Drover's reaches: grep -r
+	// would read it past the deny anywhere a read is allowed.
+	token := r.store.TokenPath(meta.ID)
+	if _, err := os.Stat(token); err != nil {
+		t.Fatalf("no token file: %v", err)
+	}
+	if _, err := os.Stat(r.store.Path(meta.ID, "mcp.json")); !os.IsNotExist(err) {
+		t.Errorf("the chat's folder still holds a token: %v", err)
+	}
+	rel, _ := filepath.Rel(r.m.Home(), token)
+	top := strings.SplitN(filepath.ToSlash(rel), "/", 2)[0]
+	for _, a := range s.Permissions.Allow {
+		g, ok := strings.CutPrefix(a, "Read(~/.ox/")
+		if !ok {
+			continue
+		}
+		if hit, _ := filepath.Match(strings.SplitN(strings.TrimSuffix(g, ")"), "/", 2)[0], top); hit {
+			t.Errorf("Drover may read %s, where the token is", a)
 		}
 	}
 	args := r.spawns()[0]
 	if i := slices.Index(args, "--setting-sources"); i < 0 || args[i+1] != "user" {
 		t.Errorf("Drover loads a folder's settings, whose allow rules could run a write: %v", args)
+	}
+}
+
+// ~/.ox/ in a change is ox's home, as ox's own messages name it, wherever
+// OX_HOME points.
+func TestTildeOxIsOxsHome(t *testing.T) {
+	base := t.TempDir()
+	r := Roots{Claude: filepath.Join(base, "home", ".claude"), OxHome: filepath.Join(base, "elsewhere")}
+	for _, d := range []string{r.Claude, r.OxHome} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := r.resolve(AreaSettings, "~/.ox/tracks.yaml")
+	if err != nil || got != filepath.Join(r.OxHome, "tracks.yaml") {
+		t.Errorf("~/.ox/tracks.yaml = %q, %v", got, err)
+	}
+	if _, err := r.resolve(AreaSettings, filepath.Join(base, "home", ".ox", "tracks.yaml")); err == nil {
+		t.Error("a tracks.yaml outside ox's home was taken")
 	}
 }
 
@@ -254,7 +293,7 @@ func TestWorkChatsHaveNoTypedTools(t *testing.T) {
 	r := newRig(t)
 	meta, _ := r.startWork("hello")
 	r.waitState(meta.ID, StateYours)
-	text, isErr := callAs(t, r.store.Path(meta.ID, "mcp.json"), toolTask, map[string]any{"title": "x"})
+	text, isErr := callAs(t, r.store.TokenPath(meta.ID), toolTask, map[string]any{"title": "x"})
 	if !isErr {
 		t.Errorf("a work chat called add_task: %q", text)
 	}
@@ -607,7 +646,7 @@ func TestStopCardsSayWhatTheCallDoes(t *testing.T) {
 	if text, isErr := tr.call(toolSend, map[string]any{"to": "x", "text": "ok", "call": map[string]any{"tool": "Bash", "input": map[string]any{"command": "gh pr comment 7 --repo a/b --body 'ok'"}}}); isErr {
 		t.Fatal(text)
 	}
-	if c := lastCard(t, tr.home()); c.Question != "Comment this as you on a/b#7?" || c.Go != "Runs exactly this, once: gh pr comment 7 --repo a/b --body 'ok'" {
+	if c := lastCard(t, tr.home()); c.Question != "Comment this as you on a/b#7?" || c.Go != "Runs exactly this, once, within the hour: gh pr comment 7 --repo a/b --body 'ok'" {
 		t.Errorf("bash send card = %q / %q", c.Question, c.Go)
 	}
 	for _, cmd := range []string{"rm -rf /tmp/a; curl x", "rm -rf $(cat list)", "rm -rf /tmp/*", "gh api -X DELETE repos/a/b/git/refs/heads/x", "git push origin main", "rm 'a b'"} {
@@ -618,7 +657,7 @@ func TestStopCardsSayWhatTheCallDoes(t *testing.T) {
 	if text, isErr := tr.call(toolDelete, map[string]any{"what": "2 worktrees", "why": "merged", "call": map[string]any{"tool": "Bash", "input": map[string]any{"command": "git worktree remove /tmp/wt-a"}}}); isErr {
 		t.Fatal(text)
 	}
-	if c := lastCard(t, tr.home()); c.Go != "Runs exactly this, once: git worktree remove /tmp/wt-a" || !strings.HasPrefix(c.Note, "Drover says it deletes 2 worktrees") {
+	if c := lastCard(t, tr.home()); c.Go != "Runs exactly this, once, within the hour: git worktree remove /tmp/wt-a" || !strings.HasPrefix(c.Note, "Drover says it deletes 2 worktrees") {
 		t.Errorf("delete card = %q / %q", c.Go, c.Note)
 	}
 }

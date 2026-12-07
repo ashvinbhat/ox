@@ -414,10 +414,14 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfgPath := m.cfg.Store.Path(meta.ID, "mcp.json")
+	cfgPath := m.cfg.Store.TokenPath(meta.ID)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		return nil, err
+	}
 	if err := os.WriteFile(cfgPath, cfgJSON, 0o600); err != nil {
 		return nil, err
 	}
+	_ = os.Remove(m.cfg.Store.Path(meta.ID, "mcp.json"))
 	// His Drover settings plus the floor, read fresh for every process: an
 	// edit reaches a chat the next time its claude starts.
 	r := roleOf(meta)

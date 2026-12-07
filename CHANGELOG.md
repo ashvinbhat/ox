@@ -43,7 +43,9 @@ mission harness is frozen.
   line (#587).
 - Drover's explorer subagent for wide reads: Read, Grep and Glob only,
   under Drover's secret denies; no other subagent or skill runs for
-  Drover (#590).
+  Drover (#590). A chat's MCP token moves to `~/.ox/drover-mcp/`, where
+  no read rule of Drover's reaches, since Claude's `grep -r` reads past
+  deny rules wherever reads are allowed.
 - Goals and runs in `ox serve`: a goal is one end state (its title, what's
   true when it's done, how you'll know, and the brief), reached by runs,
   each in its own worktree on Claude or Codex. A goal starts as a Start

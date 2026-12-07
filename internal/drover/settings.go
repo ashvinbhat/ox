@@ -128,6 +128,7 @@ var writes = []string{
 var secrets = []string{
 	"Read(~/.ox/secrets.env*)",
 	"Read(~/.ox/ox.yaml*)",
+	"Read(~/.ox/drover-mcp/**)",
 	"Read(~/.ox/chats/*/mcp.json)",
 	"Read(//**/.env)",
 	"Read(//**/.env.*)",

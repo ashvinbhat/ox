@@ -219,14 +219,20 @@ func (r *rig) calls() int {
 	return n
 }
 
-// recorded is what turn n got: args or stdin.
+// recorded is what turn n got: args or stdin. The fake agent counts the
+// turn before it keeps them, so this waits for the file.
 func (r *rig) recorded(what string, n int) string {
 	r.t.Helper()
-	b, err := os.ReadFile(filepath.Join(r.out, what+"."+strconv.Itoa(n)))
-	if err != nil {
-		r.t.Fatalf("turn %d left no %s: %v", n, what, err)
+	var err error
+	for range 250 {
+		var b []byte
+		if b, err = os.ReadFile(filepath.Join(r.out, what+"."+strconv.Itoa(n))); err == nil {
+			return string(b)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return string(b)
+	r.t.Fatalf("turn %d left no %s: %v", n, what, err)
+	return ""
 }
 
 func logged(run goals.Run, s string) int {

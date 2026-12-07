@@ -331,7 +331,8 @@ It sits here so threads that aren't about ox don't load it.
 ├── hooks/           # Claude Code hook scripts
 ├── goals/           # goals.json: every goal, its runs, and the off switch
 ├── runs/            # Crew runs: brief, events, report, worktree/ per run
-├── chats/           # Drover chats: meta.json, events.jsonl, mcp.json, settings.json per chat
+├── chats/           # Drover chats: meta.json, events.jsonl, settings.json per chat
+├── drover-mcp/      # each chat's MCP config with its token, where no read rule of Drover's reaches
 ├── drover/          # settings.json (his to edit), offered.json, acts.json: what Drover did, for Undo
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees

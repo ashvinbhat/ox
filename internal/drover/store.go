@@ -301,6 +301,13 @@ func (s *Store) Events(id string) ([]Event, error) {
 // Path is a file in a chat's folder.
 func (s *Store) Path(id, name string) string { return filepath.Join(s.dir(id), name) }
 
+// TokenPath is a chat's MCP config, which holds its bearer token:
+// ~/.ox/drover-mcp/<id>.json, outside the chats folder Drover may read,
+// since Claude's grep -r reads past deny rules wherever reads are allowed.
+func (s *Store) TokenPath(id string) string {
+	return filepath.Join(filepath.Dir(s.Dir), "drover-mcp", id+".json")
+}
+
 func (s *Store) lastSeq(id string) (int, error) {
 	if s.seq == nil {
 		s.seq = map[string]int{}

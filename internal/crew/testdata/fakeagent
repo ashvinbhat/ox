@@ -27,7 +27,10 @@ printf '%s\n' "$@" > "$out/args"
 env > "$out/env"
 pwd > "$out/pwd"
 cat > "$out/stdin"
-if [ -n "$n" ]; then cp "$out/args" "$out/args.$n"; cp "$out/stdin" "$out/stdin.$n"; fi
+if [ -n "$n" ]; then
+  cp "$out/args" "$out/args.$n.part" && mv "$out/args.$n.part" "$out/args.$n"
+  cp "$out/stdin" "$out/stdin.$n.part" && mv "$out/stdin.$n.part" "$out/stdin.$n"
+fi
 if [ -n "$edit" ]; then printf 'added by the crew\n' >> "$edit"; fi
 if [ -n "$nap" ]; then sleep "$nap"; fi
 sed "s|@WORKDIR@|$PWD|g" "$stream"

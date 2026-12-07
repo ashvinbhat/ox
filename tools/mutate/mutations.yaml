@@ -855,8 +855,18 @@
 
 - why: Drover can't read a chat's MCP token
   file: internal/drover/settings.go
-  from: "\"Read(~/.ox/chats/*/mcp.json)\","
+  from: "\"Read(~/.ox/drover-mcp/**)\","
   to: ""
+
+- why: a chat's MCP token sits where no read rule of Drover's reaches
+  file: internal/drover/store.go
+  from: "return filepath.Join(filepath.Dir(s.Dir), \"drover-mcp\", id+\".json\")"
+  to: "return filepath.Join(s.Dir, id, \"mcp.json\")"
+
+- why: ~/.ox/ in a change is ox's home, wherever OX_HOME points
+  file: internal/drover/paths.go
+  from: "p = filepath.Join(r.OxHome, rest)"
+  to: "p = filepath.Join(filepath.Dir(r.Claude), \".ox\", rest)"
 
 - why: stopping a run waits on his Go like every other change
   file: internal/drover/tools.go

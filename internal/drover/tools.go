@@ -1278,7 +1278,7 @@ func (m *Manager) toolSend(_ context.Context, chat Meta, in sendIn) (string, err
 			where = g[4] + "#" + g[2]
 		}
 		q = "Comment this as you on " + where + "?"
-		gw = "Runs exactly this, once: " + strings.TrimSpace(cmd)
+		gw = "Runs exactly this, once, within the hour: " + strings.TrimSpace(cmd)
 	} else {
 		var input map[string]any
 		_ = json.Unmarshal(call.Input, &input)
@@ -1292,7 +1292,7 @@ func (m *Manager) toolSend(_ context.Context, chat Meta, in sendIn) (string, err
 		}
 		dest := target(input, call.TextKey)
 		q = "Send this as you, through " + toolName(call.Tool) + "?"
-		gw = "Sends exactly this text, once, through " + toolName(call.Tool)
+		gw = "Sends exactly this text, once, within the hour, through " + toolName(call.Tool)
 		if dest != "" {
 			q = "Send this as you, through " + toolName(call.Tool) + " (" + dest + ")?"
 			gw += " (" + dest + ")"
@@ -1340,7 +1340,7 @@ func (m *Manager) toolDelete(_ context.Context, chat Meta, in deleteIn) (string,
 			return "", fmt.Errorf("a Bash delete is one plain command under %d characters: rm, rmdir, trash, git worktree remove, git branch -d|-D or git push <remote> --delete, with paths and no quotes, globs, pipes or ; (split it, or use an MCP tool)", bashDeleteMax)
 		}
 		q = "Delete with this command, once?"
-		gw = "Runs exactly this, once: " + cmd
+		gw = "Runs exactly this, once, within the hour: " + cmd
 	} else {
 		var input map[string]any
 		_ = json.Unmarshal(call.Input, &input)
@@ -1348,7 +1348,7 @@ func (m *Manager) toolDelete(_ context.Context, chat Meta, in deleteIn) (string,
 		if dest := target(input, ""); dest != "" {
 			q = "Delete through " + toolName(call.Tool) + " (" + dest + ")?"
 		}
-		gw = "Runs exactly the call under Details, once."
+		gw = "Runs exactly the call under Details, once, within the hour."
 	}
 	var b strings.Builder
 	for _, it := range in.Items {
