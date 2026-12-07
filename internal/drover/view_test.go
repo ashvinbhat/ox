@@ -146,6 +146,18 @@ func TestSummarizeForHome(t *testing.T) {
 	}
 }
 
+func TestTheWaitingCardLeadsEvenWhenTheToolLineLogsAfterIt(t *testing.T) {
+	meta := Meta{ID: "c1", Title: "make the probe", State: StatePermit}
+	evs := []Event{
+		ev(1, KindYou, text("make the probe")),
+		ev(2, KindPermit, tool("Bash"), id("k"), text("a"), input(`{"command":"touch probe"}`)),
+		ev(3, KindTool, tool("Bash"), id("a"), input(`{"command":"touch probe"}`)),
+	}
+	if s := Summarize(meta, evs); s.Card != "Run this command: touch probe" || s.Status != s.Card {
+		t.Errorf("summary = %+v, want the card's line", s)
+	}
+}
+
 func TestARefusedReadSaysSoInPlainWords(t *testing.T) {
 	failed := func(e *Event) { e.IsError = true }
 	evs := []Event{

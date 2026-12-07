@@ -591,6 +591,12 @@ func Summarize(m Meta, evs []Event) Summary {
 			}
 		}
 	}
+	if m.State == StatePermit {
+		// The card he's asked is the news, even when Claude's tool line
+		// reached the log after it.
+		s.Card = waitingCard(blocks)
+		s.Status = s.Card
+	}
 	for i := len(blocks) - 1; i >= 0 && s.Status == ""; i-- {
 		t := blocks[i].Turn
 		if t == nil {
@@ -603,10 +609,7 @@ func Summarize(m Meta, evs []Event) Summary {
 			p := t.Parts[j]
 			switch {
 			case p.Card != nil:
-				s.Card = strings.TrimSuffix(p.Card.Question, "?")
-				if p.Card.Show != "" {
-					s.Card += ": " + clipRunes(strings.Join(strings.Fields(p.Card.Show), " "), 80)
-				}
+				s.Card = cardLine(p.Card)
 				s.Status = s.Card
 			case p.Error:
 				s.Failed, s.Status = true, p.Text
@@ -637,6 +640,29 @@ func Summarize(m Meta, evs []Event) Summary {
 	}
 	s.Status = clipRunes(s.Status, 140)
 	return s
+}
+
+// waitingCard is the latest card waiting in the chat, as a line.
+func waitingCard(blocks []Block) string {
+	for i := len(blocks) - 1; i >= 0; i-- {
+		if t := blocks[i].Turn; t != nil {
+			for j := len(t.Parts) - 1; j >= 0; j-- {
+				if t.Parts[j].Card != nil {
+					return cardLine(t.Parts[j].Card)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// cardLine is a card's question and what it runs.
+func cardLine(c *Card) string {
+	line := strings.TrimSuffix(c.Question, "?")
+	if c.Show != "" {
+		line += ": " + clipRunes(strings.Join(strings.Fields(c.Show), " "), 80)
+	}
+	return line
 }
 
 // plainLine is markdown's first line without its marks.

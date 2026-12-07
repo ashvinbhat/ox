@@ -32,7 +32,13 @@ const (
 	Parked  State = "parked"
 	Done    State = "done"
 	Stopped State = "stopped"
+	// Closed is a parked goal he closed in the Friday review: its
+	// branches, worktrees and notes stay, and Reopen parks it again.
+	Closed State = "closed"
 )
+
+// Ended says whether a goal is over: done, stopped or closed.
+func (s State) Ended() bool { return s == Done || s == Stopped || s == Closed }
 
 // RunState is where a run stands.
 type RunState string
@@ -82,10 +88,14 @@ type Goal struct {
 	State    State     `json:"state"`
 	Why      string    `json:"why,omitempty"` // why it was parked, stopped or closed
 	// CloseCard asks him to close the goal once every run is done.
-	CloseCard string    `json:"closeCard,omitempty"`
-	Runs      []Run     `json:"runs"`
-	Created   time.Time `json:"created"`
-	Updated   time.Time `json:"updated"`
+	CloseCard string `json:"closeCard,omitempty"`
+	// Parked is when it was last parked; ClosedCards the cards closing it
+	// withdrew, which Reopen puts back.
+	Parked      time.Time `json:"parked,omitzero"`
+	ClosedCards []string  `json:"closedCards,omitempty"`
+	Runs        []Run     `json:"runs"`
+	Created     time.Time `json:"created"`
+	Updated     time.Time `json:"updated"`
 }
 
 // Key is the goal's key on its cards: one open card per key.

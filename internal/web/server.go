@@ -20,6 +20,7 @@ import (
 
 	"github.com/ashvinbhat/ox/internal/drover"
 	"github.com/ashvinbhat/ox/internal/engine"
+	"github.com/ashvinbhat/ox/internal/levels"
 )
 
 //go:embed templates/*.html
@@ -29,7 +30,7 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown, "sideLine": sideLine, "short": short, "cardIn": cardIn,
-	"offIn": offIn, "sideGoalsIn": sideGoalsIn}).ParseFS(templateFS, "templates/*.html"))
+	"offIn": offIn, "sideGoalsIn": sideGoalsIn, "zoneWords": func(h levels.Hours) string { return h.ZoneWords() }}).ParseFS(templateFS, "templates/*.html"))
 
 // href lets a link through to the page only when home makes links like it:
 // https pages, chats' and threads' pages on this server; anything else
@@ -95,8 +96,12 @@ func New(load func(now time.Time) Inputs) *Server {
 	return &Server{Load: load, Now: time.Now, Every: Every}
 }
 
-// Handler routes the page, its fragment, the event stream and the assets.
-func (s *Server) Handler() http.Handler {
+// Handler routes the page, its fragment, the event stream and the assets,
+// behind the guards.
+func (s *Server) Handler() http.Handler { return s.guard(s.routes()) }
+
+// routes is every route ox serve answers.
+func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /home", s.fragment)
@@ -105,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /jump", s.jump)
 	mux.HandleFunc("GET /side", s.sideFragment)
 	s.pageRoutes(mux)
+	s.levelRoutes(mux)
 	s.goalRoutes(mux)
 	s.cardRoutes(mux)
 	if s.Chats != nil {
@@ -122,7 +128,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	})
-	return s.guard(mux)
+	return mux
 }
 
 // Serve answers on ln until ctx ends, checking for changes in the background.
@@ -228,7 +234,7 @@ type pageData struct {
 	Dock        *dockData
 	Chats       bool
 	Archive     *archiveData
-	Levels      bool
+	Levels      *levelsData
 	Connections []Connection
 	Run         *runData
 	Goal        *goalData

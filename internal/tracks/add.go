@@ -204,3 +204,79 @@ func check(after []byte, old []Track, t Track) error {
 	}
 	return nil
 }
+
+var levelLine = regexp.MustCompile(`^([ \t]+level:[ \t]*)([^#\n]*?)([ \t]+#.*)?$`)
+
+// SetLevel sets one track's level in tracks.yaml, changing only its level
+// line (or adding one under its name) and leaving every other byte as it
+// was: comments, order and layout. It checks the file reads back with
+// that track's level changed and nothing else.
+func SetLevel(oxHome, label string, level Level) (Track, error) {
+	if _, ok := ParseLevel(string(level)); !ok {
+		return Track{}, fmt.Errorf("level %q is one of asks, ahead, after", level)
+	}
+	before, err := os.ReadFile(Path(oxHome))
+	if err != nil {
+		return Track{}, err
+	}
+	old, err := Load(oxHome)
+	if err != nil {
+		return Track{}, err
+	}
+	at := -1
+	for i := range old {
+		if old[i].Label() == label {
+			at = i
+		}
+	}
+	if at < 0 {
+		return Track{}, fmt.Errorf("there's no track %q", label)
+	}
+	starts := entryLine.FindAllSubmatchIndex(before, -1)
+	if len(starts) != len(old) {
+		return Track{}, errors.New("tracks.yaml isn't laid out one `- name:` per track; set the level there by hand")
+	}
+	indent := string(before[starts[at][2]:starts[at][3]])
+	from, to := starts[at][0], len(before)
+	if at+1 < len(starts) {
+		to = starts[at+1][0]
+	}
+	entry := string(before[from:to])
+	lines := strings.SplitAfter(entry, "\n")
+	done := false
+	for i, l := range lines {
+		body := strings.TrimRight(l, "\n")
+		m := levelLine.FindStringSubmatch(body)
+		if m == nil || !strings.HasPrefix(body, indent+"  level:") {
+			continue
+		}
+		lines[i] = m[1] + string(level) + m[3] + strings.TrimPrefix(l, body)
+		done = true
+		break
+	}
+	if !done {
+		first := lines[0]
+		if !strings.HasSuffix(first, "\n") {
+			first += "\n"
+		}
+		lines[0] = first + indent + "  level: " + string(level) + "\n"
+	}
+	after := append(append(append([]byte{}, before[:from]...), strings.Join(lines, "")...), before[to:]...)
+	var f file
+	if err := yaml.Unmarshal(after, &f); err != nil {
+		return Track{}, fmt.Errorf("tracks.yaml wouldn't read back with the new level: %w", err)
+	}
+	want := append([]Track{}, old...)
+	want[at].Level = level
+	if !reflect.DeepEqual(f.Tracks, want) {
+		return Track{}, errors.New("tracks.yaml wouldn't read back with only the level changed; set it there by hand")
+	}
+	tmp := Path(oxHome) + ".tmp"
+	if err := os.WriteFile(tmp, after, 0o644); err != nil {
+		return Track{}, err
+	}
+	if err := os.Rename(tmp, Path(oxHome)); err != nil {
+		return Track{}, err
+	}
+	return want[at], nil
+}

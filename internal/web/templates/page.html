@@ -33,8 +33,8 @@
 <main id="main" class="main-col">
 {{- if eq .Page "today"}}
 <div id="today">{{template "today" .}}</div>
-{{- else if eq .Page "archive"}}{{template "archive" .}}
-{{- else if eq .Page "levels"}}{{template "levels" .}}
+{{- else if eq .Page "archive"}}<div id="live" data-v="{{.Ver}}">{{template "archive" .}}</div>
+{{- else if eq .Page "levels"}}<div id="live" data-v="{{.Ver}}">{{template "levels" .}}</div>
 {{- else if eq .Page "connections"}}{{template "connections" .}}
 {{- else if eq .Page "run"}}{{template "run" .}}
 {{- else if eq .Page "goal"}}<div id="live" data-v="{{.Ver}}">{{template "goal" .}}</div>
@@ -61,6 +61,7 @@
 </header>
 {{- if $t.Off}}{{template "offbanner" (offIn $t.Off $t.Engine)}}{{end}}
 {{- with $t.TrackGoal}}<p class="sub track-goal">{{.}}</p>{{end}}
+{{- with $t.Start}}{{template "startbox" .}}{{end}}
 {{- with $t.Move}}
 <section class="card move" id="card-{{.ID}}" data-id="{{.ID}}" aria-labelledby="move-h">
 <div class="move-meta"><h2 id="move-h" class="eyebrow">YOUR MOVE</h2><span class="chip {{.Tone}}">{{.Chip}}</span>{{with .TrackName}}<span class="chip grey">{{.}}</span>{{end}}<span class="sub when">{{.Waited}}</span>{{if not .Chat}}{{template "cardmore" (cardIn . "today" $.Chats)}}{{end}}</div>
@@ -75,6 +76,7 @@
 {{- else}}
 <section class="card move empty" aria-labelledby="move-h"><h2 id="move-h" class="eyebrow">YOUR MOVE</h2><b class="move-q">Nothing waits on you{{if $t.Track}} in {{$t.TrackName}}{{end}}.</b></section>
 {{- end}}
+{{- with $t.Evening}}{{template "evening" .}}{{end}}
 {{- with $t.Also}}
 <section class="sec" aria-labelledby="also-h">
 <h2 id="also-h" class="eyebrow">ALSO WAITING ON YOU · {{len .}}</h2>
@@ -84,7 +86,7 @@
 <div class="crow-line">
 <span class="chip {{.Tone}}">{{.Chip}}</span>{{if .TrackName}}<span class="chip grey">{{.TrackName}}</span>{{else}}<span class="nochip"></span>{{end}}
 {{- if .Chat}}<a class="crow-text" href="{{href .Open}}">{{.Question}}</a>
-{{- else}}<button type="button" class="crow-text" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Question}}</button>{{end}}
+{{- else}}<button type="button" class="crow-text" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Question}}{{if .GoesIn}}<span class="crow-goes" data-goes="{{.GoesIn}}">Goes with “{{.Goes}}” in <b class="goes-left">15:00</b> unless you stop it</span>{{end}}</button>{{end}}
 {{- if .Main.URL}}<a class="btn soft sm main" href="{{href .Main.URL}}"{{if .Main.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Main.Label}}{{if .Main.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>
 {{- else if .Main.Answer}}<button type="button" class="btn soft sm main" data-answer="{{.Main.Answer}}" data-card="{{.ID}}" data-hash="{{.Hash}}" data-where="today">{{.Main.Label}}</button>
 {{- else}}<button type="button" class="btn soft sm main" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Main.Label}}</button>{{end}}
@@ -120,6 +122,18 @@
 </div>
 {{- end}}
 
+{{define "startbox" -}}
+<form class="start" id="start" data-post="/drover/say" data-track="{{.Track}}" autocomplete="off">
+<label for="start-box" class="sr">Start something with Drover</label>
+<input id="start-box" type="text" maxlength="4000" placeholder="{{.Placeholder}}" enterkeyhint="send">
+{{- with .Picks}}
+<label for="start-track" class="sr">Track</label>
+<select id="start-track" class="start-track"><option value="">No track</option>{{range .}}<option value="{{.Label}}">{{.Name}}</option>{{end}}</select>
+{{- end}}
+</form>
+<p class="say-error start-error" id="start-error" role="alert" hidden></p>
+{{- end}}
+
 {{define "runrow" -}}
 <a class="rrow nav" data-id="{{.ID}}" href="{{href .Open.URL}}"{{if .Open.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}><span class="rdot d-{{.Dot}}" aria-hidden="true"></span><b class="rrow-title">{{.Title}}</b>{{if .TrackName}}<span class="chip grey">{{.TrackName}}</span>{{else}}<span class="nochip"></span>{{end}}<span class="sub rrow-state">{{.State}}</span><span class="rrow-open">{{.Open.Label}}{{if .Open.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</span></a>
 {{- end}}
@@ -128,7 +142,9 @@
 {{- $v := .V -}}
 <div class="cfull" data-card="{{$v.ID}}" data-hash="{{$v.Hash}}" data-where="{{.Where}}" data-kind="{{$v.Kind}}">
 {{- with $v.TakenBack}}<p class="taken">{{.}}</p>{{end}}
+{{- if $v.GoesIn}}<p class="goes" data-goes="{{$v.GoesIn}}"><span class="goes-text">Goes with “{{$v.Goes}}” in <b class="goes-left">15 min</b> unless you stop it.</span><button type="button" class="btn soft sm" data-card-do="stop">Stop</button></p>{{end}}
 {{- with $v.Note}}<p class="cnote">{{.}}</p>{{end}}
+{{- if eq $v.Day "morning"}}{{template "morningitems" $v}}{{else if eq $v.Day "friday"}}{{template "fridayitems" $v}}{{end}}
 {{- if $v.Text}}
 <blockquote class="quote exact">{{$v.Text}}</blockquote>
 <p class="sub exact-note">The exact text. Go sends this, once; an edit after Go takes the Go back. <span class="mono">sha {{short $v.Hash}}</span></p>
@@ -156,6 +172,7 @@
 <form class="cfree" autocomplete="off"><label class="sr" for="free-{{.Where}}-{{$v.ID}}">Your answer</label><input id="free-{{.Where}}-{{$v.ID}}" type="text" maxlength="500" placeholder="Your answer" required><button type="submit" class="btn primary sm">Answer</button></form>
 {{- else}}
 {{- range $i, $o := $v.Options}}<button type="button" class="btn sm {{if eq $i 0}}primary{{else}}soft{{end}}" data-answer="{{$o}}">{{$o}}</button>{{end}}
+{{- if eq $v.Day "morning"}}{{if gt (len $v.Items) 1}}<button type="button" class="btn soft sm" data-items-mode="reorder" aria-pressed="false">Reorder</button>{{end}}{{if $v.Folded}}<button type="button" class="btn soft sm" data-items-mode="swap" aria-pressed="false">Swap one</button>{{end}}{{end}}
 {{- end}}
 {{- if $v.Edit}}<button type="button" class="btn soft sm" data-card-do="edit">Edit</button>{{end}}
 {{- with $v.BriefGoal}}<button type="button" class="btn soft sm" data-card-do="brief" data-goal="{{.}}">Change the brief</button>{{end}}
@@ -165,11 +182,45 @@
 </div>
 {{- end}}
 
+{{define "morningitems" -}}
+<ol class="ditems" data-items>
+{{- range .Items}}<li data-ref="{{.Ref}}"><span class="ditem"><b>{{.Title}}</b><span class="sub">{{with .Track}}{{.}} · {{end}}{{.Line}}</span></span><button type="button" class="btn soft sm item-up" data-item-do="up" hidden>Move up</button><button type="button" class="btn soft sm item-out" data-item-do="out" hidden>Swap this</button></li>{{end}}
+</ol>
+{{- with .Folded}}
+<details class="fold ditems-fold"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>{{$.FoldLine}}</span></summary>
+<ul class="ditems rest">{{range .}}<li data-ref="{{.Ref}}"><span class="ditem"><b>{{.Title}}</b><span class="sub">{{with .Track}}{{.}} · {{end}}{{.Line}}</span></span><button type="button" class="btn soft sm item-in" data-item-do="in" hidden>Put this in</button></li>{{end}}</ul>
+</details>
+{{- end}}
+{{- end}}
+
+{{define "fridayitems" -}}
+<ul class="ditems friday" data-items>
+{{- range .Items}}<li><label class="check"><input type="checkbox" data-item-check value="{{.Ref}}" checked><span class="ditem"><b>{{.Title}}</b><span class="sub">{{with .Track}}{{.}} · {{end}}{{.Line}}</span></span></label></li>{{end}}
+{{- range .Folded}}<li><label class="check"><input type="checkbox" data-item-check value="{{.Ref}}"><span class="ditem"><b>{{.Title}}</b><span class="sub">{{with .Track}}{{.}} · {{end}}{{.Line}}</span></span></label></li>{{end}}
+</ul>
+<p class="sub">Closing keeps the branches and notes; reopening is one click from Archive.</p>
+{{- end}}
+
+{{define "evening" -}}
+<section class="card evening" id="evening" aria-labelledby="evening-h">
+<div class="move-meta"><span class="chip mint">Note</span><span class="sub">{{.When}} · nothing to answer</span></div>
+<h2 id="evening-h" class="move-q">What I did without asking today</h2>
+{{- with .Lines}}
+<ul class="elines">
+{{- range .}}<li class="eline{{if .Undone}} undone{{end}}"><span class="eline-text">{{.Text}}</span>{{with $.TrackName .Track}}<span class="sub">{{.}}</span>{{end}}{{if .Undone}}<span class="sub eline-undo">Undone</span>{{else if .Undo}}<button type="button" class="btn soft sm eline-undo" data-post="{{.Undo}}">Undo</button>{{end}}</li>{{end}}
+</ul>
+{{- end}}
+{{- with .Restarts}}<details class="fold"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>The engine also restarted {{.}} quiet {{if eq . 1}}run{{else}}runs{{end}}</span></summary><p class="fold-body sub">A run quiet for 20 minutes starts fresh at its step with its brief. Each goal's page has its log.</p></details>{{end}}
+<p class="sub">Never on this list: sends as you, merges, deletes, prod. Those always ask.</p>
+<div class="actions"><button type="button" class="btn soft sm" data-post="/day/{{.Day}}/seen">Got it</button></div>
+</section>
+{{- end}}
+
 {{define "cardmore" -}}
 <details class="more">
 <summary class="btn sm more-btn" aria-label="More for this card">⋯</summary>
 <div class="menu" data-card="{{.V.ID}}">
-{{- if .V.Unneeded}}<button type="button" data-card-do="needed">I did need to be asked</button>{{else}}<button type="button" data-card-do="unneeded">Didn't need to ask me</button>{{end}}
+{{- if .V.Unneeded}}<button type="button" data-card-do="needed">I did need to be asked</button>{{else if not .V.Always}}<button type="button" data-card-do="unneeded">Didn't need to ask me</button>{{end}}
 <button type="button" data-card-do="snooze">Snooze for a day</button>
 {{- if .Dock}}<button type="button" data-card-do="ask" data-question="{{.V.Question}}">Ask Drover</button>{{end}}
 </div>
@@ -212,11 +263,11 @@
 
 {{define "archive" -}}
 <header class="today-head"><h1>Archive{{with .Archive.TrackName}}: {{.}}{{end}}</h1><a class="sub all-today" href="/">Back to Today</a></header>
-<p class="sub">Cards you answered and cards ox withdrew, from the last 30 days, and chats you closed.</p>
+<p class="sub">Cards you answered and cards ox withdrew, from the last 30 days, goals you closed, and chats you closed.</p>
 {{- with .Archive.Rows}}
 <ul class="card rows">
 {{- range .}}
-<li class="arow"><span class="chip {{.Tone}}">{{.Kind}}</span><span class="arow-body"><b>{{.Text}}</b><span class="sub">{{.Outcome}} {{.When}}.{{with .TrackName}} {{.}}.{{end}}</span></span>{{if .Open.URL}}<a class="btn soft sm" href="{{href .Open.URL}}"{{if .Open.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Open.Label}}{{if .Open.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>{{end}}</li>
+<li class="arow"><span class="chip {{.Tone}}">{{.Kind}}</span><span class="arow-body"><b>{{.Text}}</b><span class="sub">{{.Outcome}} {{.When}}.{{with .TrackName}} {{.}}.{{end}}</span></span>{{with .Reopen}}<button type="button" class="btn primary sm" data-goal-do="reopen" data-goal="{{.}}">Reopen</button>{{end}}{{if .Open.URL}}<a class="btn soft sm" href="{{href .Open.URL}}"{{if .Open.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Open.Label}}{{if .Open.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>{{end}}</li>
 {{- end}}
 </ul>
 {{- else}}
@@ -225,11 +276,53 @@
 {{- end}}
 
 {{define "levels" -}}
-<header class="today-head"><h1>Levels</h1></header>
-<section class="card pad">
-<p>Levels are coming. For each track you'll set how much Drover does on its own: from asking you before every step, to going ahead and telling you after.</p>
-<p class="sub">Until then, every track asks you the way it does today.</p>
-<div class="actions"><a class="btn primary sm" href="/">Back to Today</a></div>
+{{- $l := .Levels -}}
+<header class="today-head lv-head"><h1>How much ox asks you</h1><span class="sub">Set per track. ox suggests a change when you keep agreeing with Drover. Your hours and the off switch live here too.</span></header>
+{{- if $l.Off}}{{template "offbanner" (offIn $l.Off $l.Engine)}}{{end}}
+<section class="lv-top" aria-label="Off switch and hours">
+<div class="card pad lv-off"><h2 class="eyebrow off-eyebrow">OFF SWITCH</h2><p>Every run pauses at its next step, nothing new starts, and cards stay where they are. Press it here or on Today, or tell Drover “stop everything”.</p>
+{{- if $l.Off}}<p class="sub">It's on now. Only your click on “Turn back on” turns it off.</p>
+{{- else if $l.Engine}}<div class="actions"><button type="button" class="btn soft sm stop-all" data-engine-do="stop" data-where="levels">Stop everything</button><span class="sub">Only your click turns it back on.</span></div>
+{{- else}}<p class="sub">Goals don't run in this ox serve, so there's nothing to stop.</p>{{end}}
+</div>
+<div class="card pad lv-hours"><h2 class="eyebrow">YOUR HOURS</h2><p>Pings, reminders and the morning and evening cards happen only between these times. Cards still wait on Today outside them.</p>
+<details class="inline-form hours-form" id="hours"><summary class="hours-sum"><span class="chip grey big">{{$l.From}}</span><span class="sub">to</span><span class="chip grey big">{{$l.Till}}</span><span class="sub">{{zoneWords $l.Hours}}, every day</span><span class="btn soft sm">Change</span></summary>
+<form class="pform" data-post="/levels/hours" autocomplete="off"><div class="hours-row"><label for="h-start">From</label><input id="h-start" name="start" type="time" value="{{$l.Hours.Start}}" required><label for="h-end">to</label><input id="h-end" name="end" type="time" value="{{$l.Hours.End}}" required></div><input type="hidden" name="zone" value="{{$l.Hours.Zone}}"><p class="say-error" role="alert" hidden></p><div class="actions"><button type="submit" class="btn primary sm">Save my hours</button></div></form>
+</details>
+</div>
+</section>
+{{- range $l.Suggest}}
+<section class="card move lv-suggest" id="card-{{.ID}}" data-id="{{.ID}}" aria-label="Suggested change">
+<div class="move-meta"><span class="chip {{.Tone}}">{{.Chip}}</span>{{with .TrackName}}<span class="chip grey">{{.}}</span>{{end}}<span class="sub when">{{.Waited}}</span></div>
+<b class="move-q">{{.Question}}</b>
+{{template "cardfull" (cardIn . "today" false)}}
+</section>
+{{- end}}
+<section class="sec" aria-labelledby="lv-tracks-h">
+<h2 id="lv-tracks-h" class="eyebrow">TRACKS</h2>
+{{- with $l.Tracks}}
+<div class="card rows lv-rows">
+{{- range .}}
+<div class="lv-row"><b>{{.Name}}</b><div class="seg" role="radiogroup" aria-label="{{.Name}} level">{{$label := .Label}}{{range .Choices}}<button type="button" role="radio" aria-checked="{{if .On}}true{{else}}false{{end}}" class="seg-btn{{if .On}} on{{end}}" data-post="/levels/tracks/{{$label}}" data-level="{{.Value}}">{{.Words}}</button>{{end}}</div></div>
+{{- end}}
+</div>
+{{- else}}
+<p class="card quiet-note">No tracks yet. Add one from the side list, then set how much it asks you here.</p>
+{{- end}}
+<p class="sub">“Goes ahead unless you stop it” shows the card with a 15-minute countdown, then goes. “Tells you after” lists what it did each evening, each with Undo.</p>
+</section>
+<section class="lv-never" aria-label="Always asks"><b>Always asks, at every level:</b>{{range $l.Always}}<span class="chip white">{{.}}</span>{{end}}</section>
+<section class="sec" aria-labelledby="lv-rules-h">
+<h2 id="lv-rules-h" class="eyebrow">CARDS YOU DIDN'T NEED · {{$l.Week}} THIS WEEK</h2>
+{{- with $l.Rules}}
+<div class="card rows">
+{{- range .}}
+<div class="lv-rule"><span>“{{.Question}}” <span class="sub">{{.TrackName}}</span></span><span class="sub">Now: {{.Now}}.{{if .Skipped}} Skipped {{.Skipped}} {{if eq .Skipped 1}}card{{else}}cards{{end}} so far.{{end}}</span><button type="button" class="btn soft sm" data-post="/levels/rules/{{.ID}}/undo">Undo that</button></div>
+{{- end}}
+</div>
+{{- else}}
+<p class="card quiet-note">None yet. On a card, ⋯ then “Didn't need to ask me” stops that kind of card on its track.</p>
+{{- end}}
 </section>
 {{- end}}
 

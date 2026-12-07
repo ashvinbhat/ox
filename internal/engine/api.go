@@ -222,7 +222,7 @@ func (e *Engine) endGoal(goalID string, to goals.State, why string) error {
 		if g == nil {
 			return ErrNotFound
 		}
-		if g.State == goals.Done || g.State == goals.Stopped {
+		if g.State.Ended() {
 			return goals.ErrUnchanged
 		}
 		for i := range g.Runs {
@@ -264,6 +264,9 @@ func (e *Engine) setGoal(goalID string, from, to goals.State, why string) error 
 			return fmt.Errorf("the goal is %s", g.State)
 		}
 		g.State, g.Why, g.Updated = to, why, now.UTC()
+		if to == goals.Parked {
+			g.Parked = now.UTC()
+		}
 		return nil
 	})
 	if err == nil {
@@ -442,14 +445,20 @@ func (e *Engine) Autopilot(runID string) error {
 // he gives it. A card he answered from a terminal is picked up on the next
 // tick instead.
 func (e *Engine) Answered(c cards.Card) error {
-	if !isEngine(c) || c.Thread != "" {
+	if !isEngine(c) && !isDay(c) || c.Thread != "" {
 		return fmt.Errorf("card %s isn't the engine's", c.ID)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := e.cfg.Now()
 	err := goals.Change(e.cfg.Home, func(f *goals.File) error {
-		if !e.apply(f, c, now) {
+		done := false
+		if isDay(c) {
+			done = e.applyDay(f, c, now)
+		} else {
+			done = e.apply(f, c, now)
+		}
+		if !done {
 			return goals.ErrUnchanged
 		}
 		return nil

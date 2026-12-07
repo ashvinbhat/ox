@@ -76,6 +76,10 @@ type Meta struct {
 	// Main marks the one Drover chat docked beside Today: every track's,
 	// and where cards Drover raises and the answers to them go.
 	Main bool `json:"main,omitempty"`
+	// Track is the track he was on when he last wrote to the docked chat
+	// ("" for none): Drover's plan card and a goal it starts go under it
+	// unless Drover names another.
+	Track string `json:"track,omitempty"`
 	// Run is the engine's run he flies in this chat (g3-2): the chat works
 	// in the run's worktree, on its Claude session when it has one. Brief
 	// goes with his first message to a chat that starts fresh.

@@ -8,11 +8,12 @@ import (
 
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/drover"
+	"github.com/ashvinbhat/ox/internal/goals"
 	"github.com/ashvinbhat/ox/internal/tracks"
 )
 
 // The side list's other pages: the archive (cards answered or withdrawn,
-// chats closed), levels (coming), connections (what ox reaches, and
+// chats closed, goals closed), levels (levels.go), connections (what ox reaches, and
 // whether it works), and a crew run's page. Each has the side list and a
 // way back to Today.
 
@@ -32,6 +33,7 @@ type ArchiveRow struct {
 	Outcome   string
 	When      string
 	Open      Action
+	Reopen    string // a closed goal's id, for Reopen
 	at        time.Time
 }
 
@@ -63,11 +65,28 @@ func buildArchive(in Inputs, chats []drover.Meta, track string, now time.Time) [
 		if !c.Unneeded.IsZero() {
 			r.Outcome += ". You didn't need to be asked"
 		}
+		if c.ByOx() {
+			r.Outcome = "ox answered " + quoteWord(c.Answer) + ", " + strings.TrimPrefix(c.WhereWords(), "by ox, ")
+			if !c.Undone.IsZero() {
+				r.Outcome += ". You undid it"
+			}
+		}
 		r.Outcome += "."
 		if u := threadURL(c.Thread); u != "" {
 			r.Open = Action{Label: labelOpen, URL: u}
 		} else if isWeb(c.Link) {
 			r.Open = Action{Label: labelGitHub, URL: c.Link, NewTab: true}
+		}
+		out = append(out, r)
+	}
+	for _, g := range in.Goals {
+		if g.State != goals.Closed || (track != "" && g.Track != track) {
+			continue
+		}
+		r := ArchiveRow{Kind: "Goal", Tone: toneLavender, TrackName: names[g.Track], Text: g.Title,
+			Outcome: "Closed: " + orDefault(g.Why, "you closed it") + ". Its branches and notes are kept.", Open: Action{Label: labelOpen, URL: goalURL(g.ID)}, at: g.Updated}
+		if in.Engine {
+			r.Reopen = g.ID
 		}
 		out = append(out, r)
 	}
@@ -114,13 +133,6 @@ type archiveData struct {
 	Rows      []ArchiveRow
 	Track     string
 	TrackName string
-}
-
-func (s *Server) levelsPage(w http.ResponseWriter, r *http.Request) {
-	sh := s.cached(s.Now())
-	d := s.pageData(sh, "Levels", "/levels")
-	d.Page, d.Levels = "levels", true
-	s.render(w, "page", d)
 }
 
 func (s *Server) connectionsPage(w http.ResponseWriter, r *http.Request) {

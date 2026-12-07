@@ -77,9 +77,11 @@ func (m *Manager) Tell(id, text, context string, how How) error {
 	return nil
 }
 
-// SayHow is Say with a working Drover's choice: read before its next step,
-// or after the turn.
-func (m *Manager) SayHow(text, context string, how How) (Meta, error) {
+// SayIn is Say from the track he's on ("" for none), with a working
+// Drover's choice: read before its next step, or after the turn. The
+// track stays on the chat, so the plan or goal his words start goes under
+// it.
+func (m *Manager) SayIn(track, text, context string, how How) (Meta, error) {
 	if strings.TrimSpace(text) == "" {
 		return Meta{}, errors.New("the message is empty")
 	}
@@ -87,7 +89,15 @@ func (m *Manager) SayHow(text, context string, how How) (Meta, error) {
 	if err != nil {
 		return Meta{}, err
 	}
-	return meta, m.Tell(meta.ID, text, context, how)
+	was := meta.Track
+	if meta, err = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) { c.Track = track }); err != nil {
+		return Meta{}, err
+	}
+	if err := m.Tell(meta.ID, text, context, how); err != nil {
+		_, _ = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) { c.Track = was })
+		return Meta{}, err
+	}
+	return meta, nil
 }
 
 // markRead notes that Drover read a message he sent mid-turn: the latest

@@ -165,3 +165,49 @@ func TestAddRefusesTextAfterTheList(t *testing.T) {
 		t.Fatalf("file changed:\n%s", b)
 	}
 }
+
+// A track's level is one line in tracks.yaml: set where it is, with its
+// comment kept, or added under the track's name; every other byte stays.
+func TestSetLevelKeepsTheFileAsItWas(t *testing.T) {
+	home := t.TempDir()
+	body := `# Ashvin's workstreams
+tracks:
+  - name: Onboarding   # the big one
+    match: [linkedin, onboarding]
+  - name: Reviews
+    level: asks  # careful here
+    match: [review]
+
+  # quiet ones
+  - name: Delight
+    match: [delight]
+`
+	if err := os.WriteFile(Path(home), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetLevel(home, "reviews", After); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetLevel(home, "delight", Ahead); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(Path(home))
+	want := strings.Replace(body, "level: asks  # careful here", "level: after  # careful here", 1)
+	want = strings.Replace(want, "  - name: Delight\n", "  - name: Delight\n    level: ahead\n", 1)
+	if string(b) != want {
+		t.Fatalf("tracks.yaml =\n%s\nwant\n%s", b, want)
+	}
+	ts, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ts[0].LevelOf() != Asks || ts[1].LevelOf() != After || ts[2].LevelOf() != Ahead {
+		t.Errorf("levels = %q %q %q", ts[0].LevelOf(), ts[1].LevelOf(), ts[2].LevelOf())
+	}
+	if _, err := SetLevel(home, "nope", Ahead); err == nil {
+		t.Error("set a level on a track that isn't there")
+	}
+	if _, err := SetLevel(home, "reviews", "yolo"); err == nil {
+		t.Error("set a level that isn't one")
+	}
+}

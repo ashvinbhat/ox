@@ -361,6 +361,8 @@ func init() {
 	f.StringVar(&cardIn.Thread, "thread", "", "The desktop thread his answer goes back to (this thread by default)")
 	f.StringVar(&cardIn.Link, "link", "", "Its PR on GitHub (a Merge card needs it)")
 	f.StringVar(&cardIn.Where, "where", "", "Who or what it comes from (the thread's title by default)")
+	f.StringVar(&cardIn.Always, "always", "", "prod or money: it asks him at every level, whatever the track's level")
+	f.StringVar(&cardIn.Topic, "topic", "", "The kind of question, for \"Didn't need to ask me\" (a-z, 0-9, -)")
 	f.BoolVar(&cardJSON, "json", false, "Print the card as JSON")
 	_ = cardAddCmd.MarkFlagRequired("kind")
 	_ = cardAddCmd.MarkFlagRequired("question")

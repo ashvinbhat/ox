@@ -1,9 +1,11 @@
 // Goals, runs and the off switch, wherever their buttons show: Today's
-// Stop everything, a goal's page (Add a run, Park, Stop) and a run's page
-// (Message it, Stop it, Autopilot and You fly). Each says what it did and
-// tells the page (ox:changed). A goal's or a run's page redraws when
-// Today's version moves, keeping folds open and leaving a box he's typing
-// in alone.
+// Stop everything, a goal's page (Add a run, Park, Stop), a run's page
+// (Message it, Stop it, Autopilot and You fly) and the archive's Reopen;
+// and the buttons that post where they say (data-post): a track's level,
+// Undo that, the evening note's Undo and Got it. Each says what it did and
+// tells the page (ox:changed). A goal's, a run's, the Levels page and the
+// archive redraw when Today's version moves, keeping folds open and
+// leaving a box he's typing in alone.
 (() => {
   'use strict';
   const tokenMeta = document.querySelector('meta[name="ox-token"]');
@@ -24,6 +26,7 @@
 
   const enc = encodeURIComponent;
   function target(el) {
+    if (el.dataset.post) return [el.dataset.post, el.dataset.level ? { level: el.dataset.level } : {}];
     if (el.dataset.engineDo) return ['/engine/' + enc(el.dataset.engineDo), { where: el.dataset.where || '' }];
     if (el.dataset.goalDo) return ['/goals/' + enc(el.dataset.goal) + '/' + enc(el.dataset.goalDo), {}];
     if (el.dataset.runDo) return ['/runs/' + enc(el.dataset.run) + '/' + enc(el.dataset.runDo), {}];
@@ -31,7 +34,7 @@
   }
 
   document.addEventListener('click', async (e) => {
-    const el = e.target.closest('[data-engine-do], [data-goal-do], [data-run-do]');
+    const el = e.target.closest('[data-engine-do], [data-goal-do], [data-run-do], button[data-post]');
     if (!el) return;
     const t = target(el);
     if (!t) return;

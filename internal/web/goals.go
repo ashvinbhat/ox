@@ -655,6 +655,8 @@ func (s *Server) goalAction(w http.ResponseWriter, r *http.Request) {
 		err, said = s.Engine.Unpark(id), "Carrying on."
 	case "stop":
 		err, said = s.Engine.StopGoal(id), "Stopped. Its runs ended and its cards were withdrawn. Nothing merged."
+	case "reopen":
+		err, said = s.Engine.Reopen(id), "Reopened. It's parked, with its cards back."
 	default:
 		http.NotFound(w, r)
 		return

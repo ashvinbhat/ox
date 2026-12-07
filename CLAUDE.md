@@ -132,8 +132,9 @@ also read "Building ox".
 ## Building ox
 
 ox is heading to 1.0.0: what desktop threads draw on. Every change ships as a
-PR to ashvinbhat/ox (main is protected; Ashvin merges) with an entry under
-`[Unreleased]` in CHANGELOG.md.
+PR to ashvinbhat/ox (main is protected) with an entry under `[Unreleased]` in
+CHANGELOG.md. ox itself never merges a PR; a thread building ox merges its
+own once the design is signed off.
 
 ```bash
 go build -o ox ./cmd/ox    # dev build

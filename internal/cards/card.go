@@ -59,11 +59,15 @@ const (
 	Withdrawn State = "withdrawn"
 )
 
-// Where an answer was given.
+// Where an answer was given. The last three are ox answering on its own,
+// as a track's level or one of his rules allows: never a stop.
 const (
 	InToday  = "today"
 	InDrover = "drover"
 	InCLI    = "cli"
+	InAhead  = "ahead" // the card's 15 minutes ran out and nobody stopped it
+	InAfter  = "after" // the track tells him after
+	InRule   = "rule"  // he said ox didn't need to ask this kind
 )
 
 // Sources of a card. A card from the asks queue carries the ask's id after
@@ -77,6 +81,10 @@ const (
 	// a run (engine:g3-2) or a thread that waits without one
 	// (engine:local_…). The engine acts on his answer.
 	SourceEngine = "engine:"
+	// SourceDay marks the day's own cards the engine raises: the morning
+	// top 3 (day:morning-2026-12-07), Friday's parked goals
+	// (day:friday-2026-w49) and a trust suggestion (day:trust-ox).
+	SourceDay = "day:"
 )
 
 // Card is one thing that needs him.
@@ -113,6 +121,21 @@ type Card struct {
 	// Fixed marks a Send whose text is part of the exact call it makes:
 	// it can't be edited on the card, only asked for again.
 	Fixed bool `json:"fixed,omitempty"`
+	// Topic is the kind of question this is, for "Didn't need to ask me":
+	// set by whoever raises it (the engine's start-run), else read from the
+	// question's shape (TopicOf).
+	Topic string `json:"topic,omitempty"`
+	// Always says this card asks at every level, as its raiser said:
+	// prod, money.
+	Always string `json:"always,omitempty"`
+	// Noted is Drover's pick as one of the buttons, noted when the card is
+	// raised, before he answers: what earned trust compares his answer to.
+	Noted string `json:"noted,omitempty"`
+	// Items are what a day card lists (the top 3, the parked goals); Folded
+	// the rest, under FoldLine.
+	Items    []Item `json:"items,omitempty"`
+	Folded   []Item `json:"folded,omitempty"`
+	FoldLine string `json:"foldLine,omitempty"`
 
 	State      State     `json:"state"`
 	Answer     string    `json:"answer,omitempty"`
@@ -125,12 +148,36 @@ type Card struct {
 	Why       string `json:"why,omitempty"` // why it was withdrawn
 	// Auto marks a card ox withdrew because its source went away, so it
 	// comes back as the same card if the source does.
-	Auto      bool      `json:"auto,omitempty"`
-	Unneeded  time.Time `json:"unneeded,omitzero"`
-	Snoozed   time.Time `json:"snoozed,omitzero"` // hidden until
+	Auto     bool      `json:"auto,omitempty"`
+	Unneeded time.Time `json:"unneeded,omitzero"`
+	Snoozed  time.Time `json:"snoozed,omitzero"` // hidden until
+	// GoesAt is when a card on a "Goes ahead" track goes with its pick;
+	// Stopped is when he stopped that.
+	GoesAt  time.Time `json:"goesAt,omitzero"`
+	Stopped time.Time `json:"stopped,omitzero"`
+	// Rule is his "Didn't need to ask me" rule that answered it.
+	Rule string `json:"rule,omitempty"`
+	// Undone is when he undid ox's own answer, and OxAt when ox gave it,
+	// so the evening note keeps the line where it was, marked undone.
+	Undone time.Time `json:"undone,omitzero"`
+	OxAt   time.Time `json:"oxAt,omitzero"`
+	// Pinged is the card's last ping, Reminded its last reminder, which
+	// raises it on Today.
+	Pinged   time.Time `json:"pinged,omitzero"`
+	Reminded time.Time `json:"reminded,omitzero"`
+	// Kept is when he undid ox closing the card: ox doesn't close it again.
+	Kept      time.Time `json:"kept,omitzero"`
 	Delivered time.Time `json:"delivered,omitzero"`
 	Created   time.Time `json:"created"`
 	Updated   time.Time `json:"updated"`
+}
+
+// Item is one line a day card lists: a goal, why, and its track.
+type Item struct {
+	Ref   string `json:"ref"` // goal:g3
+	Title string `json:"title"`
+	Line  string `json:"line,omitempty"`
+	Track string `json:"track,omitempty"`
 }
 
 // Step is one step of a plan: what it does, and its tag (just reads, asks
@@ -193,12 +240,15 @@ const (
 	labelMax    = 30
 	detailMax   = 40000
 	stepsMax    = 12
+	itemsMax    = 30
 )
 
 var (
 	idPattern     = regexp.MustCompile(`^c[0-9]{1,9}$`)
 	goalPattern   = regexp.MustCompile(`^(goal:g[0-9]{1,9}|task:[0-9]{1,9}|pr:[A-Za-z0-9_.-]{1,100}#[0-9]{1,9}|thread:local_[A-Za-z0-9-]{1,64})$`)
 	enginePattern = regexp.MustCompile(`^(g[0-9]{1,9}(-[0-9]{1,6})?|local_[A-Za-z0-9-]{1,64})$`)
+	dayPattern    = regexp.MustCompile(`^(morning|friday|trust)-[a-z0-9-]{1,40}$`)
+	topicPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 	threadPattern = regexp.MustCompile(`^local_[A-Za-z0-9-]{1,64}$`)
 	chatPattern   = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 )
@@ -256,6 +306,29 @@ func (c *Card) check() error {
 			return fmt.Errorf("step %d needs a line under %d characters and a short tag", i+1, fieldMax)
 		}
 	}
+	if len(c.Items)+len(c.Folded) > itemsMax {
+		return fmt.Errorf("list at most %d items", itemsMax)
+	}
+	for _, list := range [][]Item{c.Items, c.Folded} {
+		for i := range list {
+			it := &list[i]
+			it.Ref, it.Title, it.Line, it.Track = oneLine(it.Ref), oneLine(it.Title), oneLine(it.Line), oneLine(it.Track)
+			if !goalPattern.MatchString(it.Ref) || it.Title == "" || runes(it.Title) > fieldMax || runes(it.Line) > fieldMax || runes(it.Track) > trackMax {
+				return fmt.Errorf("an item needs a goal key, a title and a short line")
+			}
+		}
+	}
+	c.FoldLine = oneLine(c.FoldLine)
+	if runes(c.FoldLine) > fieldMax {
+		return fmt.Errorf("keep the fold's line under %d characters", fieldMax)
+	}
+	c.Topic, c.Always = strings.ToLower(strings.TrimSpace(c.Topic)), strings.ToLower(strings.TrimSpace(c.Always))
+	if c.Topic != "" && !topicPattern.MatchString(c.Topic) {
+		return fmt.Errorf("topic %q is a short word or two with dashes: start-run", c.Topic)
+	}
+	if c.Always != "" && !slicesContains(AlwaysWhy, c.Always) {
+		return fmt.Errorf("always is one of %s", strings.Join(AlwaysWhy, ", "))
+	}
 	if runes(c.Track) > trackMax {
 		return fmt.Errorf("track %q is too long", c.Track)
 	}
@@ -305,6 +378,7 @@ func (c *Card) check() error {
 	case strings.HasPrefix(c.Source, SourceThread) && threadPattern.MatchString(strings.TrimPrefix(c.Source, SourceThread)):
 	case strings.HasPrefix(c.Source, SourceDrover) && chatPattern.MatchString(strings.TrimPrefix(c.Source, SourceDrover)):
 	case strings.HasPrefix(c.Source, SourceEngine) && enginePattern.MatchString(strings.TrimPrefix(c.Source, SourceEngine)):
+	case strings.HasPrefix(c.Source, SourceDay) && dayPattern.MatchString(strings.TrimPrefix(c.Source, SourceDay)):
 	default:
 		return fmt.Errorf("source %q isn't cli, thread:<id>, drover:<chat> or engine:<goal or run>", c.Source)
 	}
@@ -326,6 +400,10 @@ func (c Card) Reply() string {
 	if c.Link != "" {
 		fmt.Fprintf(&b, "\n%s", c.Link)
 	}
+	if c.ByOx() {
+		fmt.Fprintf(&b, "\n\n(ox answered card %s with Drover's pick, %s: %q. Ashvin can undo it tonight.)", c.ID, strings.TrimPrefix(whereWords(c.AnsweredIn), "by ox, "), c.Question)
+		return b.String()
+	}
 	fmt.Fprintf(&b, "\n\n(Ashvin answered card %s %s: %q.)", c.ID, whereWords(c.AnsweredIn), c.Question)
 	return b.String()
 }
@@ -338,6 +416,12 @@ func whereWords(in string) string {
 		return "in the Drover chat"
 	case InCLI:
 		return "from the command line"
+	case InAhead:
+		return "by ox, after 15 minutes nobody stopped it"
+	case InAfter:
+		return "by ox, on a track that tells you after"
+	case InRule:
+		return "by ox, as you said it didn't need to ask"
 	}
 	return "in ox"
 }

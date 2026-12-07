@@ -21,6 +21,55 @@ type Track struct {
 	// Own marks a workstream Ashvin wants to understand deeply: threads on it
 	// offer own-it rounds.
 	Own bool `yaml:"own,omitempty"`
+	// Level is how much the track asks him: asks (the default), ahead or
+	// after.
+	Level Level `yaml:"level,omitempty"`
+}
+
+// Level is how much a track asks him before ox acts.
+type Level string
+
+const (
+	// Asks: every call and every start is a card.
+	Asks Level = "asks"
+	// Ahead: the card shows with a 15-minute countdown, then goes with
+	// Drover's pick unless he stops it.
+	Ahead Level = "ahead"
+	// After: ox goes with Drover's pick and lists it in the evening note,
+	// with Undo.
+	After Level = "after"
+)
+
+// Levels is every level, most asking first.
+var Levels = []Level{Asks, Ahead, After}
+
+// Words is a level as the Levels page says it.
+func (l Level) Words() string {
+	switch l {
+	case Ahead:
+		return "Goes ahead unless you stop it"
+	case After:
+		return "Tells you after"
+	}
+	return "Asks you"
+}
+
+// ParseLevel reads a level; anything else is false.
+func ParseLevel(s string) (Level, bool) {
+	for _, l := range Levels {
+		if string(l) == strings.TrimSpace(s) {
+			return l, true
+		}
+	}
+	return "", false
+}
+
+// LevelOf is the track's level: Asks unless the file says another.
+func (t Track) LevelOf() Level {
+	if l, ok := ParseLevel(string(t.Level)); ok {
+		return l
+	}
+	return Asks
 }
 
 type file struct {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/drover"
+	"github.com/ashvinbhat/ox/internal/levels"
 )
 
 // A card is answered here, on Today, on a thread's page or in the Drover
@@ -34,7 +35,9 @@ func (s *Server) cardRoutes(mux *http.ServeMux) {
 }
 
 // cardAction answers a card, changes a Send's text, snoozes it or takes the
-// snooze back, or records that he didn't need to be asked.
+// snooze back, records that he didn't need to be asked (that kind stops on
+// its track), stops a countdown, undoes ox's own answer, keeps a card ox
+// closed, or changes a day card's list.
 func (s *Server) cardAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !cards.ValidID(id) {
@@ -42,11 +45,12 @@ func (s *Server) cardAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Answer string `json:"answer"`
-		Hash   string `json:"hash"`
-		Where  string `json:"where"`
-		Text   string `json:"text"`
-		On     bool   `json:"on"`
+		Answer string   `json:"answer"`
+		Hash   string   `json:"hash"`
+		Where  string   `json:"where"`
+		Text   string   `json:"text"`
+		On     bool     `json:"on"`
+		Refs   []string `json:"refs"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -80,10 +84,20 @@ func (s *Server) cardAction(w http.ResponseWriter, r *http.Request) {
 		said = "Back on Today."
 	case "unneeded":
 		c, err = cards.Unneeded(s.OxHome, id, in.On, now)
-		said = "Noted: you didn't need to be asked. It stays until you answer it."
-		if !in.On {
-			said = "Taken back."
+		if err == nil {
+			said = s.ruleFor(c, in.On, now)
 		}
+	case "stop":
+		c, err = cards.StopAhead(s.OxHome, id, now)
+		said = "Stopped. It waits for your answer."
+	case "undo":
+		said, err = s.undoAuto(id, now)
+	case "keep":
+		c, err = cards.Keep(s.OxHome, id, now)
+		said = "Kept open. ox won't close it again."
+	case "items":
+		c, err = cards.SetItems(s.OxHome, id, in.Refs, now)
+		said = "Changed. Go when it's right."
 	default:
 		http.NotFound(w, r)
 		return
@@ -123,10 +137,37 @@ func sentTo(c cards.Card) string {
 		return "It went to the Drover chat that asked."
 	case strings.HasPrefix(c.Source, cards.SourceAsk) && c.Kind == cards.Start:
 		return "Drover is on it."
-	case strings.HasPrefix(c.Source, cards.SourceEngine):
+	case strings.HasPrefix(c.Source, cards.SourceEngine), strings.HasPrefix(c.Source, cards.SourceDay):
 		return "ox carries it on."
 	}
 	return ""
+}
+
+// ruleFor makes or takes back the rule his "Didn't need to ask me" makes:
+// that kind stops on the card's track. It says what changed.
+func (s *Server) ruleFor(c cards.Card, on bool, now time.Time) string {
+	if !on {
+		if err := levels.UndoRuleFor(s.OxHome, c.ID, now); err != nil {
+			return "Taken back, but the rule stayed: " + err.Error() + "."
+		}
+		return "Taken back. That kind asks you again."
+	}
+	sh := s.cached(now)
+	track := c.Track
+	for _, rc := range sh.in.Cards {
+		if rc.ID == c.ID {
+			track = rc.Track
+		}
+	}
+	names := trackNames(sh.in.Tracks)
+	if _, ok := names[track]; !ok {
+		track = ""
+	}
+	r, err := levels.AddRule(s.OxHome, c, track, names[track], now)
+	if err != nil && !errors.Is(err, levels.ErrUnchanged) {
+		return "Noted, and this card still waits for you. No rule: " + err.Error() + "."
+	}
+	return "Noted. From now on " + r.Now + ". This card still waits for you. Levels lists it, with Undo that."
 }
 
 // refreshNow rebuilds the pages' data after a change and tells open pages.
@@ -189,7 +230,7 @@ func (s *Server) send(c cards.Card, now time.Time) error {
 		}
 		_, err := s.Chats.Say(reply, "")
 		return later(err)
-	case strings.HasPrefix(c.Source, cards.SourceEngine):
+	case strings.HasPrefix(c.Source, cards.SourceEngine), strings.HasPrefix(c.Source, cards.SourceDay):
 		if s.Engine == nil {
 			return errLater // the engine picks it up when it runs
 		}
@@ -253,13 +294,16 @@ var (
 	errThreadBusy = errors.New("It's still working on its last message. Reply when it stops?")
 )
 
-// droverSay sends his message to the docked Drover chat. With a card, the
-// card goes along, so Drover knows what he's asking about.
+// droverSay sends his message to Drover: from the dock, or from Today's
+// Start box (start). With a card, the card goes along, so Drover knows
+// what he's asking about; with a track, the track he's on.
 func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text  string `json:"text"`
 		Card  string `json:"card"`
 		After bool   `json:"after"`
+		Track string `json:"track"`
+		Start bool   `json:"start"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -285,7 +329,7 @@ func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 	if in.After {
 		how = drover.HowAfter
 	}
-	meta, err := s.Chats.SayHow(in.Text, context, how)
+	meta, err := s.sayIn(in.Track, in.Text, context, how, in.Start)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

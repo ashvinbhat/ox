@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"regexp"
 	"slices"
@@ -185,7 +186,7 @@ func TestTheSideListsOtherPages(t *testing.T) {
 		"/archive":                  {"<h1>Archive</h1>", "<b>Ship the page roles behind a flag?</b>", "You answered “Yes” on Today", "Back to Today"},
 		"/archive?track=onboarding": {"<h1>Archive: Onboarding</h1>", "Ship the page roles behind a flag?"},
 		"/archive?track=oncall":     {"Nothing here yet."},
-		"/levels":                   {"<h1>Levels</h1>", "Levels are coming.", `<a class="btn primary sm" href="/">Back to Today</a>`},
+		"/levels":                   {"<h1>How much ox asks you</h1>", `data-post="/levels/tracks/onboarding" data-level="ahead">Goes ahead unless you stop it</button>`, `<span class="chip grey big">8:30</span><span class="sub">to</span><span class="chip grey big">22:30</span>`, "Always asks, at every level:", "CARDS YOU DIDN'T NEED · 0 THIS WEEK"},
 		"/connections":              {"<b>GitHub</b>", `<span class="chip mint">working</span>`, `<span class="fix">Check yoke&#39;s Notion token.</span>`, `<span class="chip rose">broken</span>`},
 		"/runs/r1":                  {"<h1>Persona rename 500</h1>", `<span class="chip sky">claude run</span><span class="chip grey">On-call</span>`, "<code>ox crew show r1</code>"},
 		"/runs/r2":                  {"<dt>Report</dt><dd>Swept 14.</dd>"},
@@ -209,8 +210,11 @@ func TestTheSideListsOtherPages(t *testing.T) {
 var (
 	anchors = regexp.MustCompile(`<a\s[^>]*>`)
 	buttons = regexp.MustCompile(`<button\s[^>]*>`)
-	hrefOf  = regexp.MustCompile(`\shref="([^"]*)"`)
-	attrOf  = func(tag, name string) (string, bool) {
+	forms   = regexp.MustCompile(`<form\s[^>]*>`)
+	// formsHandled is each form's class and the script that sends it.
+	formsHandled = map[string]string{"say": "chat.js", "cfree": "cards.js", "dock-say": "dock.js", "pform": "pages.js", "newtrack-form": "rail.js", "start": "dock.js"}
+	hrefOf       = regexp.MustCompile(`\shref="([^"]*)"`)
+	attrOf       = func(tag, name string) (string, bool) {
 		m := regexp.MustCompile(`\s` + name + `(?:="([^"]*)")?[\s>]`).FindStringSubmatch(tag)
 		if m == nil {
 			return "", false
@@ -223,9 +227,19 @@ var (
 // chat's page posts, and dockActions those the dock handles in Drover's
 // turns.
 var (
-	cardDoes = []string{"edit", "snooze", "unneeded", "needed", "ask", "brief", "plan"}
+	cardDoes = []string{"edit", "snooze", "unneeded", "needed", "ask", "brief", "plan", "stop"}
+	// cards.js changes a day card's list with these.
+	itemDoes = map[string][]string{"data-items-mode": {"reorder", "swap"}, "data-item-do": {"up", "out", "in"}}
 	// pages.js posts these to the engine.
-	engineDoes  = map[string][]string{"data-engine-do": {"stop", "on"}, "data-goal-do": {"park", "unpark", "stop"}, "data-run-do": {"stop", "fly", "autopilot"}}
+	engineDoes = map[string][]string{"data-engine-do": {"stop", "on"}, "data-goal-do": {"park", "unpark", "stop", "reopen"}, "data-run-do": {"stop", "fly", "autopilot"}}
+	// pages.js posts a data-post button where it says: one of these.
+	postRoutes = []*regexp.Regexp{
+		regexp.MustCompile(`^/levels/tracks/[a-z0-9-]+$`),
+		regexp.MustCompile(`^/levels/rules/r[0-9]+/undo$`),
+		regexp.MustCompile(`^/day/[0-9]{4}-[0-9]{2}-[0-9]{2}/seen$`),
+		regexp.MustCompile(`^/cards/c[0-9]+/(undo|keep)$`),
+		regexp.MustCompile(`^/drover/acts/[a-z0-9]+/undo$`),
+	}
 	chatActions = []string{"allow", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue"}
 	dockActions = []string{"allow", "deny", "why", "retry", "continue", "open-settings"}
 )
@@ -276,93 +290,143 @@ func TestNoDeadEnds(t *testing.T) {
 		}
 		page := rec.Body.String()
 		dead := func(format string, args ...any) { t.Errorf(path+": "+format, args...) }
-		for _, a := range anchors.FindAllString(page, -1) {
-			m := hrefOf.FindStringSubmatch(a)
-			switch {
-			case m == nil:
-				dead("a link goes nowhere: %s", a)
-			case strings.HasPrefix(m[1], "https://"):
-				if !strings.Contains(a, `target="_blank"`) || !strings.Contains(a, `rel="noopener noreferrer"`) {
-					dead("a link out doesn't open a new tab: %s", a)
-				}
-			case !isLink(strings.ReplaceAll(m[1], "&amp;", "&")) && m[1] != "?all=1":
-				dead("a link goes to a page ox doesn't serve: %s", a)
-			}
-		}
-		onToday := strings.HasPrefix(path, "/") && (path == "/" || strings.HasPrefix(path, "/?"))
-		for _, b := range buttons.FindAllString(page, -1) {
-			attr := func(name string) (string, bool) { return attrOf(b, name) }
-			if do, ok := attr("data-card-do"); ok {
-				if !slices.Contains(cardDoes, do) {
-					dead("a card button does %q, which nothing handles: %s", do, b)
-				}
-				continue
-			}
-			engine := false
-			for name, does := range engineDoes {
-				if do, ok := attr(name); ok {
-					engine = true
-					if !slices.Contains(does, do) {
-						dead("a button does %q, which pages.js doesn't post: %s", do, b)
-					}
-				}
-			}
-			if engine {
-				continue
-			}
-			if act, ok := attr("data-action"); ok {
-				handled := chatActions
-				if onToday {
-					handled = dockActions
-				}
-				if !slices.Contains(handled, act) {
-					dead("a button does %q, which nothing on the page handles: %s", act, b)
-				}
-				continue
-			}
-			if _, ok := attr("data-expand"); ok {
-				target, _ := attr("aria-controls")
-				if target == "" || !strings.Contains(page, `id="`+target+`"`) || !onToday {
-					dead("a button opens %q, which isn't on the page: %s", target, b)
-				}
-				continue
-			}
-			found := false
-			for _, name := range []string{"data-answer", "data-jump", "data-rail", "data-newtrack", "data-undo", "data-after"} {
-				if _, ok := attr(name); ok {
-					found = true
-				}
-			}
-			if typ, _ := attr("type"); typ == "submit" {
-				found = true
-			}
-			if v, _ := attr("id"); v == "dock-stop" || v == "dock-about-x" || v == "dock-unqueue" || v == "dock-after" {
-				found = true
-			}
-			if v, _ := attr("class"); v == "toast-undo" {
-				found = true
-			}
-			if !found {
-				dead("a button does nothing: %s", b)
-			}
-		}
+		deadEnds(t, c.s, path, page)
+		onToday := path == "/" || strings.HasPrefix(path, "/?")
 		if onToday && !strings.Contains(page, `data-undo=`) {
 			dead("the dock's ✓ line has no Undo")
+		}
+		if onToday && !strings.Contains(page, `<form class="start"`) {
+			dead("Today has no Start box")
 		}
 		if (onToday || path == "/chats/"+mainID(c)) && (!strings.Contains(page, `data-card-do="plan"`) || !strings.Contains(page, `class="planpin"`)) {
 			dead("the plan isn't there to Go or change")
 		}
-		for i := strings.Index(page, `<div class="cfull"`); i >= 0; {
-			card := element(page, i, "div")
-			if !strings.Contains(card, "<button") && !strings.Contains(card, "<form") && !strings.Contains(card, "<a ") {
-				dead("a card with nothing to do:\n%s", card)
+	}
+}
+
+// deadEnds checks one page: every link goes to a page of ours or GitHub
+// in a new tab, every button does something a script on the page
+// handles (a data-post button posts to a route ox serves), a button that
+// opens a card opens one that's there, and every card has a way to act
+// on it.
+func deadEnds(t *testing.T, s *Server, path, page string) {
+	t.Helper()
+	mux := s.routes()
+	dead := func(format string, args ...any) { t.Errorf(path+": "+format, args...) }
+	onToday := path == "/" || strings.HasPrefix(path, "/?")
+	for _, a := range anchors.FindAllString(page, -1) {
+		m := hrefOf.FindStringSubmatch(a)
+		switch {
+		case m == nil:
+			dead("a link goes nowhere: %s", a)
+		case strings.HasPrefix(m[1], "https://"):
+			if !strings.Contains(a, `target="_blank"`) || !strings.Contains(a, `rel="noopener noreferrer"`) {
+				dead("a link out doesn't open a new tab: %s", a)
 			}
-			next := strings.Index(page[i+1:], `<div class="cfull"`)
-			if next < 0 {
-				break
-			}
-			i += 1 + next
+		case !isLink(strings.ReplaceAll(m[1], "&amp;", "&")) && m[1] != "?all=1":
+			dead("a link goes to a page ox doesn't serve: %s", a)
 		}
+	}
+	for _, b := range buttons.FindAllString(page, -1) {
+		attr := func(name string) (string, bool) { return attrOf(b, name) }
+		if do, ok := attr("data-card-do"); ok {
+			if !slices.Contains(cardDoes, do) {
+				dead("a card button does %q, which nothing handles: %s", do, b)
+			}
+			continue
+		}
+		engine := false
+		for name, does := range engineDoes {
+			if do, ok := attr(name); ok {
+				engine = true
+				if !slices.Contains(does, do) {
+					dead("a button does %q, which pages.js doesn't post: %s", do, b)
+				}
+			}
+		}
+		if engine {
+			continue
+		}
+		if post, ok := attr("data-post"); ok {
+			_, pattern := mux.Handler(httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7400"+post, nil))
+			if pattern == "" || !slices.ContainsFunc(postRoutes, func(r *regexp.Regexp) bool { return r.MatchString(post) }) {
+				dead("a button posts to %q, which ox doesn't serve: %s", post, b)
+			}
+			if lv, ok := attr("data-level"); ok && !slices.Contains([]string{"asks", "ahead", "after"}, lv) {
+				dead("a button sets the level %q, which isn't one: %s", lv, b)
+			}
+			continue
+		}
+		item := false
+		for name, does := range itemDoes {
+			if do, ok := attr(name); ok {
+				item = true
+				if !slices.Contains(does, do) || !strings.Contains(page, `class="cfull"`) {
+					dead("a button does %q to a card's list, which cards.js doesn't: %s", do, b)
+				}
+			}
+		}
+		if item {
+			continue
+		}
+		if act, ok := attr("data-action"); ok {
+			handled := chatActions
+			if onToday {
+				handled = dockActions
+			}
+			if !slices.Contains(handled, act) {
+				dead("a button does %q, which nothing on the page handles: %s", act, b)
+			}
+			continue
+		}
+		if _, ok := attr("data-expand"); ok {
+			target, _ := attr("aria-controls")
+			if target == "" || !strings.Contains(page, `id="`+target+`"`) || !onToday {
+				dead("a button opens %q, which isn't on the page: %s", target, b)
+			}
+			continue
+		}
+		found := false
+		for _, name := range []string{"data-answer", "data-jump", "data-rail", "data-newtrack", "data-undo", "data-after"} {
+			if _, ok := attr(name); ok {
+				found = true
+			}
+		}
+		if typ, _ := attr("type"); typ == "submit" {
+			found = true
+		}
+		if v, _ := attr("id"); v == "dock-stop" || v == "dock-about-x" || v == "dock-unqueue" || v == "dock-after" {
+			found = true
+		}
+		if v, _ := attr("class"); v == "toast-undo" {
+			found = true
+		}
+		if !found {
+			dead("a button does nothing: %s", b)
+		}
+	}
+	for _, f := range forms.FindAllString(page, -1) {
+		class, _ := attrOf(f, "class")
+		script := formsHandled[strings.Fields(class + " ?")[0]]
+		if script == "" || !strings.Contains(page, `src="/static/`+script+`"`) {
+			dead("a form no script on the page sends: %s", f)
+		}
+		if post, ok := attrOf(f, "data-post"); ok {
+			if _, pattern := mux.Handler(httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7400"+post, nil)); pattern == "" {
+				dead("a form posts to %q, which ox doesn't serve: %s", post, f)
+			}
+		}
+	}
+	for i := strings.Index(page, `<div class="cfull"`); i >= 0; {
+		card := element(page, i, "div")
+		if !strings.Contains(card, "<button") && !strings.Contains(card, "<form") && !strings.Contains(card, "<a ") {
+			dead("a card with nothing to do:\n%s", card)
+		}
+		next := strings.Index(page[i+1:], `<div class="cfull"`)
+		if next < 0 {
+			break
+		}
+		i += 1 + next
 	}
 }
 

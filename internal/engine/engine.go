@@ -16,6 +16,12 @@
 //   - finishes a run: its PR up, then a Merge card. ox never merges;
 //   - honours the off switch: while it's on every run pauses at its next
 //     step and nothing new starts. Cards stay. Only his click turns it off.
+//   - honours each track's level (levels.go): a card goes with Drover's
+//     pick after 15 minutes nobody stopped it, or at once and tells him
+//     after, or as his "Didn't need to ask me" said; stops always ask;
+//   - keeps his day (day.go): the morning top 3, the evening note,
+//     Friday's parked goals, earned trust's suggestions, and pings only in
+//     his hours, a reminder only after 3 hours and with news.
 package engine
 
 import (
@@ -31,6 +37,8 @@ import (
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/goals"
+	"github.com/ashvinbhat/ox/internal/levels"
+	"github.com/ashvinbhat/ox/internal/notify"
 )
 
 // Defaults.
@@ -65,6 +73,19 @@ type Config struct {
 	Quiet    time.Duration
 	Every    time.Duration
 	OnChange func() // goals or runs moved
+	// TrackOf is the track a card shows under, as Today files it, and
+	// whether Today has filed it yet; nil means the card's own.
+	TrackOf func(c cards.Card) (string, bool)
+	// Notify pings him, inside his hours only; nil means no pings.
+	Notify notify.Notifier
+	// Sends checks that each send landed; nil means none are checked.
+	Sends SendChecker
+}
+
+// SendChecker looks for each send where it should be, and brings its card
+// back when it isn't there.
+type SendChecker interface {
+	Check(now time.Time) bool
 }
 
 // Publisher puts a run's PR up and reads its state. It has no way to
@@ -121,6 +142,9 @@ type Engine struct {
 	events map[string]int       // run id → events this process saw, so open pages move
 	slowAt time.Time
 	tasks  map[int]string // a task:<n> card's task → its status, from the last slow read
+
+	started   time.Time // cards older than this were pinged before
+	baselined bool
 }
 
 // attempt is one turn at work: a builder's, the checker's, or putting the
@@ -183,7 +207,8 @@ func New(ctx context.Context, cfg Config) *Engine {
 	if cfg.Every == 0 {
 		cfg.Every = TickEvery
 	}
-	return &Engine{cfg: cfg, ctx: ctx, kick: make(chan struct{}, 1), live: map[string]*attempt{}, seen: map[string]time.Time{}, events: map[string]int{}, tasks: map[int]string{}}
+	return &Engine{cfg: cfg, ctx: ctx, kick: make(chan struct{}, 1), live: map[string]*attempt{}, seen: map[string]time.Time{}, events: map[string]int{}, tasks: map[int]string{},
+		started: cfg.Now()}
 }
 
 // Run ticks until ctx ends: every Every, and soon after anything moves.
@@ -192,6 +217,7 @@ func (e *Engine) Run() {
 	defer t.Stop()
 	for {
 		e.Tick()
+		e.CheckSends()
 		select {
 		case <-e.ctx.Done():
 			return
@@ -239,6 +265,8 @@ func (e *Engine) Tick() {
 	if slow {
 		e.slowAt = now
 	}
+	lv, _ := levels.Load(e.cfg.Home)
+	top := lv.Day(lv.HoursOr().Day(now)).Top
 	err = goals.Change(e.cfg.Home, func(f *goals.File) error {
 		ch := false
 		for _, c := range all {
@@ -248,11 +276,17 @@ func (e *Engine) Tick() {
 				}
 				_ = cards.Delivered(e.cfg.Home, c.ID, now)
 			}
+			if c.State == cards.Answered && c.Delivered.IsZero() && isDay(c) {
+				if e.applyDay(f, c, now) {
+					ch = true
+				}
+				_ = cards.Delivered(e.cfg.Home, c.ID, now)
+			}
 		}
 		if slow && e.slowChecks(f, now) {
 			ch = true
 		}
-		for i := range f.Goals {
+		for _, i := range topFirst(f.Goals, top) {
 			if e.tickGoal(f, &f.Goals[i], byID, now) {
 				ch = true
 			}
@@ -272,6 +306,9 @@ func (e *Engine) Tick() {
 	if slow {
 		e.taskCards(all, now)
 	}
+	if e.dayTick(now, slow) {
+		moved = true
+	}
 	if moved {
 		e.changed()
 	}
@@ -281,7 +318,7 @@ func (e *Engine) Tick() {
 func (e *Engine) tickGoal(f *goals.File, g *goals.Goal, byID map[string]cards.Card, now time.Time) bool {
 	ch := false
 	switch g.State {
-	case goals.Done, goals.Stopped:
+	case goals.Done, goals.Stopped, goals.Closed:
 		for _, r := range g.Runs {
 			e.end(r.ID, whyStop)
 		}
@@ -478,7 +515,7 @@ func (e *Engine) raiseStart(g *goals.Goal, now time.Time) {
 	if len(g.Runs) > 0 {
 		first = fmt.Sprintf("run 1, %q,", g.Runs[0].Title)
 	}
-	g.Card = e.raise(g, nil, cards.Card{Kind: cards.Start,
+	g.Card = e.raise(g, nil, cards.Card{Kind: cards.Start, Topic: levels.TopicStartGoal,
 		Question: "Start the goal: " + g.Title + "?",
 		Pick:     "Start: " + g.EndState,
 		Go:       fmt.Sprintf("Approves the brief and starts %s on %s in its own worktree.", first, agentName(g.Agent)),
@@ -521,7 +558,7 @@ func (e *Engine) ensureCard(g *goals.Goal, r *goals.Run, byID map[string]cards.C
 func waitCard(r goals.Run) cards.Card {
 	switch {
 	case r.State == goals.Queued:
-		return cards.Card{Kind: cards.Start, Question: fmt.Sprintf("Start run %d: %s?", r.N, r.Title),
+		return cards.Card{Kind: cards.Start, Topic: levels.TopicStartRun, Question: fmt.Sprintf("Start run %d: %s?", r.N, r.Title),
 			Go:      fmt.Sprintf("Starts run %d on %s in its own worktree.", r.N, agentName(r.Agent)),
 			Undo:    "Stop the run from its page.",
 			Options: []string{optStart}}
