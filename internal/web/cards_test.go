@@ -238,8 +238,9 @@ func TestAnAnswerGoesToTheDroverChatThatAsked(t *testing.T) {
 		t.Fatalf("answer = %d %s", res.StatusCode, b)
 	}
 	c.waitState(id, drover.StateYours)
-	if heard := lastYou(t, c, id); !strings.HasPrefix(heard, "Call: Highest") || !strings.Contains(heard, "card "+card.ID+" on Today") {
-		t.Errorf("the chat heard %q, want his answer with the card", heard)
+	// The chat shows his answer; Drover reads it with the card.
+	if ev := lastYouEvent(t, c, id); ev.Text != "Highest" || !strings.HasPrefix(ev.Context, "Call: Highest") || !strings.Contains(ev.Context, "card "+card.ID+" on Today") {
+		t.Errorf("the chat heard %q with %q, want his answer and the card", ev.Text, ev.Context)
 	}
 	if got := mustCard(t, home, card.ID); got.Delivered.IsZero() {
 		t.Error("the card isn't marked sent")
@@ -248,11 +249,16 @@ func TestAnAnswerGoesToTheDroverChatThatAsked(t *testing.T) {
 
 func lastYou(t *testing.T, c *chatServer, id string) string {
 	t.Helper()
+	return lastYouEvent(t, c, id).Text
+}
+
+func lastYouEvent(t *testing.T, c *chatServer, id string) drover.Event {
+	t.Helper()
 	evs, _ := c.m.Store().Events(id)
-	heard := ""
+	var heard drover.Event
 	for _, ev := range evs {
 		if ev.Kind == drover.KindYou {
-			heard = ev.Text
+			heard = ev
 		}
 	}
 	return heard
@@ -283,8 +289,8 @@ func TestABusyAskerGetsTheAnswerLater(t *testing.T) {
 	if got := mustCard(t, home, card.ID); got.Delivered.IsZero() {
 		t.Error("the held answer never went")
 	}
-	if heard := lastYou(t, c, id); !strings.HasPrefix(heard, "Fact: The work one") {
-		t.Errorf("the chat heard %q", heard)
+	if ev := lastYouEvent(t, c, id); ev.Text != "The work one" || !strings.HasPrefix(ev.Context, "Fact: The work one") {
+		t.Errorf("the chat heard %q with %q", ev.Text, ev.Context)
 	}
 }
 

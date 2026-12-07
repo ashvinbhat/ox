@@ -37,6 +37,12 @@ type chatData struct {
 	// RunURL is the run he flies in this chat: its page, where he hands it
 	// back to autopilot.
 	RunURL string
+	// Steer: he can write while Drover works (Drover's own chats). Queued
+	// is what he held for the end of the turn. Plan is the plan pinned on
+	// top.
+	Steer  bool
+	Queued string
+	Plan   planPin
 }
 
 // chatRoutes adds the chat pages, their actions and the permit tool's MCP
@@ -94,7 +100,7 @@ func tilde(path string) string {
 }
 
 func (s *Server) newChat(w http.ResponseWriter, r *http.Request) {
-	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours, Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/new")})
+	s.renderChat(w, chatData{Token: s.csrf(), State: drover.StateYours, Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/new"), Steer: true, Plan: planPin{ID: "plan"}})
 }
 
 // side is the side list as last built, marking the line that opens here,
@@ -137,7 +143,12 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evs, _ := s.Chats.Store().Events(id)
-	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/" + meta.ID), RunURL: runURL(meta.Run)}
+	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/" + meta.ID), RunURL: runURL(meta.Run),
+		Steer: meta.Steers(), Plan: pinOf("plan", meta.Plan)}
+	if d.Steer {
+		d.Queued = meta.Queued
+	}
+	s.fillRaised(d.Blocks)
 	if meta.Ask != nil {
 		d.AskTone = tones[meta.Ask.Kind]
 		if d.AskTone == "" {
@@ -184,6 +195,7 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 
 	sent := map[string]string{}
 	lastState := ""
+	lastPin := ""
 	send := func(event string, v any) error {
 		b, _ := json.Marshal(v)
 		_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
@@ -198,7 +210,9 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		for _, b := range drover.View(evs, meta.State, s.Chats.Draft(id)) {
+		blocks := drover.View(evs, meta.State, s.Chats.Draft(id))
+		s.fillRaised(blocks)
+		for _, b := range blocks {
 			var buf bytes.Buffer
 			if err := pages.ExecuteTemplate(&buf, "block", b); err != nil {
 				return err
@@ -211,10 +225,24 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		state := string(meta.State)
+		pin, err := renderPin(pinOf("plan", meta.Plan))
+		if err != nil {
+			return err
+		}
+		if pin != lastPin {
+			lastPin = pin
+			if err := send("plan", map[string]string{"html": pin}); err != nil {
+				return err
+			}
+		}
+		queued := ""
+		if meta.Steers() {
+			queued = meta.Queued
+		}
+		state := string(meta.State) + "\x00" + queued + "\x00" + meta.Title
 		if state != lastState {
 			lastState = state
-			if err := send("state", map[string]string{"state": state, "title": meta.Title}); err != nil {
+			if err := send("state", map[string]string{"state": string(meta.State), "title": meta.Title, "queued": queued}); err != nil {
 				return err
 			}
 		}
@@ -249,7 +277,10 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 			if send("version", ver) != nil {
 				return
 			}
-			fl.Flush()
+			// A card raised here may have been answered on Today.
+			if push() != nil {
+				return
+			}
 		case <-ping.C:
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 				return
@@ -280,30 +311,38 @@ func (s *Server) createChat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"id": meta.ID, "url": "/chats/" + meta.ID})
 }
 
-// chatAction is one of the chat's buttons: send, stop, close, reopen,
-// retry or continue.
+// chatAction is one of the chat's buttons: send (while Drover works, it
+// reads it before its next step, or after the turn), unqueue, stop,
+// close, reopen, retry or continue.
 func (s *Server) chatAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var err error
 	switch r.PathValue("action") {
 	case "send":
 		var in struct {
-			Text string `json:"text"`
+			Text  string `json:"text"`
+			After bool   `json:"after"`
 		}
 		if err := readJSON(r, &in); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		how := drover.HowNow
+		if in.After {
+			how = drover.HowAfter
+		}
+		context := ""
 		if stopWords(in.Text) && s.Engine != nil {
 			if err := s.Engine.StopEverything("drover"); err != nil {
 				http.Error(w, "Couldn't stop everything: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
 			s.Changed()
-			err = s.Chats.SendContext(id, in.Text, stopContext)
-			break
+			context = stopContext
 		}
-		err = s.Chats.Send(id, in.Text)
+		err = s.Chats.Tell(id, in.Text, context, how)
+	case "unqueue":
+		err = s.Chats.Unqueue(id)
 	case "stop":
 		err = s.Chats.Stop(id)
 	case "close":

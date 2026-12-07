@@ -3,7 +3,8 @@
 // in the ox checkout. A chat's process stays up while he talks and closes
 // after a quiet spell; the next message reopens the same Claude session.
 // Anything his settings don't already allow comes back to ox as a
-// permission card that he answers in the chat.
+// permission card that he answers in the chat. Drover itself changes things
+// only through ox's typed tools (tools.go).
 //
 // A chat lives in ~/.ox/chats/<id>/: meta.json (title, Claude session id,
 // state) and events.jsonl, the append-only log the chat page is drawn from.
@@ -78,8 +79,14 @@ type Meta struct {
 	// Run is the engine's run he flies in this chat (g3-2): the chat works
 	// in the run's worktree, on its Claude session when it has one. Brief
 	// goes with his first message to a chat that starts fresh.
-	Run     string    `json:"run,omitempty"`
-	Brief   string    `json:"brief,omitempty"`
+	Run   string `json:"run,omitempty"`
+	Brief string `json:"brief,omitempty"`
+	// Plan is the plan Drover showed him: nothing changes before his Go,
+	// and its steps show live once he gives it.
+	Plan *Plan `json:"plan,omitempty"`
+	// Undid is what he undid since Drover's last message: its next
+	// message says so, so Drover doesn't take it as still done.
+	Undid   []string  `json:"undid,omitempty"`
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
 	Closed  time.Time `json:"closed,omitzero"`
@@ -98,6 +105,11 @@ const (
 	KindEnd     Kind = "end"     // a turn ended
 	KindError   Kind = "error"   // a turn failed; Fix says what he can do
 	KindProc    Kind = "proc"    // the process started or closed; not drawn
+	KindAct     Kind = "act"     // something a tool did: a ✓ line, with Undo when ID names an act
+	KindUndone  Kind = "undone"  // he undid the act ID names
+	KindCard    Kind = "card"    // a card a tool raised (ID): it shows in the chat
+	KindPlan    Kind = "plan"    // a plan's card (ID)
+	KindRead    Kind = "read"    // Drover read the message he sent mid-turn (ID: its seq)
 )
 
 // Fixes an error can offer, beyond Try again.
@@ -131,6 +143,7 @@ type Event struct {
 	IsError  bool            `json:"is_error,omitempty"`
 	Decision string          `json:"decision,omitempty"`
 	Fix      string          `json:"fix,omitempty"`
+	Steer    bool            `json:"steer,omitempty"` // you: sent while Drover worked, read before its next step
 }
 
 // Store keeps chats under Dir (~/.ox/chats).
@@ -287,6 +300,13 @@ func (s *Store) Events(id string) ([]Event, error) {
 
 // Path is a file in a chat's folder.
 func (s *Store) Path(id, name string) string { return filepath.Join(s.dir(id), name) }
+
+// TokenPath is a chat's MCP config, which holds its bearer token:
+// ~/.ox/drover-mcp/<id>.json, outside the chats folder Drover may read,
+// since Claude's grep -r reads past deny rules wherever reads are allowed.
+func (s *Store) TokenPath(id string) string {
+	return filepath.Join(filepath.Dir(s.Dir), "drover-mcp", id+".json")
+}
 
 func (s *Store) lastSeq(id string) (int, error) {
 	if s.seq == nil {

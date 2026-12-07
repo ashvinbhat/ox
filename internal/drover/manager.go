@@ -3,6 +3,7 @@ package drover
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +47,14 @@ type Config struct {
 	Idle      time.Duration
 	Now       func() time.Time
 	OnChange  func() // a chat's state changed, so home did too
+	// For Drover's typed tools: Claude's folder (~/.claude) for memory and
+	// skills, yoke for tasks, whether a memory save asks first, and how a
+	// look runs ox and gh.
+	Claude    string
+	Tasks     Tasks
+	MemoryAsk bool
+	Ox        string                                                                // the ox binary; empty means ox on PATH
+	Run       func(ctx context.Context, bin string, args ...string) ([]byte, error) // empty means exec
 }
 
 // Manager runs each open chat's claude process and the permission cards
@@ -59,6 +68,7 @@ type Manager struct {
 	permits map[string]*permit // card id → the call waiting on it
 	subs    map[string]map[chan struct{}]struct{}
 	closing bool
+	engine  Engine
 
 	sendMu sync.Mutex // one message at a time: the busy check and the send
 	forkMu sync.Mutex // one chat per desktop thread
@@ -98,6 +108,12 @@ func NewManager(cfg Config) *Manager {
 	}
 	if cfg.Settings == "" && cfg.Store != nil {
 		cfg.Settings = SettingsPath(filepath.Dir(cfg.Store.Dir))
+	}
+	if cfg.Ox == "" {
+		cfg.Ox = "ox"
+	}
+	if cfg.Run == nil {
+		cfg.Run = runOut
 	}
 	return &Manager{cfg: cfg, live: map[string]*proc{}, tokens: map[string]string{}, permits: map[string]*permit{}, subs: map[string]map[chan struct{}]struct{}{}}
 }
@@ -254,21 +270,25 @@ func (m *Manager) Say(text, context string) (Meta, error) {
 	if strings.TrimSpace(text) == "" {
 		return Meta{}, errors.New("the message is empty")
 	}
-	m.forkMu.Lock()
-	meta, ok := m.Main()
-	if !ok {
-		var err error
-		meta, err = m.cfg.Store.Create(MainTitle, nil, "", m.cfg.Now())
-		if err == nil {
-			meta, err = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) { c.Main = true })
-		}
-		if err != nil {
-			m.forkMu.Unlock()
-			return Meta{}, err
-		}
+	meta, err := m.mainChat()
+	if err != nil {
+		return Meta{}, err
 	}
-	m.forkMu.Unlock()
 	return meta, m.send(meta.ID, text, context)
+}
+
+// mainChat is the docked chat, made the first time.
+func (m *Manager) mainChat() (Meta, error) {
+	m.forkMu.Lock()
+	defer m.forkMu.Unlock()
+	if meta, ok := m.Main(); ok {
+		return meta, nil
+	}
+	meta, err := m.cfg.Store.Create(MainTitle, nil, "", m.cfg.Now())
+	if err != nil {
+		return Meta{}, err
+	}
+	return m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) { c.Main = true })
 }
 
 func (m *Manager) send(id, text, context string) error {
@@ -295,8 +315,16 @@ func (m *Manager) send(id, text, context string) error {
 	case meta.Brief != "" && !meta.Started:
 		you.Context = meta.Brief
 	}
+	if note := undidNote(meta.Undid); note != "" {
+		you.Context = strings.TrimSpace(you.Context + "\n\n" + note)
+	}
 	if _, err := m.cfg.Store.Append(id, you); err != nil {
 		return err
+	}
+	if len(meta.Undid) > 0 {
+		if _, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) { c.Undid = c.Undid[min(len(meta.Undid), len(c.Undid)):] }); err != nil {
+			return err
+		}
 	}
 	return m.deliver(id, content(you))
 }
@@ -386,13 +414,18 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfgPath := m.cfg.Store.Path(meta.ID, "mcp.json")
+	cfgPath := m.cfg.Store.TokenPath(meta.ID)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		return nil, err
+	}
 	if err := os.WriteFile(cfgPath, cfgJSON, 0o600); err != nil {
 		return nil, err
 	}
+	_ = os.Remove(m.cfg.Store.Path(meta.ID, "mcp.json"))
 	// His Drover settings plus the floor, read fresh for every process: an
 	// edit reaches a chat the next time its claude starts.
-	settings, err := chatSettings(m.cfg.Settings)
+	r := roleOf(meta)
+	settings, err := chatSettings(m.cfg.Settings, r)
 	if err != nil {
 		return nil, err
 	}
@@ -401,6 +434,13 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 		return nil, err
 	}
 	args := Args(meta, cfgPath, setPath)
+	if r == roleDrover {
+		agents := m.cfg.Store.Path(meta.ID, "agents.json")
+		if err := os.WriteFile(agents, explorerJSON(), 0o600); err != nil {
+			return nil, err
+		}
+		args = droverArgs(args, agents)
+	}
 	if err := checkArgs(args); err != nil {
 		return nil, err
 	}
@@ -488,6 +528,9 @@ func (m *Manager) take(p *proc, got parsed) {
 			_, _ = m.cfg.Store.Update(p.chat, now, func(c *Meta) { c.Started, c.Session = true, got.session })
 		}
 	}
+	if got.replay != "" {
+		m.markRead(p.chat, got.replay)
+	}
 	m.mu.Lock()
 	if got.reset {
 		p.draft = ""
@@ -528,6 +571,7 @@ func (m *Manager) take(p *proc, got parsed) {
 	m.endPermitsLocked(p.chat)
 	m.mu.Unlock()
 	m.settle(p.chat)
+	go m.sendAfter(p.chat)
 }
 
 // exited cleans up after a process ends. A turn it left running ends with
@@ -625,6 +669,8 @@ func fixFor(err error) string {
 // asked to interrupt. If it hasn't ended the turn in stopGrace, its process
 // is ended; the next message resumes the session.
 func (m *Manager) Stop(id string) error {
+	m.endSteps(id)
+	m.holdAfter(id)
 	m.mu.Lock()
 	p := m.live[id]
 	if p == nil || !p.busy {

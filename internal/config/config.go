@@ -77,6 +77,15 @@ type BackupConfig struct {
 }
 
 // CrewConfig sets which agents crew runs may use (internal/crew).
+// DroverConfig is how Drover's tools behave. MemorySaves "ask" makes a new
+// memory a Needs-your-OK card; otherwise Drover saves it, with Undo.
+type DroverConfig struct {
+	MemorySaves string `yaml:"memory_saves,omitempty"`
+}
+
+// MemoryAsk says whether a memory Drover saves asks him first.
+func (d DroverConfig) MemoryAsk() bool { return d.MemorySaves == "ask" }
+
 type CrewConfig struct {
 	// GeminiOrgs are the GitHub owners whose repos may go to Gemini. Empty
 	// means CBX1.
@@ -118,6 +127,7 @@ type Config struct {
 	MCP              MCPConfig              `yaml:"mcp,omitempty"`
 	Backup           BackupConfig           `yaml:"backup,omitempty"`
 	Crew             CrewConfig             `yaml:"crew,omitempty"`
+	Drover           DroverConfig           `yaml:"drover,omitempty"`
 	Layout           string                 `yaml:"layout,omitempty"` // "sessions" (default) | "panes"
 	Home             string                 `yaml:"-"`                // resolved OX_HOME (not persisted)
 }

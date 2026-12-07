@@ -484,8 +484,8 @@
 
 - why: Drover's secret denies stay in place whatever his settings file says
   file: internal/drover/settings.go
-  from: "if !slices.Contains(deny, r) {"
-  to: "if false && !slices.Contains(deny, r) {"
+  from: "if !slices.Contains(deny, rule) {"
+  to: "if false && !slices.Contains(deny, rule) {"
 
 - why: bypass mode stays off whatever Drover's settings file says
   file: internal/drover/settings.go
@@ -690,7 +690,7 @@
 
 - why: a card's answer goes to the Drover chat that raised it
   file: internal/web/cards.go
-  from: "return later(s.Chats.Send(strings.TrimPrefix(c.Source, cards.SourceDrover), reply))"
+  from: "return later(s.Chats.SendAnswer(c))"
   to: "return nil"
 
 - why: an answer a busy asker couldn't take goes on a later round
@@ -792,3 +792,108 @@
   file: internal/cli/now.go
   from: "if landed {"
   to: "if landed && false {"
+
+- why: Drover never runs a raw shell write; its permit tool refuses all but a Go'd call
+  file: internal/drover/tools.go
+  from: "return false, refusal"
+  to: "return true, \"\""
+
+- why: a Needs-your-OK card's text comes from the change itself, not Drover's words
+  file: internal/drover/tools.go
+  from: "q := describe(m.roots(), area, ops, moves)"
+  to: "q := why"
+
+- why: Go on a Send covers only the exact call with the text he read
+  file: internal/drover/tools.go
+  from: "!sameJSON(a.Call.Input, want) ||"
+  to: "!sameJSON(a.Call.Input, want) && false ||"
+
+- why: undo restores exactly, and only a file nobody changed since
+  file: internal/drover/acts.go
+  from: "if !same(now, from(o)) {"
+  to: "if false {"
+
+- why: undo can't write anywhere the tool itself couldn't
+  file: internal/drover/acts.go
+  from: "if _, err := r.resolve(area, o.Path); err != nil {"
+  to: "if _, err := r.resolve(area, o.Path); err != nil && false {"
+
+- why: Drover's explorer subagent only reads
+  file: internal/drover/args.go
+  from: "var ExplorerTools = []string{\"Read\", \"Grep\", \"Glob\"}"
+  to: "var ExplorerTools = []string{\"Read\", \"Grep\", \"Glob\", \"Write\"}"
+
+- why: no Drover tool turns Stop everything back off
+  file: internal/drover/tools.go
+  from: "toolStopAll, toolLook}"
+  to: "toolStopAll, toolLook, \"turn_on\"}"
+
+- why: the settings floor keeps his edits, a default he took out stays out
+  file: internal/drover/settings.go
+  from: "!slices.Contains(have, r) && !slices.Contains(seen, r)"
+  to: "!slices.Contains(have, r)"
+
+- why: nothing changes before his Go on a plan
+  file: internal/drover/tools.go
+  from: "if meta.Plan.Waiting() && !slices.Contains(beforeGo, name) {"
+  to: "if false {"
+
+- why: no dead ends, Undo on a ✓ line goes somewhere
+  file: internal/web/drover.go
+  from: "mux.HandleFunc(\"POST /drover/acts/{id}/undo\", s.mutating(s.undoAct))"
+  to: "_ = s.undoAct"
+
+- why: no dead ends, a plan's card can be changed from Today
+  file: internal/web/home.go
+  from: "v.PlanChat = chat"
+  to: "_ = chat"
+
+- why: Drover hears what he undid, so it doesn't take it as still done
+  file: internal/drover/manager.go
+  from: "if note := undidNote(meta.Undid); note != \"\" {"
+  to: "if note := undidNote(nil); note != \"\" {"
+
+- why: Drover can't read a chat's MCP token
+  file: internal/drover/settings.go
+  from: "\"Read(~/.ox/drover-mcp/**)\","
+  to: ""
+
+- why: a chat's MCP token sits where no read rule of Drover's reaches
+  file: internal/drover/store.go
+  from: "return filepath.Join(filepath.Dir(s.Dir), \"drover-mcp\", id+\".json\")"
+  to: "return filepath.Join(s.Dir, id, \"mcp.json\")"
+
+- why: ~/.ox/ in a change is ox's home, wherever OX_HOME points
+  file: internal/drover/paths.go
+  from: "p = filepath.Join(r.OxHome, rest)"
+  to: "p = filepath.Join(filepath.Dir(r.Claude), \".ox\", rest)"
+
+- why: stopping a run waits on his Go like every other change
+  file: internal/drover/tools.go
+  from: "var beforeGo = []string{toolPlan, toolLook, toolAsk, toolCall, toolStopAll}"
+  to: "var beforeGo = []string{toolPlan, toolLook, toolAsk, toolCall, toolStopRun, toolStopAll}"
+
+- why: a Send or Delete Go lets its call through for an hour only
+  file: internal/drover/tools.go
+  from: "if now.Sub(c.AnsweredAt) > goFor {"
+  to: "if false {"
+
+- why: Drover can't snooze or drop a run's wait
+  file: internal/drover/tools.go
+  from: "case strings.HasPrefix(c.Source, cards.SourceEngine):"
+  to: "case false:"
+
+- why: Drover can't snooze or drop a Merge card
+  file: internal/drover/tools.go
+  from: "case c.Kind == cards.Merge:"
+  to: "case false:"
+
+- why: Drover runs no skill, whose allowed-tools could grant more
+  file: internal/drover/settings.go
+  from: "out := []string{\"Skill\"}"
+  to: "out := []string{}"
+
+- why: Drover runs no subagent but its read-only explorer
+  file: internal/drover/settings.go
+  from: "out = append(out, \"Agent(\"+a+\")\", \"Task(\"+a+\")\")"
+  to: "_ = a"

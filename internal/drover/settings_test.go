@@ -152,7 +152,7 @@ func TestChatSettingsKeepHisEditsAndAddTheFloor(t *testing.T) {
 	if err := os.WriteFile(path, his, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	b, err := chatSettings(path)
+	b, err := chatSettings(path, roleWork)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestChatSettingsKeepHisEditsAndAddTheFloor(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(got.Permissions.Allow, []string{"Bash(make test)"}) || got.Model != "opus" {
+	if got.Permissions.Allow[0] != "Bash(make test)" || got.Model != "opus" {
 		t.Errorf("his edits didn't survive: %s", b)
 	}
 	if got.Permissions.Deny[0] != "Read(~/private/**)" {
@@ -186,8 +186,48 @@ func TestChatSettingsKeepHisEditsAndAddTheFloor(t *testing.T) {
 	if got.APIKeyHelper != nil || got.Env["ANTHROPIC_API_KEY"] != "" || got.Env["CLAUDE_CODE_USE_BEDROCK"] != "" || got.Env["FOO"] != "1" {
 		t.Errorf("Drover's settings could hand Claude a key: %s", b)
 	}
-	if on, _ := os.ReadFile(path); !bytes.Equal(on, his) {
-		t.Errorf("his file changed: %s", on)
+	// His file gets the defaults it lacked, and keeps everything of his,
+	// the key helper included: only the chat's copy drops that.
+	if old, _ := os.ReadFile(path + ".before-ox"); !bytes.Equal(old, his) {
+		t.Errorf("no copy of his file beside it: %s", old)
+	}
+	on, _ := os.ReadFile(path)
+	var file map[string]any
+	if err := json.Unmarshal(on, &file); err != nil || file["apiKeyHelper"] != "echo sk-ant-x" || file["model"] != "opus" {
+		t.Errorf("his file lost his keys: %s", on)
+	}
+}
+
+// A default he takes out after ox added it stays out: ox offers each
+// default once (#596).
+func TestSettingsFloorKeepsARemovedDefaultOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"permissions": {"allow": ["Bash(make test)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chatSettings(path, roleWork); err != nil {
+		t.Fatal(err)
+	}
+	allow, _, _ := Rules()
+	gone := allow[0]
+	var file struct {
+		Permissions map[string][]string `json:"permissions"`
+	}
+	b, _ := os.ReadFile(path)
+	if err := json.Unmarshal(b, &file); err != nil || !slices.Contains(file.Permissions["allow"], gone) {
+		t.Fatalf("the default %s wasn't added: %s", gone, b)
+	}
+	file.Permissions["allow"] = slices.DeleteFunc(file.Permissions["allow"], func(r string) bool { return r == gone })
+	b, _ = json.Marshal(file)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chatSettings(path, roleWork); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(path)
+	if !bytes.Equal(after, b) {
+		t.Errorf("ox changed his file again: %s", after)
 	}
 }
 
@@ -197,7 +237,7 @@ func TestChatSettingsRefuseAFileTheyCantRead(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := chatSettings(path)
+		_, err := chatSettings(path, roleWork)
 		if err == nil || fixFor(err) != FixSettings || !strings.Contains(err.Error(), path) {
 			t.Errorf("settings %q: err = %v, want one naming the file with the settings fix", body, err)
 		}

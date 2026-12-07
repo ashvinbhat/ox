@@ -219,14 +219,20 @@ func (r *rig) calls() int {
 	return n
 }
 
-// recorded is what turn n got: args or stdin.
+// recorded is what turn n got: args or stdin. The fake agent counts the
+// turn before it keeps them, so this waits for the file.
 func (r *rig) recorded(what string, n int) string {
 	r.t.Helper()
-	b, err := os.ReadFile(filepath.Join(r.out, what+"."+strconv.Itoa(n)))
-	if err != nil {
-		r.t.Fatalf("turn %d left no %s: %v", n, what, err)
+	var err error
+	for range 250 {
+		var b []byte
+		if b, err = os.ReadFile(filepath.Join(r.out, what+"."+strconv.Itoa(n))); err == nil {
+			return string(b)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return string(b)
+	r.t.Fatalf("turn %d left no %s: %v", n, what, err)
+	return ""
 }
 
 func logged(run goals.Run, s string) int {
@@ -904,6 +910,30 @@ func TestAMessageCarriesAStalledRunOn(t *testing.T) {
 	for _, c := range all {
 		if c.ID == card && c.State != cards.Withdrawn {
 			t.Errorf("the Try again card is %s", c.State)
+		}
+	}
+}
+
+// Drover's note to a run is Drover's: it never answers his card, withdraws
+// it or restarts a stalled run.
+func TestDroversNoteIsNeverHisAnswer(t *testing.T) {
+	r := newRig(t, []turn{{stream: checkFail}, {stream: checkFail}})
+	g := r.goal()
+	r.answer(g.Card, "Start")
+	f := r.until("a card for the failed turn", r.waiting(g.ID+"-1"))
+	run := r.run(f, g.ID+"-1")
+	if _, err := r.eng.DroverNote(run.ID, "Ashvin says: try again"); err == nil || !strings.Contains(err.Error(), "waits on Ashvin's card") {
+		t.Fatalf("DroverNote to a waiting run = %v", err)
+	}
+	f, _ = goals.Load(r.home)
+	after := r.run(f, run.ID)
+	if after.State != goals.Waiting || after.Card != run.Card || len(after.Inbox) != len(run.Inbox) {
+		t.Errorf("Drover's note moved the run: %+v", after)
+	}
+	all, _ := cards.Load(r.home)
+	for _, c := range all {
+		if c.ID == run.Card && c.State != cards.Open {
+			t.Errorf("Drover's note took his card: %s", c.State)
 		}
 	}
 }

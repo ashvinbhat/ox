@@ -23,6 +23,10 @@ type Block struct {
 type You struct {
 	Text string
 	Ask  string
+	// Steer marks a message he sent while Drover worked; Read, that
+	// Drover took it in before its next step.
+	Steer bool
+	Read  bool
 }
 
 // Turn is Drover's reply to one message: text, folded tool lines and cards
@@ -42,6 +46,19 @@ type Part struct {
 	Error  bool
 	Fix    string
 	Latest bool // the chat's last part, so its buttons work
+	// Act is something a tool did: a ✓ line, with Undo when it has one.
+	Act *ActLine
+	// CardID is a card a tool raised. Raised is filled in by the page: the
+	// card as it stands now, answerable in the chat.
+	CardID string
+	Raised any
+}
+
+// ActLine is a ✓ line: what a tool did, and its Undo.
+type ActLine struct {
+	ID     string // the act, for Undo; "" when there's nothing to undo
+	Line   string
+	Undone bool
 }
 
 // Tools is a run of tool calls folded into one quiet line. Yours counts
@@ -109,6 +126,8 @@ func View(evs []Event, state State, draft string) []Block {
 			answered[ev.ID] = true
 		}
 	}
+	acts := map[string]*ActLine{}
+	yous := map[string]*You{}
 	lastYou := 0
 	open := func() *Turn {
 		if turn == nil {
@@ -122,11 +141,35 @@ func View(evs []Event, state State, draft string) []Block {
 		case KindYou:
 			turn = nil
 			lastYou = ev.Seq
-			y := &You{Text: ev.Text}
+			y := &You{Text: ev.Text, Steer: ev.Steer}
 			if ev.Context != "" {
 				y.Ask = askLine(ev.Context)
 			}
+			yous[fmt.Sprint(ev.Seq)] = y
 			out = append(out, Block{ID: fmt.Sprintf("y%d", ev.Seq), You: y})
+		case KindRead:
+			if y := yous[ev.ID]; y != nil {
+				y.Read = true
+			}
+		case KindAct:
+			a := &ActLine{ID: ev.ID, Line: ev.Text}
+			if ev.ID != "" {
+				if old := acts[ev.ID]; old != nil {
+					// the same act again: done after its card, or its call ran
+					old.Line = ev.Text
+					continue
+				}
+				acts[ev.ID] = a
+			}
+			t := open()
+			t.Parts = append(t.Parts, Part{Act: a})
+		case KindUndone:
+			if a := acts[ev.ID]; a != nil {
+				a.Undone = true
+			}
+		case KindCard, KindPlan:
+			t := open()
+			t.Parts = append(t.Parts, Part{CardID: ev.ID})
 		case KindDrover:
 			t := open()
 			t.Parts = append(t.Parts, Part{Text: ev.Text})
@@ -136,6 +179,11 @@ func View(evs []Event, state State, draft string) []Block {
 			}
 			g := group(open())
 			c := &Call{id: ev.ID, Tool: toolName(ev.Tool), Detail: detail(ev.Input)}
+			if ev.Tool == "mcp__ox__"+toolLook {
+				var in lookIn
+				_ = json.Unmarshal(ev.Input, &in)
+				c.Tool, c.Detail = "Look", lookWords(in)
+			}
 			calls[ev.ID] = c
 			order = append(order, c)
 			g.Calls = append(g.Calls, c)
@@ -306,12 +354,14 @@ func newCard(ev Event) *Card {
 }
 
 // skipTool leaves out calls that are bookkeeping, not work.
+// ox's own tools show as what they did (a ✓ line, a card), not as calls;
+// a look folds in with the reads.
 func skipTool(tool string) bool {
 	switch strings.ToLower(tool) {
 	case "todowrite", "todoread", "toolsearch":
 		return true
 	}
-	return false
+	return strings.HasPrefix(tool, "mcp__ox__") && tool != "mcp__ox__"+toolLook
 }
 
 // toolName is a tool as he'd say it: "Slack · send message" for an MCP
@@ -404,6 +454,8 @@ func summarizeTop(calls []*Call, top int) string {
 			add("run", c.Detail)
 		case raw == "Read" || raw == "NotebookRead":
 			add("read", "")
+		case raw == "Look":
+			add("look", c.Detail)
 		case raw == "Grep" || raw == "Glob" || raw == "LS":
 			add("search", "")
 		case raw == "Edit" || raw == "Write" || raw == "MultiEdit" || raw == "NotebookEdit":
@@ -440,6 +492,10 @@ func summarizeTop(calls []*Call, top int) string {
 			parts = append(parts, fmt.Sprintf("ran %d commands", g.n))
 		case key == "read":
 			parts = append(parts, "read "+plural(g.n, "file"))
+		case key == "look" && g.n == 1:
+			parts = append(parts, "looked at "+g.first)
+		case key == "look":
+			parts = append(parts, fmt.Sprintf("looked at %d things", g.n))
 		case key == "search":
 			parts = append(parts, "searched "+times(g.n))
 		case key == "edit":
@@ -560,6 +616,10 @@ func Summarize(m Meta, evs []Event) Summary {
 				s.Status = "ox restarted before Drover finished"
 			case p.Tools != nil:
 				s.Status = p.Tools.Line()
+			case p.Act != nil:
+				s.Status = "✓ " + p.Act.Line
+			case p.CardID != "":
+				s.Status = "Raised a card for you"
 			case p.Text != "":
 				s.Status = plainLine(p.Text)
 			}

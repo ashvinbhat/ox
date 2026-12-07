@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/drover"
 )
 
@@ -222,7 +223,7 @@ var (
 // chat's page posts, and dockActions those the dock handles in Drover's
 // turns.
 var (
-	cardDoes = []string{"edit", "snooze", "unneeded", "needed", "ask", "brief"}
+	cardDoes = []string{"edit", "snooze", "unneeded", "needed", "ask", "brief", "plan"}
 	// pages.js posts these to the engine.
 	engineDoes  = map[string][]string{"data-engine-do": {"stop", "on"}, "data-goal-do": {"park", "unpark", "stop"}, "data-run-do": {"stop", "fly", "autopilot"}}
 	chatActions = []string{"allow", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue"}
@@ -239,13 +240,14 @@ func TestNoDeadEnds(t *testing.T) {
 	in.Threads = append(in.Threads, d.inputs().Threads...)
 	in.Connections = []Connection{{Name: "GitHub", State: "broken", Fix: "Check `gh auth status`."}}
 	c := d.serverWith(in, func(s *Server) { s.Engine = seedGoals(t, s.OxHome) })
-	id := c.start("permit please")
+	id := c.startWork("permit please")
 	c.waitState(id, drover.StatePermit)
 	c.s.Tick()
 	main := c.post("/drover/say", map[string]string{"text": "hello"})
 	main.Body.Close()
+	droverTools(t, c)
 	paths := []string{"/", "/?track=onboarding", "/?track=oncall", "/?track=delight", "/archive", "/archive?track=onboarding", "/levels", "/connections",
-		"/runs/r1", "/runs/r2", "/chats/new", "/chats/" + id, "/thread/local_t1", "/thread/local_sub1", "/thread/local_t1?all=1",
+		"/runs/r1", "/runs/r2", "/chats/new", "/chats/" + id, "/chats/" + mainID(c), "/thread/local_t1", "/thread/local_sub1", "/thread/local_t1?all=1",
 		"/goals/g1", "/goals/g2", "/runs/g1-1", "/runs/g1-2", "/runs/g1-3",
 		// then with the off switch on, a run flown and a goal stopped
 		"off", "/", "/goals/g1", "/runs/g1-1", "/runs/g1-2", "/goals/g2"}
@@ -326,7 +328,7 @@ func TestNoDeadEnds(t *testing.T) {
 				continue
 			}
 			found := false
-			for _, name := range []string{"data-answer", "data-jump", "data-rail", "data-newtrack"} {
+			for _, name := range []string{"data-answer", "data-jump", "data-rail", "data-newtrack", "data-undo", "data-after"} {
 				if _, ok := attr(name); ok {
 					found = true
 				}
@@ -334,7 +336,7 @@ func TestNoDeadEnds(t *testing.T) {
 			if typ, _ := attr("type"); typ == "submit" {
 				found = true
 			}
-			if v, _ := attr("id"); v == "dock-stop" || v == "dock-about-x" {
+			if v, _ := attr("id"); v == "dock-stop" || v == "dock-about-x" || v == "dock-unqueue" || v == "dock-after" {
 				found = true
 			}
 			if v, _ := attr("class"); v == "toast-undo" {
@@ -343,6 +345,12 @@ func TestNoDeadEnds(t *testing.T) {
 			if !found {
 				dead("a button does nothing: %s", b)
 			}
+		}
+		if onToday && !strings.Contains(page, `data-undo=`) {
+			dead("the dock's ✓ line has no Undo")
+		}
+		if (onToday || path == "/chats/"+mainID(c)) && (!strings.Contains(page, `data-card-do="plan"`) || !strings.Contains(page, `class="planpin"`)) {
+			dead("the plan isn't there to Go or change")
 		}
 		for i := strings.Index(page, `<div class="cfull"`); i >= 0; {
 			card := element(page, i, "div")
@@ -400,7 +408,7 @@ func TestChatStreamCarriesTodaysVersion(t *testing.T) {
 		}
 		if first == "" {
 			first = e.data
-			other := c.start("permit please") // another chat asks: Today and the side list change
+			other := c.startWork("permit please") // another chat asks: Today and the side list change
 			c.waitState(other, drover.StatePermit)
 			continue
 		}
@@ -416,4 +424,36 @@ func TestChatStreamCarriesTodaysVersion(t *testing.T) {
 		}
 	}
 	t.Fatalf("the chat's stream sent version %q and then no change", first)
+}
+
+func mainID(c *chatServer) string {
+	m, _ := c.m.Main()
+	return m.ID
+}
+
+// droverTools puts what Drover's tools leave in the docked chat: a ✓ line
+// with Undo and a plan waiting on his Go.
+func droverTools(t *testing.T, c *chatServer) {
+	t.Helper()
+	main, ok := c.m.Main()
+	if !ok {
+		t.Fatal("no docked chat")
+	}
+	c.waitState(main.ID, drover.StateYours)
+	plan, err := cards.Add(c.s.OxHome, cards.Card{Kind: cards.Start, Label: drover.PlanLabel, Source: cards.SourceDrover + main.ID, Question: "Plan: tidy the memory",
+		Steps: []cards.Step{{Text: "Read the audit", Tag: "just reads"}, {Text: "Move 3 memories", Tag: "asks you once"}}, Options: []string{"Go"}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.m.Store().Update(main.ID, time.Now(), func(m *drover.Meta) {
+		m.Plan = &drover.Plan{Card: plan.ID, Title: "tidy the memory", Steps: []drover.PlanStep{{Text: "Read the audit", Tag: "reads"}, {Text: "Move 3 memories", Tag: "asks"}}, Created: time.Now()}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.m.Store().Append(main.ID, drover.Event{Time: time.Now(), Kind: drover.KindAct, ID: "a1", Text: "Snoozed \"Re-review backend#12\" until 09:00 tomorrow"},
+		drover.Event{Time: time.Now(), Kind: drover.KindPlan, ID: plan.ID}); err != nil {
+		t.Fatal(err)
+	}
+	c.s.Changed()
+	c.s.refreshNow(time.Now())
 }

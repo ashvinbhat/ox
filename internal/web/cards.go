@@ -180,7 +180,9 @@ func (s *Server) send(c cards.Card, now time.Time) error {
 		if s.Chats == nil {
 			return errors.New("chats don't run here")
 		}
-		return later(s.Chats.Send(strings.TrimPrefix(c.Source, cards.SourceDrover), reply))
+		// ox carries out what the card asked for first (a change on Do it,
+		// a stop's call on Go, a plan's Go), once, then Drover hears it.
+		return later(s.Chats.SendAnswer(c))
 	case strings.HasPrefix(c.Source, cards.SourceAsk) && c.Kind == cards.Start:
 		if s.Chats == nil {
 			return errors.New("chats don't run here")
@@ -255,8 +257,9 @@ var (
 // card goes along, so Drover knows what he's asking about.
 func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Text string `json:"text"`
-		Card string `json:"card"`
+		Text  string `json:"text"`
+		Card  string `json:"card"`
+		After bool   `json:"after"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -278,11 +281,11 @@ func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 		}
 		context = strings.TrimSpace(stopContext + "\n\n" + context)
 	}
-	meta, err := s.Chats.Say(in.Text, context)
-	if errors.Is(err, drover.ErrBusy) {
-		http.Error(w, "Drover is still working. Wait for it, or stop it.", http.StatusConflict)
-		return
+	how := drover.HowNow
+	if in.After {
+		how = drover.HowAfter
 	}
+	meta, err := s.Chats.SayHow(in.Text, context, how)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -309,7 +312,7 @@ func cardContext(c cards.Card) string {
 	if c.Text != "" {
 		fmt.Fprintf(&b, "- Exact text:\n%s\n", indentText(c.Text))
 	}
-	fmt.Fprintf(&b, "- Card: %s (`ox card show %s`). Answer it with `ox card answer` only once I give you my answer.", c.ID, c.ID)
+	fmt.Fprintf(&b, "- Card: %s (`ox card show %s`). Only my click on the card answers it.", c.ID, c.ID)
 	return b.String()
 }
 

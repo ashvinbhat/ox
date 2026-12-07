@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	s.cardRoutes(mux)
 	if s.Chats != nil {
 		s.chatRoutes(mux)
+		s.droverRoutes(mux)
 	}
 	if s.Desktop != nil {
 		s.threadRoutes(mux)

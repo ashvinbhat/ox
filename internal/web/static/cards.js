@@ -1,7 +1,9 @@
 // Cards, wherever they show: Today, the Drover dock, a thread's page. A
 // button answers the card (the first answer wins; one given elsewhere
 // first says where), Edit changes a Send's exact text, Not now snoozes it,
-// and ⋯ holds "Didn't need to ask me", Snooze and Ask Drover. Each change
+// and ⋯ holds "Didn't need to ask me", Snooze and Ask Drover. Undo on a
+// Drover ✓ line puts back what it did; Change the plan goes to the chat's
+// box. Each change
 // says what it did, with Undo where there is one, and tells the page
 // (ox:changed) so it redraws.
 (() => {
@@ -109,6 +111,14 @@
         case 'brief':
           briefBox(el);
           return;
+        case 'plan': {
+          // The chat that showed the plan takes the change in its box: the
+          // dock or the chat's page handles it, else its page opens.
+          const chat = el.dataset.chat || '';
+          const ev = new CustomEvent('ox:plan', { detail: { chat }, cancelable: true });
+          if (document.dispatchEvent(ev)) location.href = '/chats/' + encodeURIComponent(chat);
+          return;
+        }
         default:
           return;
       }
@@ -218,7 +228,27 @@
     });
   }
 
+  // Undo on a ✓ line Drover's tools left in a chat.
+  async function undo(btn) {
+    btn.disabled = true;
+    try {
+      const r = await post('/drover/acts/' + encodeURIComponent(btn.dataset.undo) + '/undo');
+      say(r.said);
+      changed(r.ver);
+    } catch (e) {
+      say(e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   document.addEventListener('click', (e) => {
+    const u = e.target.closest('[data-undo]');
+    if (u) {
+      e.preventDefault();
+      undo(u);
+      return;
+    }
     const a = e.target.closest('[data-answer]');
     if (a) {
       e.preventDefault();

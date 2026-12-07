@@ -36,7 +36,8 @@ It sits here so threads that aren't about ox don't load it.
   `ox card add --kind … --question …` (its pick, Go, undo, a Send's exact
   `--text`, `--option` buttons); in a Drover chat (`OX_DROVER_CHAT`) it's
   that chat's, and `--text-file` is refused. `answer` records his answer
-  (a Send needs `--hash`); in Drover it counts as given there
+  (a Send needs `--hash`), always as given on the CLI: only his click in
+  ox serve carries a Drover card out (`drover.byHim`)
 - `ox hook ask` — PreToolUse on AskUserQuestion and the next-step box: a
   question passes only when it starts with a kind from `~/.ox/stops.md`
   ("Send: …"), else it's sent back with the list and how to raise the stop
@@ -168,7 +169,11 @@ It sits here so threads that aren't about ox don't load it.
   unpark|stop`, `POST /runs/{id}/message|stop|fly|autopilot` and `POST
   /engine/stop|on` (registered only when `Server.Engine` is set); "stop
   everything" said to Drover (`stopWords`) turns the off switch on. `dock.go`: the dock's cards and the
-  main chat (`Manager.Main`, `Say`). Every link goes through `isLink`
+  main chat (`Manager.Main`, `Say`), its plan pinned and a held message.
+  `drover.go`: `POST /drover/acts/{id}/undo` (a ✓ line's Undo), the cards
+  a tool raised shown in its chat (`fillRaised`) and the plan pin
+  (`pinOf`). `POST /chats/{id}/send` with `after` and `/unqueue` steer a
+  working Drover. Every link goes through `isLink`
   (`pagePath`, `threadURL`, `chatPath`, https); `TestNoDeadEnds` walks every
   page's links, buttons and cards. A desktop thread opens in ox at
   `/thread/<local_id>` (`thread.go`; never `claude://`): its turns from the
@@ -183,35 +188,73 @@ It sits here so threads that aren't about ox don't load it.
   (`todayInputs`, which syncs the cards first).
 - `internal/drover` — Drover chats: `Store` (`~/.ox/chats/<id>/` meta.json
   and events.jsonl), `Manager` (one `claude -p` stream-json process per open
-  chat, with his user settings; `--session-id` then `--resume`; idle close
-  after 15 minutes; Stop is Claude's interrupt, then a kill), the permit
-  tool (`PermitHandler`, an MCP server at `/drover/mcp` that turns each
-  permission prompt into a card and waits for Allow once, Deny or Ask
-  Drover why, which denies with his question so Drover explains and asks
-  again), and `View`/`Summarize` (blocks for the chat page, a line for
-  home; an answered card folds into its call's tool line, "3 you allowed",
-  and only a waiting card is a part of its own). `Args`
-  and `checkArgs` keep the permit tool on, Drover's `--settings` passed and
-  every skip-permissions flag off. `settings.go` is Drover's own Claude
-  settings, `~/.ox/drover/settings.json`: what runs without a card, what
-  always asks, the secret denies; written once, then his; each process gets
-  it plus the floor (bypass off, the denies, no API key) as
+  chat; `--session-id` then `--resume`; idle close after 15 minutes; Stop is
+  Claude's interrupt, then a kill), and `View`/`Summarize` (blocks for the
+  chat page, a line for home). Two roles (`roleOf`): Drover itself (no
+  thread, no run) and work chats (a desktop thread's fork, a You-fly run).
+  - Work chats keep the permit tool (`PermitHandler`, an MCP server at
+    `/drover/mcp`): each permission prompt is a card, Allow once, Deny or
+    Ask Drover why; an answered card folds into its call's tool line, "3
+    you allowed". They load his user, project and local settings.
+  - Drover gets ox's typed tools on the same MCP server (`tools.go`,
+    `look.go`; `ToolNames`), and its permit tool refuses every call its
+    rules don't allow (`gate`) except the one call a Send or Delete card's
+    Go covers, exactly as the card showed it, once, within `goFor`
+    (`stillGo` re-reads the card and wants his click, `byHim`). A Bash send
+    is only `gh pr|issue comment` (`bashSend`), a Bash delete one plain
+    allowlisted command (`bashDelete`); the card's headline is the call
+    (`callDetail`), Drover's words marked as its. Its floor denies Edit,
+    Write, MultiEdit, NotebookEdit, `ox card add`, `Skill` and the built-in
+    subagents (`otherAgents`), allows the tools and `Agent(explorer)`; `droverArgs`
+    adds `--replay-user-messages`, its rules (`DroverRules`), the
+    read-only explorer (`--agents`, `ExplorerTools`) and `--setting-sources
+    user`. Each tool takes its chat from the bearer token, checks its input,
+    and writes its card from what it does (`askChange`, `describe`,
+    `detailOf`), never from Drover's words: those go in "Why:". `change`
+    touches only a memory store, a skill's text file or three settings
+    files (`paths.go`: `resolve`, no `..`, no secret names, no symlink out,
+    `checkDroverSettings` takes only named allow/ask/deny rules,
+    `checkSkillFront` refuses allowed-tools and hooks); `save_memory`, `snooze_ask`, `drop_ask`,
+    `add_task`, `log_decision` just do it (`drover.memory_saves: ask`
+    makes a save a change card). Every act is in `~/.ox/drover/acts.json`
+    (`acts.go`, under `filelock`): files before and after, so `Undo`
+    re-resolves each path and writes only when the file still holds what
+    ox wrote; what he undid reaches Drover in its next message
+    (`Meta.Undid`, `undidNote`). `snooze_ask` and `drop_ask` refuse a run's
+    card and a Merge card (`hideable`). `crew` is `Engine.NewGoal` (repo under `~/.ox/repos` or a
+    git folder); `message_run` is `Engine.DroverNote` (a note in the run,
+    never his answer to a card), `stop_run` and `stop_everything` go to the
+    engine, which Drover's `Engine` interface can't turn back on. `plan`
+    is a Start card labelled Plan (`Meta.Plan`); while it waits on Go only
+    `beforeGo` tools run; `plan_step` marks steps; Stop marks the working
+    one stopped. `look` runs a read (`ox now`, `gh pr diff|checks`, a run's
+    log, the journal), keeps long output in `chats/<id>/out/` and returns
+    the tail and the path.
+  - Steer (`steer.go`): `Tell` writes his message to a working Drover's
+    stdin, logged as a steer; Claude's replay of it marks it read.
+    `HowAfter` holds it in `Meta.Queued` until the turn ends (`sendAfter`).
+  `Args` and `checkArgs` keep the permit tool on, Drover's `--settings`
+  passed and every skip-permissions flag off. `settings.go` is Drover's own
+  Claude settings, `~/.ox/drover/settings.json`: what runs without a card,
+  what always asks, the secret denies; written once, then his, with each
+  new default added once (`addDefaults`, `drover/offered.json`; his file
+  copied to `settings.json.before-ox` first); each process gets it plus
+  the floor (bypass off, the denies, no API key) as
   `chats/<id>/settings.json`. Claude matches rules on the command's text,
   so a command with writing subcommands is allowed in exact forms only;
   `internal/cli`'s `TestDroverAllowsNoOxWrite` checks the rules against
-  ox's command tree. Drover raises and reads cards without a card (`raises`);
-  answering, editing, withdrawing or snoozing one always asks. `Meta.Main`
+  ox's command tree. `Meta.Main`
   marks the one chat the dock talks to; `Say` makes it on first use and
   sends a card's context with his message. `Continue` makes the one chat that continues a desktop
   thread (`Meta.Thread`, `Meta.Fork`): `--resume <thread session>
   --fork-session` on the first turn, `checkFork` refusing anything else,
-  then `--resume` of the fork; a fork gets the same Drover settings as any
-  chat. `HistoryLog` (`history.go`) reads a session's transcript under
+  then `--resume` of the fork. `HistoryLog` (`history.go`) reads a session's transcript under
   `~/.claude/projects` incrementally into turns: opening (his words, a
   brief, sub-thread reports, another session's message), folded steps, last
   words; harness noise is dropped. Tests drive `testdata/fakeclaude`, a
   shell fake that replays a scrubbed live turn, forks on `--fork-session`,
-  and calls the permit tool with curl.
+  calls the permit tool with curl, and takes a steer mid-turn; tools tests
+  call ox's tools over HTTP with the chat's token (`tools_test.go`).
 - `internal/crew` — crew runs: `Brief`, `Event`, `Report`; one adapter per
   CLI (claude, codex, gemini, opencode) mapping its stream onto the event
   kinds; `Policy` (codex only on his ChatGPT sign-in, `codex login status`
@@ -259,8 +302,8 @@ It sits here so threads that aren't about ox don't load it.
   fetched fresh (`freshBase`). `slowChecks` (every 3 minutes)
   follows PRs to merged or closed and yoke tasks to done (withdrawing the
   goal's cards; `task:<n>` cards too). `api.go` is the Go API pages and
-  Drover's tools (slice 2b) call: `NewGoal`, `ChangeBrief`, `StartRun`,
-  `Message`, `StopRun`, `StopGoal`, `Park`, `Unpark`, `StopEverything`,
+  Drover's tools call: `NewGoal`, `ChangeBrief`, `StartRun`,
+  `Message`, `DroverNote`, `StopRun`, `StopGoal`, `Park`, `Unpark`, `StopEverything`,
   `TurnOn` (his click only), `Fly`, `Autopilot`, `Answered`. Tests replay
   recorded streams through `crew/testdata/fakeagent` (sequence mode:
   `N.jsonl`, `N.edit`, `N.sleep`, `N.hold`) and a fake gh.
@@ -288,8 +331,9 @@ It sits here so threads that aren't about ox don't load it.
 ├── hooks/           # Claude Code hook scripts
 ├── goals/           # goals.json: every goal, its runs, and the off switch
 ├── runs/            # Crew runs: brief, events, report, worktree/ per run
-├── chats/           # Drover chats: meta.json, events.jsonl, mcp.json, settings.json per chat
-├── drover/          # settings.json: what Drover runs without a card (his to edit)
+├── chats/           # Drover chats: meta.json, events.jsonl, settings.json per chat
+├── drover-mcp/      # each chat's MCP config with its token, where no read rule of Drover's reaches
+├── drover/          # settings.json (his to edit), offered.json, acts.json: what Drover did, for Undo
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees
 ```

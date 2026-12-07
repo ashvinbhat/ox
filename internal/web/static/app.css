@@ -430,7 +430,9 @@ a:hover { color: #352c99; }
 .dock-say .send { width: 38px; height: 38px; border-radius: 12px; }
 .dock-stop { display: none; }
 .dock[data-state="working"] .dock-stop, .dock[data-state="permit"] .dock-stop { display: inline-flex; }
-.dock[data-state="working"] .send, .dock[data-state="permit"] .send { opacity: 0.4; }
+.dock[data-state="permit"] .send { opacity: 0.4; }
+.dock-after { display: none; }
+.dock[data-state="working"] .dock-after { display: inline-flex; }
 @media (max-width: 1180px) {
   .shell.with-dock { grid-template-columns: 250px minmax(0, 1fr); }
   .shell.with-dock > .dock { grid-column: 2; position: static; margin: 0 0 40px; max-height: none; }
@@ -520,3 +522,34 @@ a:hover { color: #352c99; }
   .step-when { grid-column: 2; }
   .stop-all { margin-left: 0; }
 }
+
+/* Drover's typed tools in a chat or the dock: ✓ lines with Undo, the cards
+   a tool raised, the plan pinned on top, and messages sent mid-turn. */
+.act { margin: 0; display: flex; gap: 10px; align-items: baseline; font-size: 14px; line-height: 21px; }
+.act .tick { color: #1f7a4d; font-weight: 700; flex: none; }
+.act-line { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.act .btn, .act-state { flex: none; }
+.act.undone .act-line { color: var(--ink2); text-decoration: line-through; }
+.act-state { font-size: 13px; color: var(--ink2); }
+.raised { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--soft); display: flex; flex-direction: column; gap: 8px; }
+.raised-head { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.raised-done { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 14px; }
+.raised-q { overflow-wrap: anywhere; }
+.planpin { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--card); display: flex; flex-direction: column; gap: 8px; }
+.planpin[hidden] { display: none; }
+.planpin-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.psteps, .csteps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.pstep, .csteps li { display: flex; gap: 10px; align-items: baseline; font-size: 14px; line-height: 21px; }
+.pmark { flex: none; width: 20px; text-align: center; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.pstep.done .pmark { color: #1f7a4d; font-weight: 700; }
+.pstep.skipped .ptext, .pstep.stopped .ptext { color: var(--ink2); }
+.pstep.working .ptext { font-weight: 600; }
+.ptext, .cstep-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.csteps { counter-reset: step; }
+.csteps li::before { counter-increment: step; content: counter(step); flex: none; width: 20px; text-align: center; color: var(--ink2); }
+.cdetail summary { list-style: none; cursor: pointer; font-size: 13px; color: var(--ink2); min-height: 32px; display: flex; gap: 8px; align-items: center; }
+.cdetail summary::-webkit-details-marker { display: none; }
+.cdetail[open] .chev { transform: rotate(90deg); }
+.cdetail pre { margin: 4px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--soft); font-family: var(--mono); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
+.steer-note { display: block; text-align: right; font-size: 12px; color: var(--ink2); }
+.steer-note.read { color: #1f7a4d; }

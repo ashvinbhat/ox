@@ -18,7 +18,7 @@
 <script src="/static/cards.js" defer></script>
 <script src="/static/chat.js" defer></script>
 </head>
-<body class="chat-page" data-chat="{{.ID}}" data-state="{{.State}}"{{with .Thread}} data-thread="{{$.ThreadID}}" data-busy="{{if .Busy}}1{{end}}" data-all="{{if .All}}1{{end}}"{{end}}>
+<body class="chat-page" data-chat="{{.ID}}" data-state="{{.State}}" data-steer="{{if .Steer}}1{{end}}"{{with .Thread}} data-thread="{{$.ThreadID}}" data-busy="{{if .Busy}}1{{end}}" data-all="{{if .All}}1{{end}}"{{end}}>
 <div class="shell">
 {{template "side" .Side}}
 <div class="scrim" data-rail="close" hidden></div>
@@ -42,10 +42,11 @@
 {{- end}}
 {{- with .Thread}}{{with .Pin}}
 <section class="pin" id="pin" data-id="{{.ID}}" aria-label="Waiting on you">
-<div class="pin-head"><span class="chip {{.Tone}}">{{.Kind}}</span><b class="pin-text">{{.Question}}</b></div>
+<div class="pin-head"><span class="chip {{.Tone}}">{{.Chip}}</span><b class="pin-text">{{.Question}}</b></div>
 {{template "cardfull" (cardIn . "today" false)}}
 </section>
 {{- end}}{{end}}
+{{template "planpin" .Plan}}
 <div id="thread" class="thread" aria-live="polite">
 {{- with .Thread}}
 {{- if .Earlier}}<a class="earlier" href="?all=1">Show {{.Earlier}} earlier</a>{{end}}
@@ -59,6 +60,10 @@
 <p class="hello when-empty">Ask Drover anything. It works in the ox checkout with your settings, memory and skills, and asks here before anything your settings don't allow.</p>
 {{- end}}
 <div class="closed when-closed"><span>This chat is closed.</span><button type="button" class="btn soft sm" data-action="reopen">Reopen</button><a class="btn soft sm" href="/">Back to Today</a></div>
+{{- if .Steer}}
+<p class="held" id="held"{{if not .Queued}} hidden{{end}}><span>Goes when Drover's done: <q id="held-text">{{.Queued}}</q></span><button type="button" class="btn soft sm" data-action="unqueue">Take it back</button></p>
+<p class="steer-hint when-busy">Write any time: Drover reads it before its next step.</p>
+{{- end}}
 {{- with .Thread}}
 <p class="held" id="held"{{if not .Queued}} hidden{{end}}><span>Your reply goes when it finishes: <q id="held-text">{{.Queued}}</q></span><button type="button" class="btn soft sm" data-action="unqueue">Take it back</button></p>
 <p class="busy-note">It's still working on its last message. You can write now; your reply goes when it finishes.</p>
@@ -69,6 +74,7 @@
 <textarea id="say-box" rows="1" placeholder="{{if .Thread}}Reply{{else}}Ask anything{{end}}">{{.Draft}}</textarea>
 <button type="button" class="stop when-busy" data-action="stop">Stop</button>
 <button type="submit" class="later">Reply when it stops</button>
+{{- if .Steer}}<button type="button" class="after when-busy" data-after="1" title="Send when Drover's done, not before its next step">After it's done</button>{{end}}
 <button type="submit" class="send" aria-label="Send"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 L9 4"/><path d="M4.5 8.5 L9 4 L13.5 8.5"/></svg></button>
 </form>
 <details class="rules">
@@ -91,7 +97,7 @@
 
 {{define "block" -}}
 {{if .You -}}
-<div class="msg you" id="{{.ID}}">{{with .You.Ask}}<span class="you-about">About: {{.}}</span>{{end}}<p class="bubble">{{.You.Text}}</p></div>
+<div class="msg you" id="{{.ID}}">{{with .You.Ask}}<span class="you-about">About: {{.}}</span>{{end}}<p class="bubble">{{.You.Text}}</p>{{if .You.Steer}}<span class="steer-note{{if .You.Read}} read{{end}}">{{if .You.Read}}Drover read this before its next step{{else}}Drover reads this before its next step{{end}}</span>{{end}}</div>
 {{- else -}}
 <div class="msg drover" id="{{.ID}}"><span class="avatar" aria-label="Drover">{{template "mark"}}</span><div class="turn">
 {{- range .Turn.Parts}}{{template "part" .}}{{end}}
@@ -102,6 +108,8 @@
 
 {{define "part" -}}
 {{if .Card}}{{template "card" .Card}}
+{{- else if .Act}}<p class="act{{if .Act.Undone}} undone{{end}}"><span class="tick" aria-hidden="true">✓</span><span class="act-line">{{.Act.Line}}</span>{{if .Act.Undone}}<span class="act-state">undone</span>{{else if .Act.ID}}<button type="button" class="btn soft sm" data-undo="{{.Act.ID}}">Undo</button>{{end}}</p>
+{{- else if .CardID}}{{with .Raised}}{{template "raised" .}}{{end}}
 {{- else if .Tools}}
 <details class="tools" data-key="{{(index .Tools.Calls 0).Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Tools.Summary}}{{with .Tools.Yours}} · <b class="yours">{{.}}</b>{{end}}</span>{{if .Tools.Running}}<span class="spin" aria-label="running"></span>{{end}}</summary>
 <ul class="calls">
@@ -133,6 +141,23 @@
 </section>
 {{- end}}
 
+
+{{define "raised" -}}
+{{- if .Done}}<p class="raised-done"><span class="chip {{.V.Tone}}">{{.V.Chip}}</span><span class="raised-q">{{.V.Question}}</span><span class="act-state">{{.Done}}</span></p>
+{{- else}}<section class="raised" aria-label="Waiting on you"><div class="raised-head"><span class="chip {{.V.Tone}}">{{.V.Chip}}</span><b>{{.V.Question}}</b></div>{{template "cardfull" (cardIn .V "drover" false)}}</section>
+{{- end}}
+{{- end}}
+
+{{define "planpin" -}}
+<section class="planpin" id="{{.ID}}" aria-label="The plan"{{if not .Steps}} hidden{{end}}>
+{{- if .Steps}}
+<div class="planpin-head"><span class="chip sky">Plan</span><b>{{.Title}}</b><span class="sub">{{if .Wait}}Waits on your Go. Nothing changes before it.{{else}}{{.Done}} of {{len .Steps}} done{{end}}</span></div>
+<ol class="psteps">
+{{- range .Steps}}<li class="pstep {{.Mark}}"><span class="pmark" aria-hidden="true">{{if eq .Mark "done"}}✓{{else if eq .Mark "working"}}<span class="spin"></span>{{else if eq .Mark "skipped"}}–{{else if eq .Mark "stopped"}}■{{else}}{{.N}}{{end}}</span><span class="ptext">{{.Text}}{{with .Note}}<span class="sub"> · {{.}}</span>{{end}}</span><span class="chip grey">{{.Tag}}</span>{{if eq .Mark "working"}}<span class="sr">working</span>{{else if .Mark}}<span class="sr">{{.Mark}}</span>{{end}}</li>{{end}}
+</ol>
+{{- end}}
+</section>
+{{- end}}
 
 {{define "hturn" -}}
 <div class="hturn" id="{{.ID}}">
