@@ -387,11 +387,11 @@ func TestTheStartBoxHandsNewWorkToDrover(t *testing.T) {
 		return main, you
 	}
 	meta, you := said(map[string]any{"text": "hello", "track": "onboarding", "start": true})
-	if meta.Track != "onboarding" || !strings.Contains(you.Context, "Today's Start box, on the Onboarding track") || !strings.Contains(you.Context, "Nothing runs before his Go") {
+	if meta.Track != "onboarding" || !strings.Contains(you.Context, "Today's Start box, on the Onboarding track (short name onboarding)") || !strings.Contains(you.Context, "Nothing runs before his Go") {
 		t.Errorf("from the Onboarding box: track %q, context %q", meta.Track, you.Context)
 	}
 	meta, you = said(map[string]any{"text": "hello", "track": "oncall"})
-	if meta.Track != "oncall" || !strings.Contains(you.Context, "He's looking at the On-call track") {
+	if meta.Track != "oncall" || !strings.Contains(you.Context, "He's looking at the On-call track (short name oncall)") {
 		t.Errorf("from the dock on On-call: track %q, context %q", meta.Track, you.Context)
 	}
 	meta, you = said(map[string]any{"text": "hello"})
