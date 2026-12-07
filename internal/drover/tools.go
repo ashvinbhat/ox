@@ -39,6 +39,9 @@ type Engine interface {
 	DroverNote(runID, text string) (string, error)
 	StopRun(runID string) error
 	StopEverything(by string) error
+	// MoveGoal files a goal and its open cards under another track and
+	// says which track it was under.
+	MoveGoal(goalID, track string) (string, error)
 }
 
 // Tasks is yoke, as Drover's tools need it.
@@ -80,12 +83,12 @@ const (
 
 // ToolNames are every typed tool. There's no tool that turns Stop
 // everything back off: that's his click only.
-var ToolNames = []string{toolPlan, toolStep, toolChange, toolMemory, toolSnooze, toolDrop, toolTask, toolDecision, toolCrew, toolSend, toolDelete, toolMerge, toolCall, toolAsk, toolMessage, toolStopRun, toolStopAll, toolLook}
+var ToolNames = []string{toolPlan, toolStep, toolChange, toolMemory, toolSnooze, toolDrop, toolTask, toolDecision, toolCrew, toolSend, toolDelete, toolMerge, toolCall, toolAsk, toolMessage, toolStopRun, toolStopAll, toolLook, toolHand, toolAskT, toolMove, toolNote}
 
 // beforeGo are the tools that work while a plan waits on his Go: reading,
 // asking him, the plan itself, and Stop everything. Everything else changes
 // something, stopping a run included, and nothing changes before Go.
-var beforeGo = []string{toolPlan, toolLook, toolAsk, toolCall, toolStopAll}
+var beforeGo = []string{toolPlan, toolLook, toolAsk, toolCall, toolStopAll, toolAskT}
 
 // ToolRules are the allow rules that let Drover call its tools without a
 // permission prompt: each tool raises its own card when it needs him.
@@ -144,6 +147,9 @@ func addTool[In any](m *Manager, srv *mcp.Server, name, desc string, fn toolFn[I
 		if meta.Plan.Waiting() && !slices.Contains(beforeGo, name) {
 			return toolErr("The plan waits on Ashvin's Go: nothing changes before Go. End your turn; his Go comes back as a message, or change the plan with " + toolPlan + "."), nil, nil
 		}
+		if err := allowedFor(meta, name); err != nil {
+			return toolErr(sentenceOf(err.Error())), nil, nil
+		}
 		text, err := fn(ctx, meta, in)
 		if err != nil {
 			return toolErr(sentenceOf(err.Error())), nil, nil
@@ -179,7 +185,7 @@ func (m *Manager) addTools(srv *mcp.Server) {
 	addTool(m, srv, toolDrop, "Drop one of Ashvin's asks (until it changes) or withdraw a card a thread or Drover raised, saying why. Not for the engine's cards: stop the run instead. It just happens, with Undo.", m.toolDrop)
 	addTool(m, srv, toolTask, "Add a yoke task (a finding, a follow-up). It just happens, with Undo.", m.toolTask)
 	addTool(m, srv, toolDecision, "Log a real decision in today's journal: what was decided, over what, and why. It just happens, with Undo.", m.toolDecision)
-	addTool(m, srv, toolCrew, "Start crew work: any change to a repo goes here as a brief. Raises a Start card with the repo, what done looks like and the brief; it comes back as a PR he reviews. Nothing runs before his Go, and he can change the brief first. With goal, adds a run to that goal instead.", m.toolCrew)
+	addTool(m, srv, toolCrew, "A track's chat only: start crew work on this track. Any change to a repo goes here as a brief. Raises a Start card with the repo, what done looks like and the brief; it comes back as a PR he reviews. Nothing runs before his Go, and he can change the brief first. With goal, adds a run to that goal instead.", m.toolCrew)
 	addTool(m, srv, toolSend, "Ask to send something as Ashvin (Slack, a PR comment, an email). Give where it goes, the exact text, and the exact call that sends it. Go lets exactly that call through once, and a gh comment the same send again within the hour if it has to retry; the text on the card is what goes out.", m.toolSend)
 	addTool(m, srv, toolDelete, "Ask to delete something that has no undo. Give what, the items, why, and the exact call that deletes them. Go lets exactly that call through once.", m.toolDelete)
 	addTool(m, srv, toolMerge, "Ask Ashvin to merge a PR. The card opens it on GitHub, where he merges; ox never merges.", m.toolMerge)
@@ -188,6 +194,10 @@ func (m *Manager) addTools(srv *mcp.Server) {
 	addTool(m, srv, toolMessage, "Send a note to one of the engine's runs (g3-2). The run reads it at its next turn as yours, not Ashvin's. A run waiting on his card waits for his answer there.", m.toolMessage)
 	addTool(m, srv, toolStopRun, "Stop one of the engine's runs for good. Nothing merges.", m.toolStopRun)
 	addTool(m, srv, toolStopAll, "Stop everything: every run pauses at its next step and nothing new starts. Only Ashvin's click on Today turns it back on.", m.toolStopAll)
+	addTool(m, srv, toolHand, "Drover only: hand his ask to a track's chat, which takes it on (plans, raises cards, starts crew work on his Go). Give the track and his ask in full. Waits for that chat's turn and says what it put up.", m.toolHand)
+	addTool(m, srv, toolAskT, "Drover only: ask a track's chat a question and get its answer. It answers from what it knows; it doesn't start anything for it.", m.toolAskTrack)
+	addTool(m, srv, toolMove, "Drover only: move a goal (g3) and its open cards to another track. It just happens, with Undo.", m.toolMoveGoal)
+	addTool(m, srv, toolNote, "A track's chat only: keep the track note, the whole note each time: goals, repos, people, decisions. Short; never a secret. It just happens, with Undo.", m.toolKeepNote)
 	addTool(m, srv, toolLook, "Read something long without filling the chat: now (ox now), asks, journal, cards, goal (goals and runs), pr, pr_checks, pr_diff, ci_log. Long output goes to a file; you get the last lines and the path to read or grep.", m.toolLook)
 }
 
@@ -264,7 +274,7 @@ func TagWords(tag string) string { return tagWords[tag] }
 
 type planIn struct {
 	Title   string       `json:"title,omitempty" jsonschema:"what the plan does, in a line"`
-	Track   string       `json:"track,omitempty" jsonschema:"the track's short name; left out, the track he wrote from"`
+	Track   string       `json:"track,omitempty" jsonschema:"in Drover's chat, the track's short name when the plan is one track's; a track's chat plans under its own"`
 	Steps   []planStepIn `json:"steps,omitempty" jsonschema:"the steps, in order (at most 12)"`
 	Minutes int          `json:"minutes,omitempty" jsonschema:"about how long it takes, in minutes"`
 	Cancel  bool         `json:"cancel,omitempty" jsonschema:"drop the plan that waits on Go"`
@@ -324,7 +334,7 @@ func (m *Manager) toolPlan(_ context.Context, chat Meta, in planIn) (string, err
 		pick += fmt.Sprintf(" · about %d minutes", in.Minutes)
 	}
 	c, err := cards.Add(home, cards.Card{
-		Kind: cards.Start, Label: PlanLabel, Source: cards.SourceDrover + chat.ID, Track: track,
+		Kind: cards.Start, Label: PlanLabel, Source: cards.SourceDrover + chat.ID, Track: track, Where: m.whereOf(chat),
 		Question: "Plan: " + title,
 		Pick:     pick,
 		Go:       "Drover works through the steps in order. Each change still comes as its own card, or a ✓ line with Undo.",
@@ -1058,7 +1068,11 @@ func (m *Manager) toolDecision(_ context.Context, chat Meta, in decisionIn) (str
 	}
 	home := m.Home()
 	now := m.cfg.Now()
-	e := journal.Entry{At: now, Kind: journal.Decision, Track: in.Track, Thread: "Drover", Fields: []journal.Field{{Key: "Decided", Value: decided}, {Key: "Over", Value: over}, {Key: "Why", Value: why}}}
+	track := in.Track
+	if track == "" {
+		track = chat.OnTrack()
+	}
+	e := journal.Entry{At: now, Kind: journal.Decision, Track: track, Thread: "Drover", Fields: []journal.Field{{Key: "Decided", Value: decided}, {Key: "Over", Value: over}, {Key: "Why", Value: why}}}
 	_, statErr := os.Stat(journal.Path(home, now))
 	path, err := journal.Append(home, e)
 	if err != nil {
@@ -1082,19 +1096,24 @@ type crewIn struct {
 	DoneWhen string   `json:"done_when" jsonschema:"how he'll know: the checks that pass"`
 	Brief    string   `json:"brief" jsonschema:"the brief the crew works from"`
 	Agent    string   `json:"agent,omitempty" jsonschema:"claude or codex; claude when left out"`
-	Track    string   `json:"track,omitempty" jsonschema:"the track's short name; left out, the track he wrote from"`
 	Steps    []string `json:"steps,omitempty" jsonschema:"the run's steps, in order"`
 	Goal     string   `json:"goal,omitempty" jsonschema:"add a run to this goal (g3) instead of starting a new one"`
 }
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 
-// trackFor is the track a plan or goal goes under: the one Drover names,
-// else the one he wrote from.
+// trackFor is the track a plan goes under: a track chat's own; in
+// Drover's chat, the one Drover names, if any.
 func trackFor(chat Meta, named string) (string, error) {
 	named = strings.TrimSpace(named)
+	if own := chat.OnTrack(); own != "" {
+		if named != "" && named != own {
+			return "", fmt.Errorf("this is the %s track's chat, so its plans go under %s. If the work belongs to another track, tell him so", own, own)
+		}
+		return own, nil
+	}
 	if named == "" {
-		return chat.Track, nil
+		return "", nil
 	}
 	if !trackLabel.MatchString(named) {
 		return "", fmt.Errorf("track %q isn't a track's short name", named)
@@ -1122,10 +1141,6 @@ func (m *Manager) toolCrew(_ context.Context, chat Meta, in crewIn) (string, err
 		m.log(chat.ID, Event{Kind: KindAct, Text: fmt.Sprintf("Added run %s to goal %s: %s. It waits on its Start card.", r.ID, in.Goal, title)})
 		return fmt.Sprintf("Run %s waits on its Start card. Nothing runs before his Go.", r.ID), nil
 	}
-	track, err := trackFor(chat, in.Track)
-	if err != nil {
-		return "", err
-	}
 	repo := strings.TrimSpace(in.Repo)
 	if repoName.MatchString(repo) {
 		repo = filepath.Join(m.Home(), "repos", repo)
@@ -1137,7 +1152,7 @@ func (m *Manager) toolCrew(_ context.Context, chat Meta, in crewIn) (string, err
 	if fi, err := os.Stat(filepath.Join(repo, ".git")); err != nil || fi == nil {
 		return "", fmt.Errorf("%s isn't a git checkout", tilde(repo))
 	}
-	g, err := e.NewGoal(goals.Goal{Track: track, Title: title, EndState: in.EndState, DoneWhen: in.DoneWhen, Brief: in.Brief, Repo: repo, Agent: in.Agent}, []goals.RunSpec{{Title: title, Steps: in.Steps}})
+	g, err := e.NewGoal(goals.Goal{Track: chat.OnTrack(), Title: title, EndState: in.EndState, DoneWhen: in.DoneWhen, Brief: in.Brief, Repo: repo, Agent: in.Agent}, []goals.RunSpec{{Title: title, Steps: in.Steps}})
 	if err != nil {
 		return "", err
 	}
@@ -1501,8 +1516,15 @@ func (m *Manager) toolAsk(_ context.Context, chat Meta, in askIn) (string, error
 }
 
 // raise puts a card up for this chat; his answer comes back as a message.
+// A track chat's card files under its track, from that chat.
 func (m *Manager) raise(chat Meta, c cards.Card) (string, error) {
 	c.Source = cards.SourceDrover + chat.ID
+	if chat.OnTrack() != "" {
+		c.Track = chat.OnTrack()
+		if c.Where == "" {
+			c.Where = m.whereOf(chat)
+		}
+	}
 	c, err := cards.Add(m.Home(), c, m.cfg.Now())
 	if err != nil {
 		return "", err
@@ -1724,6 +1746,14 @@ func (m *Manager) Undo(id string) (Act, error) {
 		err = undoLedger(home, a.Files)
 	case ActAllow:
 		err = forget(home, a.Allowed)
+	case ActTrackNote:
+		err = applyFiles(m.roots(), AreaNote, a.Files, false)
+	case ActMove:
+		if e := m.eng(); e == nil {
+			err = errors.New("goals don't run here")
+		} else {
+			_, err = e.MoveGoal(a.Goal, a.FromTrack)
+		}
 	}
 	if err != nil {
 		return a, err

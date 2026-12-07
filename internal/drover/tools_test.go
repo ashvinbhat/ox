@@ -27,6 +27,7 @@ type fakeEngine struct {
 	stopped []string
 	off     string
 	said    []string
+	moved   []string
 }
 
 func (e *fakeEngine) NewGoal(g goals.Goal, runs []goals.RunSpec) (goals.Goal, error) {
@@ -43,6 +44,17 @@ func (e *fakeEngine) DroverNote(runID, text string) (string, error) {
 	return "It reads it when its turn ends.", nil
 }
 func (e *fakeEngine) StopRun(runID string) error { e.stopped = append(e.stopped, runID); return nil }
+func (e *fakeEngine) MoveGoal(goalID, track string) (string, error) {
+	for i := range e.goals {
+		if e.goals[i].ID == goalID {
+			from := e.goals[i].Track
+			e.goals[i].Track = track
+			e.moved = append(e.moved, goalID+"→"+track)
+			return from, nil
+		}
+	}
+	return "", fmt.Errorf("there's no goal %s", goalID)
+}
 func (e *fakeEngine) StopEverything(by string) error {
 	e.off = by
 	return nil
@@ -840,72 +852,104 @@ func TestMemorySaveCanAskFirst(t *testing.T) {
 }
 
 // Crew work becomes a goal whose Start card waits on his Go.
-func TestCrewStartsAGoal(t *testing.T) {
-	tr := newToolRig(t)
-	repo := t.TempDir()
-	if _, isErr := tr.call(toolCrew, map[string]any{"title": "x", "repo": repo, "end_state": "a", "done_when": "b", "brief": "c"}); !isErr {
-		t.Error("a folder with no git took crew work")
-	}
-	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text, isErr := tr.call(toolCrew, map[string]any{"title": "Fix the hook", "repo": repo, "end_state": "the hook runs", "done_when": "go test passes", "brief": "Fix it."})
-	if isErr || len(tr.eng.goals) != 1 || tr.eng.goals[0].Repo != repo || !strings.Contains(text, "Nothing runs before his Go") {
-		t.Fatalf("crew = %q, goals %+v", text, tr.eng.goals)
-	}
-}
-
-// The track he wrote from reaches what his words start: the plan's card
-// and a goal, unless Drover names another track. From no track, nothing
-// is filed for him.
+// His words from a track's page reach that track's chat, so the plan's
+// card and a goal they start go under the track; from Today with no
+// track they reach Drover, whose plan goes under a track only when it
+// names one, and which starts no goal.
 func TestTheTrackHeWroteFromReachesThePlanAndTheGoal(t *testing.T) {
-	tr := newToolRig(t)
+	tr := newToolRig(t, withTracks)
 	repo := t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	crew := map[string]any{"title": "Fix the hook", "repo": repo, "end_state": "the hook runs", "done_when": "go test passes", "brief": "Fix it."}
-	from := func(track string) string {
+	from := func(track string) Meta {
 		t.Helper()
 		meta, err := tr.m.SayIn(track, "hello", "", HowNow)
 		if err != nil {
 			t.Fatal(err)
 		}
-		tr.waitState(meta.ID, StateYours)
-		if got, _ := tr.store.Get(meta.ID); got.Track != track {
-			t.Fatalf("the chat's track = %q, want %q", got.Track, track)
+		tr.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindEnd })
+		return tr.waitState(meta.ID, StateYours)
+	}
+	plan := func(chat string, track string) (cards.Card, string, bool) {
+		t.Helper()
+		args := map[string]any{"title": "Tidy memory", "steps": []map[string]any{{"text": "Read the audit", "kind": "reads"}}}
+		if track != "" {
+			args["track"] = track
 		}
-		return tr.store.TokenPath(meta.ID)
+		text, isErr := tr.callIn(chat, toolPlan, args)
+		if isErr {
+			return cards.Card{}, text, true
+		}
+		meta, _ := tr.store.Get(chat)
+		c, err := cards.Get(tr.home(), meta.Plan.Card)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, isErr := tr.callIn(chat, toolPlan, map[string]any{"cancel": true}); isErr {
+			t.Fatal(text)
+		}
+		return c, text, false
 	}
 
-	token := from("onboarding")
-	if text, isErr := callAs(t, token, toolPlan, map[string]any{"title": "Tidy memory", "steps": []map[string]any{{"text": "Read the audit", "kind": "reads"}}}); isErr {
+	ob := from("onboarding")
+	if ob.Main || ob.OnTrack() != "onboarding" {
+		t.Fatalf("his words on Onboarding reached %+v", ob)
+	}
+	if c, text, isErr := plan(ob.ID, ""); isErr || c.Track != "onboarding" || c.Where != "the Onboarding chat" {
+		t.Errorf("the track chat's plan card = %+v (%s)", c, text)
+	}
+	if _, text, isErr := plan(ob.ID, "bugs"); !isErr {
+		t.Errorf("the Onboarding chat planned under Bugs: %s", text)
+	}
+	if text, isErr := tr.callIn(ob.ID, toolCrew, crew); isErr {
 		t.Fatal(text)
 	}
-	main, _ := tr.m.Main()
-	if c, err := cards.Get(tr.home(), main.Plan.Card); err != nil || c.Track != "onboarding" {
-		t.Errorf("the plan's card is on %q (%v), want onboarding", c.Track, err)
+
+	main := from("")
+	if !main.Main || main.OnTrack() != "" {
+		t.Fatalf("his words on Today reached %+v", main)
 	}
-	if text, isErr := callAs(t, token, toolPlan, map[string]any{"cancel": true}); isErr {
-		t.Fatal(text)
+	if c, text, isErr := plan(main.ID, "bugs"); isErr || c.Track != "bugs" || c.Where != "" {
+		t.Errorf("Drover's plan naming Bugs = %+v (%s)", c, text)
 	}
-	if text, isErr := callAs(t, token, toolCrew, crew); isErr {
-		t.Fatal(text)
+	if c, text, isErr := plan(main.ID, ""); isErr || c.Track != "" {
+		t.Errorf("Drover's plan naming no track = %+v (%s)", c, text)
 	}
-	crew["track"] = "oncall"
-	if text, isErr := callAs(t, token, toolCrew, crew); isErr {
-		t.Fatal(text)
-	}
-	delete(crew, "track")
-	if text, isErr := callAs(t, from(""), toolCrew, crew); isErr {
-		t.Fatal(text)
+	if _, isErr := tr.callIn(main.ID, toolCrew, crew); !isErr {
+		t.Error("Drover started work")
 	}
 	var got []string
 	for _, g := range tr.eng.goals {
 		got = append(got, g.Track)
 	}
-	if want := []string{"onboarding", "oncall", ""}; !slices.Equal(got, want) {
+	if want := []string{"onboarding"}; !slices.Equal(got, want) {
 		t.Errorf("goals' tracks = %q, want %q", got, want)
+	}
+}
+
+// A Main chat an earlier ox kept a track on is still Drover's own, not
+// that track's chat.
+func TestMainChatIsNeverATrackChat(t *testing.T) {
+	tr := newToolRig(t, withTracks)
+	main, err := tr.m.Say("hello", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.waitState(main.ID, StateYours)
+	if _, err := tr.store.Update(main.ID, time.Now(), func(c *Meta) { c.Track = "onboarding" }); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := tr.store.ForTrack("onboarding"); ok {
+		t.Fatalf("Drover's chat counts as Onboarding's: %+v", got)
+	}
+	if text, isErr := tr.callIn(main.ID, toolHand, map[string]any{"track": "bugs", "text": "hello, fix the login"}); isErr {
+		t.Errorf("Drover with an old track couldn't hand over: %s", text)
+	}
+	ob, err := tr.m.TrackChat("onboarding")
+	if err != nil || ob.ID == main.ID || ob.Main {
+		t.Errorf("Onboarding's chat = %+v, %v", ob, err)
 	}
 }
 

@@ -337,6 +337,27 @@ func WithdrawGoal(oxHome, goal, why string, now time.Time) ([]string, error) {
 	return ids, err
 }
 
+// Retrack moves every open card on a goal key to another track, and
+// returns the ids it moved.
+func Retrack(oxHome, goal, track string, now time.Time) ([]string, error) {
+	var ids []string
+	if goal == "" {
+		return nil, nil
+	}
+	err := change(oxHome, now, func(f *file) error {
+		ids = nil
+		for i := range f.Cards {
+			c := &f.Cards[i]
+			if c.State == Open && c.Goal == goal && c.Track != track {
+				c.Track, c.Updated = track, now.UTC()
+				ids = append(ids, c.ID)
+			}
+		}
+		return nil
+	})
+	return ids, err
+}
+
 // Delivered marks an answer as passed on to whoever asked.
 func Delivered(oxHome, id string, now time.Time) error {
 	_, err := update(oxHome, id, now, func(c *Card) error {

@@ -29,7 +29,8 @@ const (
 )
 
 type lookIn struct {
-	What   string `json:"what" jsonschema:"now, asks, journal, cards, goal, pr, pr_checks, pr_diff or ci_log"`
+	What   string `json:"what" jsonschema:"now, asks, journal, cards, goal, tracks, note, pr, pr_checks, pr_diff or ci_log"`
+	Track  string `json:"track,omitempty" jsonschema:"for note: the track's label or name"`
 	Repo   string `json:"repo,omitempty" jsonschema:"for pr, pr_checks, pr_diff and ci_log: owner/name"`
 	Number int    `json:"number,omitempty" jsonschema:"the PR's number"`
 	RunID  int64  `json:"run_id,omitempty" jsonschema:"for ci_log: the Actions run's id"`
@@ -112,6 +113,30 @@ var goalShape = regexp.MustCompile(`^g[0-9]{1,9}$`)
 func validGoal(id string) bool { return goalShape.MatchString(id) }
 
 func (m *Manager) toolLook(ctx context.Context, chat Meta, in lookIn) (string, error) {
+	switch in.What {
+	case "tracks":
+		return m.spill(chat.ID, in.What, m.trackLines())
+	case "note":
+		label := chat.OnTrack()
+		if strings.TrimSpace(in.Track) != "" {
+			tr, err := m.findTrack(in.Track)
+			if err != nil {
+				return "", err
+			}
+			label = tr.Label
+		}
+		if label == "" {
+			return "", errors.New("name the track whose note to read")
+		}
+		if chat.OnTrack() != "" && label != chat.OnTrack() {
+			return "", errors.New("a track's chat reads its own note; Drover reads every track's")
+		}
+		note, at := ReadNote(m.Home(), label)
+		if strings.TrimSpace(note) == "" {
+			return "The " + label + " track has no note yet.", nil
+		}
+		return m.spill(chat.ID, in.What, "The "+label+" track's note, kept "+at.Format("2 Jan 15:04")+":\n\n"+note)
+	}
 	bin, args, err := m.lookArgs(in)
 	if err != nil {
 		return "", err

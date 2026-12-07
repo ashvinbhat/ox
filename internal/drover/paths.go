@@ -28,6 +28,7 @@ const (
 	AreaMemory   Area = "memory"
 	AreaSkill    Area = "skill"
 	AreaSettings Area = "settings"
+	AreaNote     Area = "note" // a track's note: ~/.ox/tracks/<label>/note.md
 )
 
 // Roots are the folders the areas live in.
@@ -114,8 +115,15 @@ func (r Roots) resolve(area Area, p string) (string, error) {
 		if !found {
 			return "", fmt.Errorf("%s isn't one of the settings ox changes: ~/.ox/drover/settings.json, ~/.ox/tracks.yaml, ~/.ox/stops.md", p)
 		}
+	case AreaNote:
+		root = filepath.Join(r.OxHome, "tracks")
+		rel, ok := under(root, p)
+		parts := strings.Split(rel, string(filepath.Separator))
+		if !ok || len(parts) != 2 || !trackChatLabel.MatchString(parts[0]) || parts[1] != "note.md" {
+			return "", fmt.Errorf("%s isn't a track note: ~/.ox/tracks/<track>/note.md", p)
+		}
 	default:
-		return "", fmt.Errorf("area %q isn't memory, skill or settings", area)
+		return "", fmt.Errorf("area %q isn't memory, skill, settings or note", area)
 	}
 	if err := noLinks(root, p); err != nil {
 		return "", err
@@ -191,6 +199,31 @@ func secretName(base string) bool {
 	return false
 }
 
+// secretShapes are what a secret looks like inside text: a key or token
+// by its known prefix, a private key, a password or token assigned a
+// value. A track note never holds one.
+var secretShapes = []*regexp.Regexp{
+	regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})`),
+	regexp.MustCompile(`\bsk-(ant-|proj-)?[A-Za-z0-9_-]{20,}`),
+	regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{10,}`),
+	regexp.MustCompile(`\b(AKIA|ASIA)[A-Z0-9]{16}\b`),
+	regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{30,}`),
+	regexp.MustCompile(`\bntn_[A-Za-z0-9]{20,}|\bsecret_[A-Za-z0-9]{30,}`),
+	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
+	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
+	regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*\S{6,}`),
+}
+
+// noSecrets refuses text that holds what looks like a secret.
+func noSecrets(text string) error {
+	for _, re := range secretShapes {
+		if re.MatchString(text) {
+			return errors.New("that looks like a secret (a key, token or password): a track note never holds one. Say where it lives instead, like \"in secrets.env\"")
+		}
+	}
+	return nil
+}
+
 // skillRuns are SKILL.md frontmatter keys that let a skill run tools or
 // commands without asking: a card never writes them.
 var skillRuns = []string{"allowed-tools", "hooks"}
@@ -229,6 +262,9 @@ func checkContent(area Area, path, content string) error {
 	}
 	if area == AreaSkill && strings.EqualFold(filepath.Base(path), "SKILL.md") {
 		return checkSkillFront(content)
+	}
+	if area == AreaNote {
+		return noSecrets(content)
 	}
 	if area != AreaSettings {
 		return nil

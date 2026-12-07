@@ -76,10 +76,6 @@ type Meta struct {
 	// Main marks the one Drover chat docked beside Today: every track's,
 	// and where cards Drover raises and the answers to them go.
 	Main bool `json:"main,omitempty"`
-	// Track is the track he was on when he last wrote to the docked chat
-	// ("" for none): Drover's plan card and a goal it starts go under it
-	// unless Drover names another.
-	Track string `json:"track,omitempty"`
 	// Run is the engine's run he flies in this chat (g3-2): the chat works
 	// in the run's worktree, on its Claude session when it has one. Brief
 	// goes with his first message to a chat that starts fresh.
@@ -90,7 +86,24 @@ type Meta struct {
 	Plan *Plan `json:"plan,omitempty"`
 	// Undid is what he undid since Drover's last message: its next
 	// message says so, so Drover doesn't take it as still done.
-	Undid   []string  `json:"undid,omitempty"`
+	Undid []string `json:"undid,omitempty"`
+	// Track is the label of the track whose chat this is: one per track,
+	// made on the first message on the track's page. A track chat is
+	// Drover-class, working for that track only. On the Main chat it's
+	// what an earlier ox kept there, and means nothing: read OnTrack.
+	Track string `json:"track,omitempty"`
+	// Fresh is when the chat's Claude session last started fresh (the
+	// morning, or New chat); zero means when the chat was made. Seed goes
+	// with the first message of a fresh session: the last words before it.
+	Fresh time.Time `json:"fresh,omitzero"`
+	Seed  string    `json:"seed,omitempty"`
+	// Report is a track chat's line for Drover, set when a turn ends:
+	// what ox reads in its goals and cards, then its last words.
+	Report   string    `json:"report,omitempty"`
+	ReportAt time.Time `json:"reportAt,omitzero"`
+	// Handed are messages Drover handed over or asked here whose turn
+	// hasn't ended: what this chat puts up goes back to Drover's chat.
+	Handed  []Handoff `json:"handed,omitempty"`
 	Created time.Time `json:"created"`
 	Updated time.Time `json:"updated"`
 	Closed  time.Time `json:"closed,omitzero"`
@@ -115,7 +128,23 @@ const (
 	KindPlan    Kind = "plan"    // a plan's card (ID)
 	KindRead    Kind = "read"    // Drover read the message he sent mid-turn (ID: its seq)
 	KindLooked  Kind = "looked"  // ox proved a call (Text: its tool_use id) only reads: it ran with no card
+	KindFresh   Kind = "fresh"   // the chat started fresh: Text says when, Context links the chat before
+	KindHand    Kind = "hand"    // Drover handed his ask to a track's chat (ID), or asked it (Tool "ask")
+	KindHeard   Kind = "heard"   // what that track's chat (ID) put up, or its answer (Context)
 )
+
+// FromDrover marks a message in a track's chat that Drover handed over or
+// asked: Drover's words, never his.
+const FromDrover = "drover"
+
+// Handoff is a message Drover sent a track's chat, waiting on that chat's
+// turn to end.
+type Handoff struct {
+	ID     string `json:"id"`
+	Seq    int    `json:"seq"`    // the message in this chat
+	Drover string `json:"drover"` // the Drover chat it came from
+	Ask    bool   `json:"ask,omitempty"`
+}
 
 // Fixes an error can offer, beyond Try again.
 const (
@@ -151,6 +180,10 @@ type Event struct {
 	Fix      string          `json:"fix,omitempty"`
 	Steer    bool            `json:"steer,omitempty"` // you: sent while Drover worked, read before its next step
 	Learn    []string        `json:"learn,omitempty"` // a card: what its Always allow would remember
+	// From marks a message as Drover's (FromDrover), handed over or asked
+	// in a track's chat; Track is the track a hand or heard line names.
+	From  string `json:"from,omitempty"`
+	Track string `json:"track,omitempty"`
 }
 
 // Store keeps chats under Dir (~/.ox/chats).
@@ -196,6 +229,29 @@ func (s *Store) ForThread(thread string) (Meta, bool) {
 		}
 	}
 	return Meta{}, false
+}
+
+// ForTrack is a track's chat, if it has one yet.
+func (s *Store) ForTrack(label string) (Meta, bool) {
+	if label == "" {
+		return Meta{}, false
+	}
+	chats, _ := s.List()
+	for _, c := range chats {
+		if c.OnTrack() == label {
+			return c, true
+		}
+	}
+	return Meta{}, false
+}
+
+// OnTrack is the track whose chat this is; "" for Drover's own chat and
+// every other.
+func (m Meta) OnTrack() string {
+	if m.Main {
+		return ""
+	}
+	return m.Track
 }
 
 // Get reads a chat's record.

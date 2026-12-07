@@ -937,3 +937,23 @@ func TestDroversNoteIsNeverHisAnswer(t *testing.T) {
 		}
 	}
 }
+
+// Moving a goal moves its open cards with it, and says where it was.
+func TestMoveGoalTakesItsCards(t *testing.T) {
+	r := newRig(t, nil)
+	g := r.goal()
+	from, err := r.eng.MoveGoal(g.ID, "bugs")
+	if err != nil || from != "ox" {
+		t.Fatalf("move = %q, %v", from, err)
+	}
+	f, _ := goals.Load(r.home)
+	if f.Goal(g.ID).Track != "bugs" || r.card(g.Card).Track != "bugs" {
+		t.Errorf("goal on %s, card on %s", f.Goal(g.ID).Track, r.card(g.Card).Track)
+	}
+	if _, err := r.eng.MoveGoal(g.ID, "bugs"); err == nil {
+		t.Error("moved to the track it's on")
+	}
+	if _, err := r.eng.MoveGoal("g99", "bugs"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no goal = %v", err)
+	}
+}

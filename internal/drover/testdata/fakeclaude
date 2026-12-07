@@ -1,6 +1,7 @@
 #!/bin/sh
 # A fake `claude -p --input-format stream-json` for Drover's tests. It
-# records how it was started in $FAKE_OUT (args-<pid>, env-<pid>, pwd), then
+# records how it was started in $FAKE_OUT (args-<pid>, env-<pid>, pwd) and
+# each message it read (in-<pid>), then
 # answers each line on stdin by the message's text:
 #   hello    replays $FAKE_HELLO (a scrubbed live turn), @SESSION@ standing
 #            for the session it was given
@@ -56,6 +57,7 @@ while IFS= read -r line; do
   case "$line" in
     *'"control_request"'*) continue ;;
   esac
+  printf '%s\n' "$line" >> "$out/in-$$"
   init
   case "$line" in
     *hello*)
