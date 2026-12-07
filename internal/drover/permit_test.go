@@ -351,6 +351,14 @@ func TestDroverSendGoCoversTheSameSend(t *testing.T) {
 	if !run(cmd) {
 		t.Error("a retry within the hour didn't go")
 	}
+	evs, _ := tr.store.Events(tr.chat)
+	shown := false
+	for _, ev := range evs {
+		shown = shown || (ev.Kind == KindAct && ev.Text == "Ran again under your Go this hour: gh pr comment 7 --repo a/b --body LGTM")
+	}
+	if !shown {
+		t.Error("the retry's line doesn't show the send as he'd read it")
+	}
 	if run("gh pr comment 7 --repo a/b --body 'LGTM, merging'") {
 		t.Error("Go covered another body")
 	}

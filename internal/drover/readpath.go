@@ -27,40 +27,56 @@ type readOpts struct {
 // case-insensitively: the Mac's disk doesn't care about case.
 var secretRes = struct {
 	sync.Mutex
-	home string
-	res  []*regexp.Regexp
+	key string
+	res []*regexp.Regexp
 }{}
 
-func secretRegexps(home string) []*regexp.Regexp {
+// secretRegexps compiles the denies for a home and ox's home: a ~/.ox rule
+// covers ox's home wherever OX_HOME puts it, and each path also as its
+// symlinks resolve.
+func secretRegexps(home, oxHome string) []*regexp.Regexp {
 	secretRes.Lock()
 	defer secretRes.Unlock()
-	if secretRes.home == home && secretRes.res != nil {
+	key := home + "\x00" + oxHome
+	if secretRes.key == key && secretRes.res != nil {
 		return secretRes.res
 	}
-	var out []*regexp.Regexp
-	homes := []string{filepath.Clean(home)}
-	if real := followLinks(home); real != homes[0] {
-		homes = append(homes, real)
+	both := func(p string) []string {
+		out := []string{filepath.Clean(p)}
+		if real := followLinks(p); real != out[0] {
+			out = append(out, real)
+		}
+		return out
 	}
-	for _, h := range homes {
-		for _, r := range secrets {
-			p, ok := strings.CutPrefix(r, "Read(")
-			if !ok {
-				continue
+	var oxes []string
+	if oxHome != "" && filepath.Clean(oxHome) != filepath.Join(home, ".ox") {
+		oxes = both(oxHome)
+	}
+	var out []*regexp.Regexp
+	add := func(p string) {
+		out = append(out, regexp.MustCompile("(?i)^"+ruleRegexp(p)+"$"))
+	}
+	for _, r := range secrets {
+		p, ok := strings.CutPrefix(r, "Read(")
+		if !ok {
+			continue
+		}
+		p = strings.TrimSuffix(p, ")")
+		switch {
+		case strings.HasPrefix(p, "~/"):
+			for _, h := range both(home) {
+				add(h + p[1:])
 			}
-			p = strings.TrimSuffix(p, ")")
-			switch {
-			case strings.HasPrefix(p, "~/"):
-				p = h + p[1:]
-			case strings.HasPrefix(p, "//"):
-				p = p[1:]
-			default:
-				continue
+			if rest, ok := strings.CutPrefix(p, "~/.ox/"); ok {
+				for _, o := range oxes {
+					add(o + "/" + rest)
+				}
 			}
-			out = append(out, regexp.MustCompile("(?i)^"+ruleRegexp(p)+"$"))
+		case strings.HasPrefix(p, "//"):
+			add(p[1:])
 		}
 	}
-	secretRes.home, secretRes.res = home, out
+	secretRes.key, secretRes.res = key, out
 	return out
 }
 
@@ -91,8 +107,8 @@ func ruleRegexp(p string) string {
 }
 
 // isSecret says a path matches a secret deny.
-func isSecret(home, p string) bool {
-	for _, re := range secretRegexps(home) {
+func (pol shellPolicy) isSecret(p string) bool {
+	for _, re := range secretRegexps(pol.Home, pol.OxHome) {
 		if re.MatchString(p) {
 			return true
 		}
@@ -165,7 +181,7 @@ func (a *analysis) inRoots(p string) bool {
 func (a *analysis) checkPath(p string, o readOpts) {
 	p = filepath.Clean(p)
 	real := followLinks(p)
-	if isSecret(a.p.Home, p) || isSecret(a.p.Home, real) {
+	if a.p.isSecret(p) || a.p.isSecret(real) {
 		a.refuse("it reads %s, which is on the secret deny list", tilde(p))
 		return
 	}
@@ -187,7 +203,7 @@ func (a *analysis) checkGlob(p string, o readOpts) {
 	cut := strings.IndexAny(p, "*?[]^#~")
 	base := filepath.Dir(p[:cut+1])
 	real := followLinks(base)
-	if isSecret(a.p.Home, base) || isSecret(a.p.Home, real) {
+	if a.p.isSecret(base) || a.p.isSecret(real) {
 		a.refuse("it reads %s, which is on the secret deny list", tilde(base))
 		return
 	}
@@ -236,14 +252,14 @@ func (a *analysis) walk(root string, o readOpts, match *regexp.Regexp, depth int
 				return filepath.SkipDir
 			}
 			if match == nil {
-				if isSecret(a.p.Home, q) {
+				if a.p.isSecret(q) {
 					a.refuse("it reads %s, which is on the secret deny list", tilde(q))
 					return errStop
 				}
 				return nil
 			}
 			if match.MatchString(q) {
-				if isSecret(a.p.Home, q) {
+				if a.p.isSecret(q) {
 					a.refuse("it reads %s, which is on the secret deny list", tilde(q))
 					return errStop
 				}
@@ -268,7 +284,7 @@ func (a *analysis) walk(root string, o readOpts, match *regexp.Regexp, depth int
 			if err != nil {
 				return nil
 			}
-			if isSecret(a.p.Home, target) || isSecret(a.p.Home, q) {
+			if a.p.isSecret(target) || a.p.isSecret(q) {
 				a.refuse("it reads %s, which is on the secret deny list", tilde(q))
 				return errStop
 			}
@@ -278,7 +294,7 @@ func (a *analysis) walk(root string, o readOpts, match *regexp.Regexp, depth int
 			}
 			return nil
 		}
-		if isSecret(a.p.Home, q) {
+		if a.p.isSecret(q) {
 			a.refuse("it reads %s, which is on the secret deny list", tilde(q))
 			return errStop
 		}

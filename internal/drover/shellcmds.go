@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // The commands ox knows, and what each one may do. A command not here asks.
@@ -511,7 +513,7 @@ func (a *analysis) git(args []val, e *env) {
 			return
 		}
 		for _, c := range cwds {
-			if isSecret(a.p.Home, filepath.Join(c, path)) {
+			if a.p.isSecret(filepath.Join(c, path)) {
 				a.refuse("git %s reads %s, which is on the secret deny list", sub, path)
 				return
 			}
@@ -729,6 +731,16 @@ func (a *analysis) book(verb string, args []val, e *env) {
 			return
 		}
 	}
+	if verb == "ox review record" {
+		// ox reads the round from --file: each is checked as any read.
+		for i, w := range args {
+			if f, ok := strings.CutPrefix(w.s, "--file="); ok {
+				a.readPaths([]val{{s: f, known: true}}, e, readOpts{})
+			} else if w.s == "--file" && i+1 < len(args) {
+				a.readPaths([]val{args[i+1]}, e, readOpts{})
+			}
+		}
+	}
 	dir := ""
 	if len(e.cwds) == 1 {
 		dir = e.cwds[0]
@@ -773,7 +785,14 @@ func (a *analysis) send(name string, args []val, e *env, fileFlags []string) {
 		}
 		key = append(key, w)
 	}
-	a.sends = append(a.sends, sendCall{Words: append([]string{name}, words...), Key: strings.Join(key, "\x00"), Line: name + " " + strings.Join(words, " ")})
+	line := []string{name}
+	for _, w := range words {
+		if q, err := syntax.Quote(w, syntax.LangBash); err == nil && q != w {
+			w = q
+		}
+		line = append(line, w)
+	}
+	a.sends = append(a.sends, sendCall{Words: append([]string{name}, words...), Key: strings.Join(key, "\x00"), Line: strings.Join(line, " ")})
 }
 
 func knownWords(args []val) ([]string, bool) {

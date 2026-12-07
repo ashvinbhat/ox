@@ -1160,3 +1160,8 @@
   file: internal/drover/books.go
   from: "if !same(now, o.After) {"
   to: "if _ = now; false {"
+
+- why: a ~/.ox secret deny covers ox's home wherever OX_HOME puts it
+  file: internal/drover/readpath.go
+  from: "add(o + \"/\" + rest)"
+  to: "_ = o + rest"

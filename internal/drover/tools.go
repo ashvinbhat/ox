@@ -180,7 +180,7 @@ func (m *Manager) addTools(srv *mcp.Server) {
 	addTool(m, srv, toolTask, "Add a yoke task (a finding, a follow-up). It just happens, with Undo.", m.toolTask)
 	addTool(m, srv, toolDecision, "Log a real decision in today's journal: what was decided, over what, and why. It just happens, with Undo.", m.toolDecision)
 	addTool(m, srv, toolCrew, "Start crew work: any change to a repo goes here as a brief. Raises a Start card with the repo, what done looks like and the brief; it comes back as a PR he reviews. Nothing runs before his Go, and he can change the brief first. With goal, adds a run to that goal instead.", m.toolCrew)
-	addTool(m, srv, toolSend, "Ask to send something as Ashvin (Slack, a PR comment, an email). Give where it goes, the exact text, and the exact call that sends it. Go lets exactly that call through once; the text on the card is what goes out.", m.toolSend)
+	addTool(m, srv, toolSend, "Ask to send something as Ashvin (Slack, a PR comment, an email). Give where it goes, the exact text, and the exact call that sends it. Go lets exactly that call through once, and a gh comment the same send again within the hour if it has to retry; the text on the card is what goes out.", m.toolSend)
 	addTool(m, srv, toolDelete, "Ask to delete something that has no undo. Give what, the items, why, and the exact call that deletes them. Go lets exactly that call through once.", m.toolDelete)
 	addTool(m, srv, toolMerge, "Ask Ashvin to merge a PR. The card opens it on GitHub, where he merges; ox never merges.", m.toolMerge)
 	addTool(m, srv, toolCall, "Ask Ashvin to choose: a decision that changes direction. Give the options, your pick and why, what Go does and how to undo it.", m.toolCall)
@@ -1417,7 +1417,11 @@ func (m *Manager) askStop(chat Meta, kind ActKind, line string, call *ExactCall,
 	}
 	_, _ = updateAct(home, a.ID, now, func(a *Act) error { a.Card = c.ID; return nil })
 	m.log(chat.ID, Event{Kind: KindCard, ID: c.ID, Text: string(c.Kind)})
-	return fmt.Sprintf("Card %s asks him. On Go, ox lets exactly that call through once, with the text on the card; his answer comes back as his next message. Make the call then, unchanged. End your turn now.", c.ID), nil
+	again := ""
+	if kind == ActSend && call != nil && call.Tool == "Bash" {
+		again = " (and the same send again within the hour, if it has to retry)"
+	}
+	return fmt.Sprintf("Card %s asks him. On Go, ox lets exactly that call through once%s, with the text on the card; his answer comes back as his next message. Make the call then, unchanged. End your turn now.", c.ID, again), nil
 }
 
 type mergeIn struct {
@@ -1637,7 +1641,11 @@ func (m *Manager) Answered(c cards.Card) string {
 				a.State = ActGo
 				return nil
 			})
-			return reply + "\n\nox lets exactly this call through once, within the hour, and nothing else:\n\n" + callDetail(a.Call)
+			again := ""
+			if a.Kind == ActSend && a.Call != nil && a.Call.Tool == "Bash" {
+				again = " (a retry of the same send, too)"
+			}
+			return reply + "\n\nox lets exactly this call through once, within the hour" + again + ", and nothing else:\n\n" + callDetail(a.Call)
 		}
 		if a.State == ActPending {
 			_, _ = updateAct(home, a.ID, now, func(a *Act) error { a.State = ActDeclined; return nil })
