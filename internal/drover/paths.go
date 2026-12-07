@@ -212,10 +212,20 @@ var secretShapes = []*regexp.Regexp{
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
 	regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*\S{6,}`),
+	regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key)\s+is\s+\S{6,}`),
+	regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@`),
+	regexp.MustCompile(`(?i)hooks\.slack\.com/(services|workflows|triggers)/[A-Za-z0-9/_-]{10,}`),
+	regexp.MustCompile(`\bxapp-[A-Za-z0-9-]{10,}`),
+	regexp.MustCompile(`\bGOCSPX-[A-Za-z0-9_-]{10,}`),
 }
+
+// unseen are characters that show as nothing: stripped before the
+// shapes match, so a key split by them is still a key.
+var unseen = strings.NewReplacer("\u200b", "", "\u200c", "", "\u200d", "", "\u2060", "", "\ufeff", "", "\u00ad", "")
 
 // noSecrets refuses text that holds what looks like a secret.
 func noSecrets(text string) error {
+	text = unseen.Replace(text)
 	for _, re := range secretShapes {
 		if re.MatchString(text) {
 			return errors.New("that looks like a secret (a key, token or password): a track note never holds one. Say where it lives instead, like \"in secrets.env\"")
@@ -264,6 +274,9 @@ func checkContent(area Area, path, content string) error {
 		return checkSkillFront(content)
 	}
 	if area == AreaNote {
+		if noteTag.MatchString(content) {
+			return errors.New("a track note can't hold a <track-note> tag")
+		}
 		return noSecrets(content)
 	}
 	if area != AreaSettings {

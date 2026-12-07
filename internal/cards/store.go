@@ -338,7 +338,9 @@ func WithdrawGoal(oxHome, goal, why string, now time.Time) ([]string, error) {
 }
 
 // Retrack moves every open card on a goal key to another track, and
-// returns the ids it moved.
+// returns the ids it moved. A moved card waits for his answer whatever
+// the new track's level: Drover moved it, not him, so a move never lets
+// ox answer what he would have been asked.
 func Retrack(oxHome, goal, track string, now time.Time) ([]string, error) {
 	var ids []string
 	if goal == "" {
@@ -349,7 +351,10 @@ func Retrack(oxHome, goal, track string, now time.Time) ([]string, error) {
 		for i := range f.Cards {
 			c := &f.Cards[i]
 			if c.State == Open && c.Goal == goal && c.Track != track {
-				c.Track, c.Updated = track, now.UTC()
+				c.Track, c.Updated, c.GoesAt = track, now.UTC(), time.Time{}
+				if c.Stopped.IsZero() {
+					c.Stopped = now.UTC() // moved: it waits for him
+				}
 				ids = append(ids, c.ID)
 			}
 		}

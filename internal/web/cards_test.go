@@ -247,6 +247,18 @@ func TestAnAnswerGoesToTheDroverChatThatAsked(t *testing.T) {
 	}
 }
 
+// His answer to a track chat's card says it went to that chat.
+func TestAnAnswerNamesTheTrackChatThatAsked(t *testing.T) {
+	c := cards.Card{Kind: cards.Call, Source: cards.SourceDrover + "chat-a", Track: "onboarding", Where: "the Onboarding chat"}
+	if got := sentTo(c); got != "It went to the Onboarding chat." {
+		t.Errorf("a track chat's card: %q", got)
+	}
+	c.Track = ""
+	if got := sentTo(c); got != "It went to the Drover chat that asked." {
+		t.Errorf("Drover's card: %q", got)
+	}
+}
+
 func lastYou(t *testing.T, c *chatServer, id string) string {
 	t.Helper()
 	return lastYouEvent(t, c, id).Text

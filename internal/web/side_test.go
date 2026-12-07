@@ -579,6 +579,14 @@ func trackChats(t *testing.T, c *chatServer) (ob, oc, past string) {
 		t.Fatal(err)
 	}
 	on := say("oncall")
+	asked, err := cards.Add(c.s.OxHome, cards.Card{Kind: cards.Call, Track: "oncall", Where: "the On-call chat", Source: cards.SourceDrover + on.ID, Question: "Page the backend owner?", Options: []string{"Page them", "Wait"}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.m.Store().Append(on.ID, drover.Event{Time: now, Kind: drover.KindAct, ID: "a9", Text: "Kept the track note: who's on call"},
+		drover.Event{Time: now, Kind: drover.KindCard, ID: asked.ID}); err != nil {
+		t.Fatal(err)
+	}
 	if res := c.post("/chats/"+on.ID+"/fresh", nil); res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
 		t.Fatalf("New chat = %d", res.StatusCode)
 	}

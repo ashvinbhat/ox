@@ -92,7 +92,9 @@
     });
     events.addEventListener('state', (e) => {
       const d = JSON.parse(e.data);
+      const was = busy();
       dock.dataset.state = d.state;
+      if (was && !busy()) document.dispatchEvent(new CustomEvent('ox:dock'));
       showHeld(d.queued || '');
     });
     events.addEventListener('plan', (e) => {

@@ -465,6 +465,9 @@ func (s *Server) pastPage(w http.ResponseWriter, r *http.Request) {
 	}
 	evs, _ := s.Chats.Store().PastEvents(id, stamp)
 	blocks := drover.Blocks(evs, drover.StateYours)
+	s.fillRaised(blocks)
+	// A past session only reads: its ✓ lines lose Undo and the cards it
+	// raised show as lines. What still waits is on Today and in the chat.
 	for i := range blocks {
 		if blocks[i].Turn == nil {
 			continue
@@ -475,11 +478,19 @@ func (s *Server) pastPage(w http.ResponseWriter, r *http.Request) {
 				continue // its process ended: nothing waits on that call now
 			}
 			part.Latest = false
+			if part.Act != nil && !part.Act.Undone {
+				act := *part.Act
+				act.ID = ""
+				part.Act = &act
+			}
+			if rc, ok := part.Raised.(raisedCard); ok && rc.Done == "" {
+				rc.Done = "open on Today"
+				part.Raised = rc
+			}
 			keep = append(keep, part)
 		}
 		blocks[i].Turn.Parts = keep
 	}
-	s.fillRaised(blocks)
 	names := trackNames(s.cached(s.Now()).in.Tracks)
 	d := pastData{Token: s.csrf(), Title: pastTitle(p, names), Why: pastWhy(p), Back: "/chats/" + id, Blocks: blocks, Side: s.side("/archive")}
 	var buf bytes.Buffer

@@ -546,3 +546,31 @@ func TestTellsYouAfterStartsAndUndoStops(t *testing.T) {
 		t.Error("undid twice")
 	}
 }
+
+// A card Drover moved to a track that goes ahead or tells him after still
+// waits for his answer: a move never lets ox answer what he'd be asked.
+// A card raised there goes, as the track's level says.
+func TestAMovedCardWaitsForHim(t *testing.T) {
+	r := newDayRig(t, ist7("10:00"))
+	moved := r.add(cards.Card{Track: "reviews", Goal: goals.Key("g3"), Question: "Start the login fix?"})
+	ahead := r.add(cards.Card{Track: "reviews", Goal: goals.Key("g4"), Question: "Start the signup fix?"})
+	r.at(ist7("10:00"))
+	if _, err := cards.Retrack(r.home, goals.Key("g3"), "delight", r.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cards.Retrack(r.home, goals.Key("g4"), "bugs", r.clock.now()); err != nil {
+		t.Fatal(err)
+	}
+	plain := r.add(cards.Card{Track: "delight", Question: "Re-run the flaky spec?"})
+	for _, at := range []string{"10:01", "10:20", "11:00"} {
+		r.at(ist7(at))
+	}
+	for _, c := range []cards.Card{moved, ahead} {
+		if got := r.card(c.ID); got.State != cards.Open || !got.GoesAt.IsZero() || got.Stopped.IsZero() {
+			t.Errorf("moved card %q on %s: %s, goes at %v; want open, waiting for him", got.Question, got.Track, got.State, got.GoesAt)
+		}
+	}
+	if got := r.card(plain.ID); !got.ByOx() {
+		t.Errorf("the card raised on the tells-you-after track = %+v", got)
+	}
+}

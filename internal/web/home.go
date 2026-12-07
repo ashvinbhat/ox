@@ -362,9 +362,7 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 	}
 	if chat, ok := strings.CutPrefix(c.Source, cards.SourceDrover); ok {
 		v.Open = orDefault(v.Open, "/chats/"+chat)
-		if c.Track != "" && strings.HasSuffix(c.Where, " chat") {
-			v.FromChat = c.Where // a track's chat raised it
-		}
+		v.FromChat = fromChat(c)
 		if c.Label == drover.PlanLabel {
 			v.PlanChat = chat
 		}

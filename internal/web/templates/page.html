@@ -232,7 +232,6 @@
 <div class="dock-head">{{template "mark"}}{{if .Track}}<b>{{.TrackName}}</b><span class="chip grey">this track's chat</span>{{else}}<b>Drover</b><span class="chip grey">across every track</span>{{end}}<span class="dock-head-actions">{{if .Chat}}<a class="dock-full" id="dock-full" href="/chats/{{.Chat}}">Full chat</a>{{end}}<button type="button" class="btn soft sm" id="dock-new"{{if not .Fresh}} hidden{{end}} title="Start a new session from what carries over. This one goes to Archive.">New chat</button></span></div>
 {{- if .Track}}
 <p class="sub dock-sub">Tells Drover a line after each turn. Starts fresh each morning from its note.</p>
-<details class="dock-keeps"><summary><span class="eyebrow">WHAT THIS CHAT KEEPS</span><span class="sub">{{if .Note}}Track note · {{.NoteWhen}}{{else}}No track note yet{{end}}</span></summary>{{if .Note}}<div class="md dock-note">{{md .Note}}</div>{{else}}<p class="sub">It writes the note as it learns the track: goals, repos, people, decisions.</p>{{end}}</details>
 {{- end}}
 <div id="dock-cards">{{template "dockcards" .}}</div>
 {{template "planpin" .Plan}}
@@ -252,6 +251,9 @@
 {{- end}}
 
 {{define "dockcards" -}}
+{{- if .Track}}
+<details class="dock-keeps"><summary><span class="eyebrow">WHAT THIS CHAT KEEPS</span><span class="sub">{{if .Note}}Track note · {{.NoteWhen}}{{else}}No track note yet{{end}}</span></summary>{{if .Note}}<div class="md dock-note">{{md .Note}}</div>{{else}}<p class="sub">It writes the note as it learns the track: goals, repos, people, decisions.</p>{{end}}</details>
+{{- end}}
 {{- with .Cards}}
 <section class="dock-cards" aria-labelledby="dock-cards-h">
 <h2 class="eyebrow" id="dock-cards-h">WAITING ON YOU</h2>

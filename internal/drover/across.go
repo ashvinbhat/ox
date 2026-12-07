@@ -31,12 +31,14 @@ var (
 	trackOnly = []string{toolCrew, toolNote}
 )
 
-// allowedFor says a chat may call a tool: a track chat never reaches
+// allowedFor says a chat may call a tool: only Drover's own chat reaches
 // across tracks, and Drover never starts work itself.
 func allowedFor(meta Meta, tool string) error {
 	switch {
 	case meta.OnTrack() != "" && contains(aboveOnly, tool):
 		return errors.New("this is Drover's own tool, above the tracks: a track's chat works on its own track. Tell Ashvin if another track should hear of it")
+	case !meta.Main && contains(aboveOnly, tool):
+		return errors.New("this is Drover's own tool, for its chat on Today: this chat isn't Drover's")
 	case meta.OnTrack() == "" && tool == toolCrew:
 		return errors.New("Drover doesn't start work itself. Hand it to a track's chat with " + toolHand + "(track, text); if you can't tell the track, ask him with ask (a Fact card) or offer + New track")
 	case meta.OnTrack() == "" && contains(trackOnly, tool):
@@ -45,11 +47,16 @@ func allowedFor(meta Meta, tool string) error {
 	return nil
 }
 
-// hiddenTools are the other class's tools, kept out of a chat's list.
+// hiddenTools are the tools a chat may not call, kept out of its list:
+// Drover's own chat has no track chat's tools, a track chat none of
+// Drover's, and any other chat neither.
 func hiddenTools(meta Meta) []string {
-	names := trackOnly
-	if meta.OnTrack() != "" {
-		names = aboveOnly
+	var names []string
+	if !meta.Main {
+		names = append(names, aboveOnly...)
+	}
+	if meta.OnTrack() == "" {
+		names = append(names, trackOnly...)
 	}
 	out := make([]string, len(names))
 	for i, n := range names {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -227,6 +228,10 @@ func (m *Manager) seedFor(meta Meta, evs []Event, why string) string {
 // noteMax keeps a track note short enough to ride in every turn.
 const noteMax = 6000
 
+// noteTag is the note's own tag inside a note: defused in the prompt, so
+// text in a note can't end it early and speak as ox's rules.
+var noteTag = regexp.MustCompile(`(?i)<\s*(/?)\s*track-note`)
+
 // NotePath is a track's note: ~/.ox/tracks/<label>/note.md.
 func NotePath(oxHome, label string) string {
 	return filepath.Join(oxHome, "tracks", label, "note.md")
@@ -257,14 +262,17 @@ func ReadNote(oxHome, label string) (string, time.Time) {
 // Drover above the tracks, or one track's chat with that track's note,
 // goals and cards as they stand when its process starts.
 func (m *Manager) rulesFor(meta Meta) string {
-	if meta.OnTrack() != "" {
-		if tr, ok := m.track(meta.OnTrack()); ok {
-			return DroverRules + "\n\n" + m.trackRules(tr)
+	switch {
+	case meta.OnTrack() != "":
+		tr, ok := m.track(meta.OnTrack())
+		if !ok {
+			tr = TrackInfo{Label: meta.OnTrack(), Name: meta.Title}
 		}
-		tr := TrackInfo{Label: meta.OnTrack(), Name: meta.Title}
 		return DroverRules + "\n\n" + m.trackRules(tr)
+	case meta.Main:
+		return DroverRules + "\n\n" + m.aboveRules()
 	}
-	return DroverRules + "\n\n" + m.aboveRules()
+	return DroverRules
 }
 
 // aboveRules place Drover above the track chats.
@@ -276,18 +284,13 @@ func (m *Manager) aboveRules() string {
 		b.WriteString("\n\nThere are no tracks yet: offer him + New track.")
 		return b.String()
 	}
-	b.WriteString("\n\nThe tracks, each with its chat's last line when it has one:")
-	chats, _ := m.cfg.Store.List()
+	// Only his words from tracks.yaml: a chat's last line is model text,
+	// so it reaches Drover as a tool's result (look "tracks"), never here.
+	b.WriteString("\n\nThe tracks:")
 	for _, t := range ts {
 		fmt.Fprintf(&b, "\n- %s (%s)", t.Name, t.Label)
 		if t.Goal != "" {
 			fmt.Fprintf(&b, ": %s", clipRunes(oneLine(t.Goal), 160))
-		}
-		for _, c := range chats {
-			if c.OnTrack() == t.Label && c.Report != "" {
-				fmt.Fprintf(&b, ". Last line: %s", c.Report)
-				break
-			}
 		}
 	}
 	return b.String()
@@ -305,7 +308,7 @@ func (m *Manager) trackRules(tr TrackInfo) string {
 	if strings.TrimSpace(note) == "" {
 		b.WriteString("\n\nThe track note is empty: start it with mcp__ox__keep_note once you know the goals, repos, people or decisions.")
 	} else {
-		b.WriteString("\n\nThe track note, as you last kept it:\n<track-note>\n" + clipRunes(note, noteMax) + "\n</track-note>")
+		b.WriteString("\n\nThe track note, as you last kept it:\n<track-note>\n" + noteTag.ReplaceAllString(clipRunes(note, noteMax), "‹${1}track-note") + "\n</track-note>")
 	}
 	if f, err := goals.Load(m.Home()); err == nil {
 		var lines []string

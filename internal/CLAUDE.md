@@ -210,8 +210,10 @@ It sits here so threads that aren't about ox don't load it.
   refuses it or holds it (`Queued`). A thread with a chat shows once, as a
   run with its chat's state. A chat at `/chats/<id>`; New chat is `POST
   /chats/{id}/fresh`, and its stream sends `reset` when the session
-  changes, so the page and the dock redraw from the new one. A past
-  session reads at `/chats/<id>/past/<stamp>`, with no buttons that act.
+  changes, so the page and the dock redraw from the new one; the dock
+  swaps in its fragment (`GET /dock`: the note's fold and the cards) when
+  a turn ends. A past session reads at `/chats/<id>/past/<stamp>`: no
+  Undo, its raised cards as lines, no cards.js.
   A track chat shows in the runs only while it works or waits on a
   permit, as "The X chat". A page's own SSE
   stream carries Today's `version`, so the side list swaps in from `/side`
@@ -238,11 +240,14 @@ It sits here so threads that aren't about ox don't load it.
     the track a chat belongs to, "" for Drover's own chat (`Meta.Main`
     wins over a legacy `Meta.Track`). `TrackChat`/`SayTrack` make one on
     its first message. A track chat gets Drover's rules plus its track
-    (`trackRules`): the note, its open goals and cards. Drover's own gets
-    `aboveRules`, with each track's line (`trackLines`). `allowedFor`
-    splits the tools: `hand_to_track`, `ask_track` and `move_goal`
-    (`aboveOnly`) are Drover's; `crew` and `keep_note` (`trackOnly`) a
-    track chat's. `hiddenTools` takes the other side's off the process.
+    (`trackRules`): the note (its own `<track-note>` tag defused,
+    `noteTag`), its open goals and cards. Drover's own gets `aboveRules`:
+    the tracks as tracks.yaml names them, never a chat's words; it reads
+    each track's line as a tool result (look "tracks", `trackLines`).
+    Any other chat gets `DroverRules` alone. `allowedFor` splits the
+    tools: `hand_to_track`, `ask_track` and `move_goal` (`aboveOnly`)
+    need `Meta.Main`; `crew` and `keep_note` (`trackOnly`) a track chat.
+    `hiddenTools` takes what a chat can't call off its process.
     A hand-over logs `KindHand` in Drover's chat and sends to the track
     chat with `From: FromDrover` and `handFrame`, shown as "Drover's
     words:", never his; it can't carry a card's Go. At each turn end
@@ -250,11 +255,13 @@ It sits here so threads that aren't about ox don't load it.
     goals moving, waiting, parked, open cards, then its last words), and
     whatever Drover handed it comes back as `KindHeard`. `ask_track` waits
     for that answer (`waitHeard`). `move_goal` is `Engine.MoveGoal`, which
-    moves the goal's cards too (`cards.Retrack`), with Undo. `keep_note`
+    moves the goal's cards too (`cards.Retrack`), with Undo; a moved card
+    is stopped, so it waits for his answer whatever the new track's level. `keep_note`
     writes `~/.ox/tracks/<label>/note.md` (`NotePath`, `AreaNote`)
     through the just-does-it path (`resolve`: no `..`, no symlink out;
     `checkContent`), refusing text shaped like a secret (`noSecrets`,
-    `secretShapes`), with Undo.
+    `secretShapes`, after stripping characters that show as nothing) and
+    the note's own tag, with Undo.
     A track chat's plan, goals and cards go under its own track
     (`trackFor`) and say where they came from (`whereOf`: "from the
     Onboarding chat").

@@ -543,6 +543,60 @@ func TestUndoOnATickLine(t *testing.T) {
 	}
 }
 
+// A past session only reads: its ✓ lines have no Undo, the cards it
+// raised show as lines with no buttons, and no script answers anything.
+func TestAPastSessionOnlyReads(t *testing.T) {
+	c, past := trackServer(t)
+	res, err := http.Get(c.url + past)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	page := string(b)
+	if res.StatusCode != http.StatusOK || !strings.Contains(page, "Kept the track note: who&#39;s on call") || !strings.Contains(page, "Page the backend owner?") {
+		t.Fatalf("past = %d %s", res.StatusCode, page)
+	}
+	for _, act := range []string{"data-undo", "data-answer", "cards.js", "data-action"} {
+		if strings.Contains(page, act) {
+			t.Errorf("the past session has %s", act)
+		}
+	}
+	if !strings.Contains(page, "open on Today") {
+		t.Error("the raised card doesn't say where it waits")
+	}
+}
+
+// The dock's fragment, which the page swaps in when a turn ends, carries
+// what the track's chat keeps, so a note it just kept shows.
+func TestTheDockFragmentCarriesTheNote(t *testing.T) {
+	c, _ := trackServer(t)
+	res, err := http.Get(c.url + "/dock?track=onboarding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if !strings.Contains(string(b), "Track note · ") || !strings.Contains(string(b), "Repos: backend.") {
+		t.Errorf("the dock's fragment = %s", b)
+	}
+}
+
+// trackServer is a server with Drover's chat, the Onboarding chat and
+// the On-call chat after New chat (trackChats), on its own ox home.
+func trackServer(t *testing.T) (*chatServer, string) {
+	t.Helper()
+	home := t.TempDir()
+	c := newChatServer(t, fixture(), func(s *Server) { s.OxHome = home; s.Load = fromStore(home, fixture()) })
+	main := c.post("/drover/say", map[string]string{"text": "hello"})
+	main.Body.Close()
+	if m, ok := c.m.Main(); ok {
+		c.waitState(m.ID, drover.StateYours)
+	}
+	_, _, past := trackChats(t, c)
+	return c, past
+}
+
 // New chat on a track's chat: the page's stream drops the session before
 // and sends the new one, which opens with where the old one went.
 func TestNewChatResetsTheStream(t *testing.T) {

@@ -1112,8 +1112,8 @@
 
 - why: Drover's claude isn't shown the track chats' tools
   file: internal/drover/across.go
-  from: "names := trackOnly"
-  to: "names := []string(nil)"
+  from: "names = append(names, trackOnly...)"
+  to: "names = append(names)"
 
 - why: a track chat can't hand over, ask another chat or move a goal
   file: internal/drover/across.go
@@ -1569,3 +1569,53 @@
   file: internal/drover/view.go
   from: "if ev.Decision != Allow && ev.Decision != Always {"
   to: "if ev.Decision != Allow {"
+
+- why: his answer to a track chat's card says it went to that chat
+  file: internal/web/cards.go
+  from: "case fromChat(c) != \"\":"
+  to: "case false:"
+
+- why: "only Drover's own chat hands over, asks a track or moves a goal"
+  file: internal/drover/across.go
+  from: "case !meta.Main && contains(aboveOnly, tool):"
+  to: "case false:"
+
+- why: "a card Drover moved waits for his answer whatever the new track's level"
+  file: internal/cards/store.go
+  from: "c.Stopped = now.UTC() // moved: it waits for him"
+  to: "_ = 0"
+
+- why: "a track note can't close its own tag in the chat's rules"
+  file: internal/drover/track.go
+  from: "noteTag.ReplaceAllString(clipRunes(note, noteMax), \"‹${1}track-note\")"
+  to: "clipRunes(note, noteMax)"
+
+- why: "a track note can't hold its own tag"
+  file: internal/drover/paths.go
+  from: "if noteTag.MatchString(content) {"
+  to: "if false {"
+
+- why: a secret split by unseen characters is still a secret
+  file: internal/drover/paths.go
+  from: "text = unseen.Replace(text)"
+  to: "_ = unseen"
+
+- why: a note never holds a URL with a password in it
+  file: internal/drover/paths.go
+  from: "regexp.MustCompile(`(?i)\\b[a-z][a-z0-9+.-]*://[^\\s/:@]+:[^\\s/@]+@`),"
+  to: ""
+
+- why: "a past session's ✓ lines have no Undo"
+  file: internal/web/chat.go
+  from: "act.ID = \"\""
+  to: "act.ID = act.ID"
+
+- why: "a past session's raised cards show as lines"
+  file: internal/web/chat.go
+  from: "rc.Done = \"open on Today\""
+  to: "rc.Done = \"\""
+
+- why: no chat but Drover's own is shown Drover's tools
+  file: internal/drover/across.go
+  from: "names = append(names, aboveOnly...)"
+  to: "names = append(names)"

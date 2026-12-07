@@ -128,11 +128,22 @@ func cardErr(w http.ResponseWriter, err error) {
 	}
 }
 
+// fromChat is the track's chat that raised a card, "the Onboarding chat",
+// or "" when no track's chat did.
+func fromChat(c cards.Card) string {
+	if c.Track == "" || !strings.HasPrefix(c.Source, cards.SourceDrover) || !strings.HasSuffix(c.Where, " chat") {
+		return ""
+	}
+	return c.Where
+}
+
 // sentTo says where an answer went.
 func sentTo(c cards.Card) string {
 	switch {
 	case c.Thread != "":
 		return "It went to the thread."
+	case fromChat(c) != "":
+		return "It went to " + fromChat(c) + "."
 	case strings.HasPrefix(c.Source, cards.SourceDrover):
 		return "It went to the Drover chat that asked."
 	case strings.HasPrefix(c.Source, cards.SourceAsk) && c.Kind == cards.Start:

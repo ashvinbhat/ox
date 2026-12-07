@@ -18,19 +18,24 @@ mission harness is frozen.
   answer goes back to it. It's made on your first message there.
 - The track note, `~/.ox/tracks/<track>/note.md`: the goals, repos, people
   and decisions the track's chat keeps, written by its `keep_note` tool
-  with Undo. It refuses anything shaped like a secret.
+  with Undo. It refuses anything shaped like a secret (keys, tokens,
+  passwords, a URL with a password, a Slack webhook) and its own tag. The
+  dock's fold updates when the chat's turn ends.
 - Starting fresh: Drover's chat and each track's open a new Claude session
   with your first message after the start of your hours, seeded with the
   note, open goals and cards, and the last few messages. New chat does it
-  any time. The session before is in Archive, read-only, with a link from
-  the line the new one opens with.
+  any time. The session before is in Archive, read-only (no Undo, its
+  cards as lines), with a link from the line the new one opens with.
 - Drover above the tracks, docked on all of Today: it hands an ask to a
   track's chat (`hand_to_track`, "→ Handed to the Bugs chat" then what
   that chat put up), asks one a question (`ask_track`, the answer folded
   under "Asked the Onboarding chat"), moves a goal and its cards to another
-  track (`move_goal`, with Undo) and reads every track's line (`look`
-  "tracks"). It no longer starts crew work itself. A message it hands over
-  is marked as Drover's words, never yours, and can't carry a card's Go.
+  track (`move_goal`, with Undo; a moved card waits for your answer
+  whatever the new track's level) and reads every track's line (`look`
+  "tracks", never in its own rules). It no longer starts crew work itself.
+  Only Drover's own chat has these tools. A message it hands over is
+  marked as Drover's words, never yours, and can't carry a card's Go.
+  Your answer to a track chat's card says it went to that chat.
 - Each track's chat keeps a one-line report for Drover when a turn ends:
   its goals and cards as ox counts them, and the first sentence of its last
   words. A working track chat puts a working dot on its track.
