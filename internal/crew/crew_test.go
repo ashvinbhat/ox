@@ -180,6 +180,9 @@ func TestClaudeRunLeavesEventsReportAndACommit(t *testing.T) {
 	if strings.Contains(env, "ANTHROPIC_API_KEY") || strings.Contains(env, "CLAUDECODE") {
 		t.Errorf("claude's environment carries an Anthropic key or a desktop variable:\n%s", env)
 	}
+	if !strings.Contains(env, RunEnv+"="+e.ID+"\n") {
+		t.Errorf("claude's environment doesn't name its run (%s=%s):\n%s", RunEnv, e.ID, env)
+	}
 }
 
 // A crew Claude builds Go from the run's own cache: the sandbox may write

@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+// RunEnv names the crew run an agent works in. Every agent process gets it,
+// so the commands it runs, the hooks of a crew Claude among them, know they
+// run with no secret: `ox work refresh` skips the ticket sync there.
+const RunEnv = "OX_CREW_RUN"
+
 // childEnv is the environment an agent runs with: ox's own, minus the names
 // in secrets.env other than keys (prod credentials and tokens never reach a
 // crew member), plus keys from secrets.env when ox's environment lacks them,

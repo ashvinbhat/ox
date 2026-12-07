@@ -58,7 +58,11 @@ It sits here so threads that aren't about ox don't load it.
   holding a `pr:<repo>-<n>` key per PR no other task holds, under the
   ticket a PR names, started while a PR is
   open, done once its PRs merged (every 10 minutes; log in
-  `~/.ox/logs/work.log`)
+  `~/.ox/logs/work.log`). A session with no Notion token (`noNotionToken`:
+  `OX_DROVER_CHAT`, `OX_CREW_RUN`, or secrets.env naming `NOTION_TOKEN`
+  and the env lacking it) skips the sync with no attempt or failure
+  recorded, logged once a day (`jobs/tickets.skipped`); the work half still
+  runs. `--dry-run` runs `yoke sync --dry-run` and prints the work commands
 - `ox backup run [--dry-run]`, `ox backup status|setup`, `ox backup restore
   --latest|--at <time> --to <dir> [--replace]` — hourly snapshots of yoke.db,
   memory.db, learnings.db, `backup.databases`, the journal, tracks.yaml and
@@ -266,7 +270,8 @@ It sits here so threads that aren't about ox don't load it.
   session on); `Execute` checks policy, cuts the worktree, runs the agent, and
   commits its changes (hooks off) once it reports done. `childEnv` strips
   every `ANTHROPIC_*`/`CLAUDE*` variable and every `secrets.env` name but
-  the agent's own key; claude gets only the shell and file tools, builds
+  the agent's own key, and every agent process gets `OX_CREW_RUN=<id>`
+  (`RunEnv`); claude gets only the shell and file tools, builds
   Go from `<run>/cache` and reaches only proxy.golang.org and
   sum.golang.org. Tests
   replay recorded streams (Claude's are scrubbed live captures) through
