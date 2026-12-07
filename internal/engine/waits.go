@@ -92,7 +92,7 @@ func (e *Engine) slowChecks(f *goals.File, now time.Time) bool {
 	ch := false
 	for i := range f.Goals {
 		g := &f.Goals[i]
-		if g.State == goals.Done || g.State == goals.Stopped {
+		if g.State.Ended() {
 			continue
 		}
 		if e.cfg.Publish != nil {

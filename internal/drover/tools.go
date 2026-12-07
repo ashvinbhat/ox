@@ -1555,6 +1555,12 @@ func (m *Manager) Answered(c cards.Card) string {
 	// Only his click carries a card out. He never runs ox commands, so an
 	// answer from the command line came from a thread or a script.
 	if !byHim(c) {
+		// ox goes with Drover's pick on its own only on a plain call,
+		// never on a stop, a change or a plan (cards.AlwaysAsks): Drover
+		// hears it as his.
+		if _, acted := ActForCard(home, c.ID); c.ByOx() && !acted && cards.AlwaysAsks(c) == "" {
+			return reply
+		}
 		if a, ok := ActForCard(home, c.ID); ok && a.State == ActPending {
 			_, _ = updateAct(home, a.ID, now, func(a *Act) error {
 				a.State, a.Err = ActDeclined, "answered from the command line, not by his click"

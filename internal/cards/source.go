@@ -152,8 +152,8 @@ func (f *file) sync(src Sources, now time.Time) bool {
 	}
 	for i := range f.Cards {
 		c := &f.Cards[i]
-		if c.State != Open {
-			continue
+		if c.State != Open || !c.Kept.IsZero() {
+			continue // he kept it open when ox closed it: ox leaves it
 		}
 		why := ""
 		switch {

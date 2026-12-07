@@ -897,3 +897,100 @@
   file: internal/drover/settings.go
   from: "out = append(out, \"Agent(\"+a+\")\", \"Task(\"+a+\")\")"
   to: "_ = a"
+
+# Levels and the day (slice 3)
+
+- why: a Send always asks, at every level, so ox never sends as him on its own
+  file: internal/cards/levels.go
+  from: "return \"it sends as you\""
+  to: "return \"\""
+
+- why: the store refuses ox answering a card that always asks, whatever asked for it
+  file: internal/cards/levels.go
+  from: "if AlwaysAsks(*c) != \"\" {"
+  to: "if false {"
+
+- why: anything on prod always asks, at every level
+  file: internal/cards/levels.go
+  from: "case prodWords.MatchString(text):"
+  to: "case false:"
+
+- why: spending money always asks, at every level
+  file: internal/cards/levels.go
+  from: "case moneyWords.MatchString(text):"
+  to: "case false:"
+
+- why: only ox answers on its own; an answer from a page or the CLI can't claim to be ox's
+  file: internal/cards/store.go
+  from: "if Auto(where) {"
+  to: "if false {"
+
+- why: Goes ahead goes only once its 15 minutes are up
+  file: internal/cards/levels.go
+  from: "if where == InAhead && (!c.Stopped.IsZero() || c.GoesAt.IsZero() || now.Before(c.GoesAt)) {"
+  to: "if where == InAhead && (!c.Stopped.IsZero() || c.GoesAt.IsZero()) {"
+
+- why: Stop on a countdown cancels it for good
+  file: internal/cards/levels.go
+  from: "c.GoesAt, c.Stopped = time.Time{}, now.UTC()"
+  to: "c.GoesAt = time.Time{}"
+
+- why: a Goes-ahead card counts down 15 minutes before it goes
+  file: internal/engine/day.go
+  from: "if _, err := cards.GoAhead(e.cfg.Home, c.ID, now.Add(levels.Ahead), now); err == nil {"
+  to: "if _, err := cards.GoAhead(e.cfg.Home, c.ID, now, now); err == nil {"
+
+- why: what ox answered on its own shows in the evening note, with Undo
+  file: internal/levels/day.go
+  from: "case c.ByOx() && in(c.AnsweredAt):"
+  to: "case false:"
+
+- why: Undo of ox's own answer puts the card back for his answer
+  file: internal/web/levels.go
+  from: "c, err = cards.Reopen(s.OxHome, id, fmt.Sprintf(\"You undid ox's answer %q: answer it yourself.\", c.Answer), false, now)"
+  to: "c, err = cards.Undid(s.OxHome, id, now)"
+
+- why: nothing pings outside his hours
+  file: internal/engine/day.go
+  from: "\tif !h.In(now) {\n\t\treturn false\n\t}\n\tvar fresh"
+  to: "\tvar fresh"
+
+- why: a reminder needs something new on the card since its last ping
+  file: internal/engine/day.go
+  from: "case now.Sub(c.Pinged) >= levels.RemindAfter && news(c, all, gf):"
+  to: "case now.Sub(c.Pinged) >= levels.RemindAfter:"
+
+- why: a reminder waits 3 hours after the last ping
+  file: internal/engine/day.go
+  from: "case now.Sub(c.Pinged) >= levels.RemindAfter && news(c, all, gf):"
+  to: "case news(c, all, gf):"
+
+- why: a send that didn't land brings its card back
+  file: internal/drover/sendcheck.go
+  from: "if a.Checks < len(checkAt) {"
+  to: "if true {"
+
+- why: Didn't need to ask me stops that kind on its track
+  file: internal/engine/day.go
+  from: "if r := levels.Match(st.Rules, c, track); r != nil {"
+  to: "if r := (*levels.Rule)(nil); r != nil {"
+
+- why: Undo that takes a rule back, and that kind asks again
+  file: internal/levels/rules.go
+  from: "s.Rules = append(s.Rules[:i], s.Rules[i+1:]...)"
+  to: "_ = i"
+
+- why: no rule ever stops a card that always asks
+  file: internal/levels/rules.go
+  from: "if track == \"\" || cards.AlwaysAsks(c) != \"\" {"
+  to: "if track == \"\" {"
+
+- why: earned trust suggests a lower level only past its threshold
+  file: internal/levels/trust.go
+  from: "if t.Total < TrustMin || t.Agreed*TrustIn < t.Total*TrustOf {"
+  to: "if t.Total < 1 {"
+
+- why: no dead ends, the evening note's Got it included
+  file: internal/web/levels.go
+  from: "mux.HandleFunc(\"POST /day/{day}/seen\", s.mutating(s.daySeen))"
+  to: "_ = s.daySeen"

@@ -3,7 +3,10 @@
 // first says where), Edit changes a Send's exact text, Not now snoozes it,
 // and ⋯ holds "Didn't need to ask me", Snooze and Ask Drover. Undo on a
 // Drover ✓ line puts back what it did; Change the plan goes to the chat's
-// box. Each change
+// box. A card counting down shows the minutes left, with Stop. The
+// morning card's top goals reorder (Reorder: Move up) or swap with one
+// not picked (Swap one: Swap this, then Put this in); Friday's ticks pick
+// which parked goals close. Each change
 // says what it did, with Undo where there is one, and tells the page
 // (ox:changed) so it redraws.
 (() => {
@@ -101,6 +104,10 @@
           say(r.said, what === 'unneeded' ? async () => {
             try { changed((await post(url(id, 'unneeded'), { on: false })).ver); say('Taken back.'); } catch (e) { say("Couldn't undo: " + e.message); }
           } : null);
+          break;
+        case 'stop':
+          r = await post(url(id, 'stop'));
+          say(r.said);
           break;
         case 'ask':
           document.dispatchEvent(new CustomEvent('ox:ask', { detail: { card: id, question: el.dataset.question || '' } }));
@@ -228,6 +235,92 @@
     });
   }
 
+  // A day card's list: the morning's order and swap, Friday's ticks. The
+  // card keeps what he picked; Go answers with it.
+  const refsOf = (list) => Array.from(list.querySelectorAll(':scope > li[data-ref]')).map((li) => li.dataset.ref);
+  async function setItems(f, refs) {
+    try {
+      const r = await post(url(f.dataset.card, 'items'), { refs });
+      say(r.said);
+      changed(r.ver);
+    } catch (e) {
+      say(e.message);
+      changed();
+    }
+  }
+  function itemsMode(btn) {
+    const f = fullOf(btn);
+    if (!f) return;
+    const mode = f.dataset.mode === btn.dataset.itemsMode ? '' : btn.dataset.itemsMode;
+    f.dataset.mode = mode;
+    for (const b of f.querySelectorAll('[data-items-mode]')) b.setAttribute('aria-pressed', String(b.dataset.itemsMode === mode));
+    const list = f.querySelector('ol[data-items]');
+    if (!list) return;
+    list.querySelectorAll(':scope > li').forEach((li, i) => {
+      li.classList.remove('out');
+      li.querySelector('.item-up').hidden = mode !== 'reorder' || i === 0;
+      li.querySelector('.item-out').hidden = mode !== 'swap';
+    });
+    for (const b of f.querySelectorAll('.item-in')) b.hidden = true;
+    const fold = f.querySelector('.ditems-fold');
+    if (fold && mode === 'swap') fold.open = true;
+  }
+  function itemDo(btn) {
+    const f = fullOf(btn);
+    const list = f && f.querySelector('ol[data-items]');
+    if (!list) return;
+    const li = btn.closest('li');
+    const refs = refsOf(list);
+    switch (btn.dataset.itemDo) {
+      case 'up': {
+        const i = refs.indexOf(li.dataset.ref);
+        if (i <= 0) return;
+        [refs[i - 1], refs[i]] = [refs[i], refs[i - 1]];
+        setItems(f, refs);
+        return;
+      }
+      case 'out':
+        list.querySelectorAll(':scope > li').forEach((x) => x.classList.toggle('out', x === li));
+        for (const b of f.querySelectorAll('.item-in')) b.hidden = false;
+        say('Now pick the goal to put in its place.');
+        return;
+      case 'in': {
+        const out = list.querySelector(':scope > li.out');
+        if (!out) { say('Pick the one to swap out first.'); return; }
+        setItems(f, refs.map((r) => (r === out.dataset.ref ? li.dataset.ref : r)));
+        return;
+      }
+    }
+  }
+  document.addEventListener('change', (e) => {
+    const box = e.target.closest('[data-item-check]');
+    if (!box) return;
+    const f = fullOf(box);
+    if (!f) return;
+    const refs = Array.from(f.querySelectorAll('[data-item-check]:checked')).map((x) => x.value);
+    setItems(f, refs);
+  });
+
+  // The countdown on a card that goes unless he stops it. When it's up,
+  // the page asks for a redraw: ox answers it on its next tick.
+  function tick() {
+    for (const el of document.querySelectorAll('[data-goes]')) {
+      const left = Number(el.dataset.goes) - Date.now();
+      const out = el.querySelector('.goes-left');
+      if (!out) continue;
+      if (left <= 0) {
+        out.textContent = 'a moment';
+        if (!el.dataset.asked) { el.dataset.asked = '1'; setTimeout(() => changed(), 6000); }
+        continue;
+      }
+      const m = Math.floor(left / 60000);
+      const s = Math.floor((left % 60000) / 1000);
+      out.textContent = m + ':' + String(s).padStart(2, '0');
+    }
+  }
+  tick();
+  setInterval(tick, 1000);
+
   // Undo on a ✓ line Drover's tools left in a chat.
   async function undo(btn) {
     btn.disabled = true;
@@ -253,6 +346,18 @@
     if (a) {
       e.preventDefault();
       answer(a, a.dataset.answer);
+      return;
+    }
+    const m = e.target.closest('[data-items-mode]');
+    if (m) {
+      e.preventDefault();
+      itemsMode(m);
+      return;
+    }
+    const it = e.target.closest('[data-item-do]');
+    if (it) {
+      e.preventDefault();
+      itemDo(it);
       return;
     }
     const d = e.target.closest('[data-card-do]');

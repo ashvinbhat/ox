@@ -121,6 +121,11 @@ func (f *file) add(c Card, now time.Time) Card {
 	f.Next++
 	c.ID = "c" + strconv.Itoa(f.Next)
 	c.State, c.Created, c.Updated = Open, now.UTC(), now.UTC()
+	// Drover's pick is noted before he answers: the first button.
+	c.Noted = ""
+	if len(c.Options) > 0 && c.Kind != Merge {
+		c.Noted = c.Options[0]
+	}
 	f.Cards = append(f.Cards, c)
 	return c
 }
@@ -159,6 +164,9 @@ func Answer(oxHome, id, answer, hash, where string, now time.Time) (Card, error)
 		}
 		if c.Kind == Merge {
 			return ErrMerge
+		}
+		if Auto(where) {
+			return errors.New("ox answers on its own only with GoWithPick")
 		}
 		if c.State != Open {
 			return &Taken{Card: *c}
@@ -252,6 +260,9 @@ func Snooze(oxHome, id string, until, now time.Time) (Card, error) {
 			return &Taken{Card: *c}
 		}
 		c.Snoozed = until.UTC()
+		if until.After(now) {
+			c.GoesAt = time.Time{} // its 15 minutes start again when it's back
+		}
 		return nil
 	})
 }
@@ -434,9 +445,13 @@ func Snoozed(all []Card, now time.Time) []Card {
 	return out
 }
 
-// Sort puts cards in the order they wait on him.
+// Sort puts cards in the order they wait on him: one a reminder raised
+// first, the latest reminder on top.
 func Sort(cs []Card) {
 	sort.SliceStable(cs, func(i, j int) bool {
+		if a, b := cs[i].Reminded, cs[j].Reminded; !a.Equal(b) {
+			return a.After(b)
+		}
 		if a, b := rank(cs[i]), rank(cs[j]); a != b {
 			return a < b
 		}

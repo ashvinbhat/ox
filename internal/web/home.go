@@ -11,6 +11,7 @@ package web
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ import (
 	"github.com/ashvinbhat/ox/internal/drover"
 	"github.com/ashvinbhat/ox/internal/engine"
 	"github.com/ashvinbhat/ox/internal/goals"
+	"github.com/ashvinbhat/ox/internal/levels"
+	"github.com/ashvinbhat/ox/internal/tracks"
 )
 
 // Inputs is what Today is built from. ox serve fills it from ~/.ox and the
@@ -44,11 +47,16 @@ type Inputs struct {
 	Off    goals.Off
 	Live   map[string]engine.Live
 	Engine bool
+	// Levels are his hours, his rules and the day's cards; Acts what
+	// Drover did on its own, for the evening note.
+	Levels levels.State
+	Acts   []drover.Act
 }
 
 // Track is a workstream from tracks.yaml.
 type Track struct {
 	Label, Name, Goal string
+	Level             tracks.Level
 }
 
 // Thread is a desktop thread as Today sees it.
@@ -101,6 +109,9 @@ type Today struct {
 	Engine bool     `json:"engine,omitempty"`
 	// Goals are the goals the side list shows under their tracks.
 	Goals []SideGoal `json:"goals,omitempty"`
+	// Evening is the evening note, from the end of his hours until he
+	// says Got it or the next morning is under way.
+	Evening *eveningView `json:"evening,omitempty"`
 }
 
 // CardView is a card as the page draws it: on top in full, or a row that
@@ -142,6 +153,20 @@ type CardView struct {
 	Steps    []cards.Step `json:"steps,omitempty"`
 	Facts    []Fact       `json:"facts,omitempty"`
 	PlanChat string       `json:"planChat,omitempty"`
+	// GoesAt is when a card on a "Goes ahead" track goes with Goes, its
+	// first button, in Unix milliseconds: the page counts down to it.
+	GoesAt int64  `json:"goesAt,omitempty"`
+	Goes   string `json:"goes,omitempty"`
+	// Day marks one of the day's cards (morning, friday, trust); Items and
+	// Folded are what it lists, FoldLine the fold's words.
+	Day      string       `json:"day,omitempty"`
+	Items    []cards.Item `json:"items,omitempty"`
+	Folded   []cards.Item `json:"folded,omitempty"`
+	FoldLine string       `json:"foldLine,omitempty"`
+	// Always says why this card asks at every level: no "Didn't need to
+	// ask me" on it.
+	Always   string `json:"always,omitempty"`
+	Reminded bool   `json:"reminded,omitempty"`
 	// Main is the row's button: answer, read it, open on GitHub.
 	Main Action `json:"main"`
 	// Chat marks a chat waiting on him, not a card: Open is its one action.
@@ -151,6 +176,7 @@ type CardView struct {
 	Waited string    `json:"-"`
 	Since  time.Time `json:"-"`
 	Thread string    `json:"-"`
+	goal   string
 }
 
 // Fact is one line of what a card says it does.
@@ -244,6 +270,11 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 			views = append(views, v)
 		}
 	}
+	h := in.Levels.HoursOr()
+	topFirst(views, in.Levels.Day(h.Day(now)).Top)
+	if t.Track == "" {
+		t.Evening = eveningOf(in, now)
+	}
 	tracksOf := threadTracks(in.Threads)
 	for _, c := range in.Chats {
 		if c.State == drover.StatePermit && keep(tracksOf[c.Thread]) {
@@ -296,7 +327,14 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 		Question: c.Question, Pick: c.Pick, Go: c.Go, Undo: c.Undo, Note: c.Note, Where: c.Where, Text: c.Text, Hash: c.Hash,
 		Options: c.Options, Free: c.Free(), Link: web(c.Link), Open: orDefault(threadURL(c.Thread), engineURL(c.Source)), Behind: cards.WaitingBehind(all, c),
 		TakenBack: c.TakenBack, Unneeded: !c.Unneeded.IsZero(), Waited: waited(now.Sub(c.Created)), Since: c.Created, Thread: c.Thread,
-		Label: c.Label, Detail: c.Detail, Steps: c.Steps}
+		Label: c.Label, Detail: c.Detail, Steps: c.Steps, Items: c.Items, Folded: c.Folded, FoldLine: c.FoldLine,
+		Always: cards.AlwaysAsks(c), Reminded: !c.Reminded.IsZero(), goal: c.Goal}
+	if !c.GoesAt.IsZero() && c.State == cards.Open && len(c.Options) > 0 {
+		v.GoesAt, v.Goes = c.GoesAt.UnixMilli(), c.Options[0]
+	}
+	if d, ok := strings.CutPrefix(c.Source, cards.SourceDay); ok {
+		v.Day, _, _ = strings.Cut(d, "-")
+	}
 	if chat, ok := strings.CutPrefix(c.Source, cards.SourceDrover); ok {
 		v.Open = orDefault(v.Open, "/chats/"+chat)
 		if c.Label == drover.PlanLabel {
@@ -333,6 +371,60 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 		v.Main = Action{Label: "Read it", Expand: true}
 	}
 	return v
+}
+
+// topFirst puts the cards a reminder raised first, then those on his top
+// 3 goals for today, in his order, keeping the rest as they were.
+func topFirst(views []CardView, top []string) {
+	order := func(v CardView) int {
+		switch {
+		case v.Reminded:
+			return 0
+		case v.goal != "" && slices.Contains(top, v.goal):
+			return 1 + slices.Index(top, v.goal)
+		}
+		return 10
+	}
+	sort.SliceStable(views, func(i, j int) bool { return order(views[i]) < order(views[j]) })
+}
+
+// eveningView is the evening note as Today draws it.
+type eveningView struct {
+	Day      string            `json:"day"`
+	When     string            `json:"when"`
+	Lines    []levels.Line     `json:"lines"`
+	Names    map[string]string `json:"-"`
+	Restarts int               `json:"restarts,omitempty"`
+}
+
+// TrackName is a line's track's name.
+func (e eveningView) TrackName(label string) string { return e.Names[label] }
+
+// eveningOf is the note to show now: the last evening's, from the end of
+// his hours until he says Got it or the next morning is under way, and
+// only when ox did something.
+func eveningOf(in Inputs, now time.Time) *eveningView {
+	h := in.Levels.HoursOr()
+	day := now
+	if now.Before(h.EndOn(now)) {
+		day = now.Add(-24 * time.Hour)
+		if !now.Before(h.StartOn(now).Add(engine.MorningFor)) {
+			return nil
+		}
+	}
+	if !in.Levels.Day(h.Day(day)).Seen.IsZero() {
+		return nil
+	}
+	e := levels.BuildEvening(day, h, in.Cards, in.Acts, in.Goals)
+	if e.Empty() {
+		return nil
+	}
+	for i := range e.Lines {
+		if !in.Drover && strings.HasPrefix(e.Lines[i].Undo, "/drover/") {
+			e.Lines[i].Undo = "" // Drover's Undo runs where chats do
+		}
+	}
+	return &eveningView{Day: e.Day, When: h.Local(e.At).Format("15:04"), Lines: e.Lines, Restarts: e.Restarts, Names: trackNames(in.Tracks)}
 }
 
 // chatView is a chat waiting on his permission: a row whose one action

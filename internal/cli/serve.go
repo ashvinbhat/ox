@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ashvinbhat/ox/internal/asks"
+	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/config"
 	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/desktop"
@@ -25,7 +26,9 @@ import (
 	"github.com/ashvinbhat/ox/internal/engine"
 	"github.com/ashvinbhat/ox/internal/goals"
 	"github.com/ashvinbhat/ox/internal/jobs"
+	"github.com/ashvinbhat/ox/internal/levels"
 	"github.com/ashvinbhat/ox/internal/livepath"
+	"github.com/ashvinbhat/ox/internal/notify"
 	"github.com/ashvinbhat/ox/internal/park"
 	"github.com/ashvinbhat/ox/internal/tracks"
 	"github.com/ashvinbhat/ox/internal/web"
@@ -42,6 +45,15 @@ const DroverDirEnv = "OX_DROVER_DIR"
 // QuietEnv changes how long a goal's run may go quiet before the engine
 // restarts it (20 minutes); live checks shorten it.
 const QuietEnv = "OX_ENGINE_QUIET"
+
+// ClockEnv names a file holding a duration (9h30m, -2h) ox serve adds to
+// its clock, read at every look: a live check moves the day along with it
+// (evening, Friday, a countdown's 15 minutes) without waiting.
+const ClockEnv = "OX_CLOCK_FILE"
+
+// NotifyEnv set to "log" keeps pings in ~/.ox/logs/pings.jsonl only, with
+// no macOS notification: for a live check on a copy of ~/.ox.
+const NotifyEnv = "OX_NOTIFY"
 
 var serveAllowRemote bool
 
@@ -60,8 +72,24 @@ Drover.
 
 The side list filters Today by track, with each track's count and a dot
 while work runs in it; + New track appends one to tracks.yaml, keeping the
-file as it was. Archive lists answered and withdrawn cards; Connections,
-ox's background jobs. ⌘K jumps to a card, a chat, a run or a track.
+file as it was. Archive lists answered and withdrawn cards and closed
+goals (Reopen); Connections, ox's background jobs. ⌘K jumps to a card, a
+chat, a run or a track.
+
+Levels sets, per track, how much ox asks: Asks you (every card waits), Goes
+ahead unless you stop it (a 15-minute countdown inside your hours, then
+Drover's pick; Stop keeps it), or Tells you after (Drover's pick at once,
+listed in the evening note with Undo). Sends as you, merges, deletes,
+anything on prod and spending money always ask, at every level. "Didn't
+need to ask me" on a card stops that kind on its track, listed on Levels
+with "Undo that". When you keep picking what Drover would have, ox asks to
+lower a track's level. Your hours (8:30 to 22:30 IST unless you change
+them on Levels) hold the pings, the reminders (a card waiting 3 hours with
+news), the morning's top 3, the evening note and Friday's parked goals;
+cards still wait on Today outside them. Pings are macOS notifications and
+lines in ~/.ox/logs/pings.jsonl (` + NotifyEnv + `=log: the log only). A send Drover
+made on your Go is looked for on GitHub; one that didn't land comes back.
+` + ClockEnv + ` names a file whose duration moves ox serve's clock, for a live check.
 
 Goals (` + "`ox goal`" + `) run here: each starts as a Start card holding its brief,
 and his Go starts its first run. The engine moves runs along in their own
@@ -109,16 +137,24 @@ func runServe(cmd *cobra.Command, args []string) error {
 		_ = os.Setenv("PATH", toolPath(os.Getenv("PATH"), home))
 	}
 	var waits atomic.Pointer[[]engine.ThreadWait]
+	var cardTracks atomic.Pointer[map[string]string]
 	srv := web.New(func(now time.Time) web.Inputs {
 		in := todayInputs(cfg.Home, desktop.DefaultDir(), now)
 		w := threadWaits(in, forkedThreads(cfg.Home))
 		waits.Store(&w)
+		ct := map[string]string{}
+		for _, c := range in.Cards {
+			ct[c.ID] = c.Track
+		}
+		cardTracks.Store(&ct)
 		return in
 	})
+	clock := serveClock(os.Getenv(ClockEnv))
+	srv.Now = clock
 	srv.AllowRemote = serveAllowRemote
 	srv.OxHome = cfg.Home
 	srv.Refresh = func(now time.Time) { refreshPRsIfDue(cfg.Home, now) }
-	chats, dir, err := droverChats(cfg.Home, ln.Addr().String(), cfg.Drover.MemoryAsk(), srv.Changed)
+	chats, dir, err := droverChats(cfg.Home, ln.Addr().String(), cfg.Drover.MemoryAsk(), srv.Changed, clock)
 	if err != nil {
 		return err
 	}
@@ -132,7 +168,19 @@ func runServe(cmd *cobra.Command, args []string) error {
 			return *w
 		}
 		return nil
-	}, srv.Changed)
+	}, srv.Changed, dayParts{
+		now: clock,
+		trackOf: func(c cards.Card) string {
+			if m := cardTracks.Load(); m != nil {
+				if t, ok := (*m)[c.ID]; ok {
+					return t
+				}
+			}
+			return c.Track
+		},
+		notify: notifier(cfg.Home, os.Getenv(NotifyEnv)),
+		sends:  drover.SendCheck{Home: cfg.Home, Dir: dir, GH: drover.RunGH},
+	})
 	if err != nil {
 		return err
 	}
@@ -142,14 +190,57 @@ func runServe(cmd *cobra.Command, args []string) error {
 	go sweepChats(ctx, chats)
 	defer chats.Shutdown(5 * time.Second)
 	fmt.Fprintf(cmd.OutOrStdout(), "ox home: http://%s (Ctrl-C stops it)\nDrover works in %s\n", ln.Addr(), dir)
+	if f := os.Getenv(ClockEnv); f != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "The clock is moved by the duration in %s (now %s)\n", f, clock().Format(time.RFC3339))
+	}
 	return srv.Serve(ctx, ln)
+}
+
+// dayParts are what the engine's levels and day need from ox serve: its
+// clock, each card's track as Today files it, where pings go, and the send
+// check.
+type dayParts struct {
+	now     func() time.Time
+	trackOf func(c cards.Card) string
+	notify  notify.Notifier
+	sends   engine.SendChecker
+}
+
+// serveClock is ox serve's clock: the real one, moved by the duration in
+// the file ClockEnv names when it's set.
+func serveClock(path string) func() time.Time {
+	if path == "" {
+		return time.Now
+	}
+	return func() time.Time {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return time.Now()
+		}
+		d, err := time.ParseDuration(strings.TrimSpace(string(b)))
+		if err != nil {
+			return time.Now()
+		}
+		return time.Now().Add(d)
+	}
+}
+
+// notifier is where pings go: the log in ~/.ox/logs/pings.jsonl always,
+// and a macOS notification unless mode is "log". Nothing leaves the
+// machine until slice 4.
+func notifier(oxHome, mode string) notify.Notifier {
+	log := notify.NewLog(filepath.Join(oxHome, "logs", "pings.jsonl"))
+	if mode == "log" {
+		return log
+	}
+	return notify.Many{log, notify.Mac{}}
 }
 
 // goalEngine is the engine ox serve runs goals with: crew runs on Claude or
 // Codex (Codex only on his ChatGPT sign-in), PRs through gh (it can't
-// merge), goals' tasks in yoke, You fly in a Drover chat, and the desktop
-// threads waiting on him.
-func goalEngine(ctx context.Context, cfg *config.Config, chats *drover.Manager, threads func() []engine.ThreadWait, changed func()) (*engine.Engine, error) {
+// merge), goals' tasks in yoke, You fly in a Drover chat, the desktop
+// threads waiting on him, and levels and the day.
+func goalEngine(ctx context.Context, cfg *config.Config, chats *drover.Manager, threads func() []engine.ThreadWait, changed func(), day dayParts) (*engine.Engine, error) {
 	secrets, err := crew.ReadSecrets(filepath.Join(cfg.Home, "secrets.env"))
 	if err != nil {
 		return nil, err
@@ -170,6 +261,10 @@ func goalEngine(ctx context.Context, cfg *config.Config, chats *drover.Manager, 
 		Fly:      flyer{chats},
 		Threads:  threads,
 		OnChange: changed,
+		Now:      day.now,
+		TrackOf:  day.trackOf,
+		Notify:   day.notify,
+		Sends:    day.sends,
 	}), nil
 }
 
@@ -201,12 +296,12 @@ func threadWaits(in web.Inputs, forked map[string]bool) []engine.ThreadWait {
 // environment cleaned of every Anthropic and Claude variable and every
 // secrets.env name, in OX_DROVER_DIR or the folder ox serve starts in. Chats
 // that were mid-turn when the last server stopped end, saying so.
-func droverChats(oxHome, addr string, memoryAsk bool, changed func()) (*drover.Manager, string, error) {
+func droverChats(oxHome, addr string, memoryAsk bool, changed func(), now func() time.Time) (*drover.Manager, string, error) {
 	cfg, err := droverConfig(oxHome, addr, changed)
 	if err != nil {
 		return nil, "", err
 	}
-	cfg.MemoryAsk = memoryAsk
+	cfg.MemoryAsk, cfg.Now = memoryAsk, now
 	m := drover.NewManager(cfg)
 	m.Recover()
 	return m, cfg.Dir, nil
@@ -312,7 +407,7 @@ func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 
 	in := web.Inputs{Cards: all, Problems: jobProblems(oxHome, now), Connections: connections(oxHome, now)}
 	for _, t := range ts {
-		in.Tracks = append(in.Tracks, web.Track{Label: t.Label(), Name: t.Name, Goal: t.Goal})
+		in.Tracks = append(in.Tracks, web.Track{Label: t.Label(), Name: t.Name, Goal: t.Goal, Level: t.LevelOf()})
 	}
 	in.PRs, _, _ = asks.LoadPRs(oxHome)
 	urls := map[string]string{}
@@ -346,6 +441,8 @@ func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 	if f, err := goals.Load(oxHome); err == nil {
 		in.Goals, in.Off = f.Goals, f.Off
 	}
+	in.Levels, _ = levels.Load(oxHome)
+	in.Acts, _ = drover.LoadActs(oxHome)
 	return in
 }
 

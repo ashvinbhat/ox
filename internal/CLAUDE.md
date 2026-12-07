@@ -34,7 +34,8 @@ It sits here so threads that aren't about ox don't load it.
 - `ox card add|list|show|answer|edit|withdraw|snooze` — cards, the one
   record of what needs him (`internal/cards`). A thread raises one with
   `ox card add --kind … --question …` (its pick, Go, undo, a Send's exact
-  `--text`, `--option` buttons); in a Drover chat (`OX_DROVER_CHAT`) it's
+  `--text`, `--option` buttons, `--always prod|money` for a card that asks
+  at every level, `--topic` naming its kind for "Didn't need to ask me"); in a Drover chat (`OX_DROVER_CHAT`) it's
   that chat's, and `--text-file` is refused. `answer` records his answer
   (a Send needs `--hash`), always as given on the CLI: only his click in
   ox serve carries a Drover card out (`drover.byHim`)
@@ -74,11 +75,13 @@ It sits here so threads that aren't about ox don't load it.
 - `ox serve [--allow-remote]` — Today in a browser on 127.0.0.1:7400
   (`OX_ADDR`): the cards, YOUR MOVE then ALSO WAITING ON YOU, the runs, and
   the Drover dock; the side list filters by track (`/?track=<label>`), with
-  + New track, Archive, Levels (a placeholder) and Connections. Pages update
-  over SSE. Desktop threads open and continue at `/thread/<id>`. Drover
+  + New track, Archive, Levels and Connections. Pages update over SSE. Desktop threads open and continue at `/thread/<id>`. Drover
   chats run in `OX_DROVER_DIR` or the folder ox serve starts in. ⌘K
   searches `/jump?q=`. Goals run in it: their pages at `/goals/<id>`,
-  their runs' at `/runs/<g1-2>`, Stop everything on Today
+  their runs' at `/runs/<g1-2>`, Stop everything on Today. Levels and the
+  day run in it too (`internal/levels`, `engine/day.go`). `OX_CLOCK_FILE`
+  (a duration in a file, read at every look) moves its clock and
+  `OX_NOTIFY=log` keeps pings out of Notification Center, for live checks
 - `ox goal add|list|show|stop-everything` — goals: one end state each,
   reached by runs ox serve's engine moves along. `add` writes the goal and
   ox serve raises its Start card (the brief, for his Go);
@@ -145,7 +148,17 @@ It sits here so threads that aren't about ox don't load it.
   never answered (`ErrMerge`). `source.go` makes a card of each ask
   (`FromAsk`) and `Sync`s the store with the queue: an ask gone, or its PR
   merged or thread archived, withdraws its card (`Auto`, so it comes back
-  if the ask does). `Active` is the order he sees.
+  if the ask does), unless he kept it (`Keep`, `Kept`). `Active` is the
+  order he sees. `levels.go` is what a level lets ox do: `AlwaysAsks`
+  (Send, Merge, Delete, Fact, `Always` prod or money, prod or money words
+  anywhere on the card, no buttons, Drover's plan or settings, the day's
+  cards, a run's trouble) is refused by `GoWithPick` whatever asked;
+  `GoAhead`/`StopAhead` are the 15-minute countdown and his Stop;
+  `GoWithPick` answers with the first button `InAhead`, `InAfter` or
+  `InRule` (`ByOx`; `Answer` refuses those), `Reopen` is his Undo (and a
+  send that didn't land), `Undid` marks an engine start undone,
+  `SetItems` the morning's reorder and swap and Friday's ticks. `add`
+  notes Drover's pick (`Noted`) before he answers, for earned trust.
 - `internal/web` — `ox serve`: Today built from `Inputs` (cards, tracks,
   threads, cached PRs, crew runs, chats, connections) by `BuildToday`
   (`home.go`): the card on top, the rest as rows, the runs; `BuildSide`
@@ -159,7 +172,8 @@ It sits here so threads that aren't about ox don't load it.
   guards, `mutating` in `guard.go` (every POST: per-start token from the
   page's `<meta name="ox-token">` in `X-Ox-Token`, same-origin loopback
   Origin, JSON). `cards.go`: `POST /cards/{id}/answer|edit|snooze|unsnooze|
-  unneeded`, `POST /tracks`, `POST /drover/say`, and delivery: an answer
+  unneeded|stop|undo|keep|items`, `POST /tracks`, `POST /drover/say`, and
+  delivery: an answer
   goes to the thread (`continueThread`, as a reply does), the Drover chat
   that raised it, or the docked chat for a sourced Start; a busy asker gets
   it from `DeliverPending` on a later tick, for a day; an engine card's
@@ -186,6 +200,14 @@ It sits here so threads that aren't about ox don't load it.
   inputs, version) is cached for actions, the side list and ⌘K.
   `internal/cli/serve.go` fills `Inputs` from `~/.ox` and the desktop app
   (`todayInputs`, which syncs the cards first).
+  `levels.go`: the Levels page (tracks' levels as a three-way switch, his
+  hours, the off switch, earned trust's card, "Cards you didn't need"
+  with Undo that) and `POST /levels/tracks/{label}|hours`, `POST
+  /levels/rules/{id}/undo`, `POST /day/{day}/seen` (the evening note's
+  Got it), and `undoAuto` (an engine start → `Engine.UndoAuto`; any other
+  card reopened, its asker told). `TestNoDeadEnds` and
+  `TestNoDeadEndsInLevelsAndTheDay` check every `data-post` against the
+  real mux (`routes`).
 - `internal/drover` — Drover chats: `Store` (`~/.ox/chats/<id>/` meta.json
   and events.jsonl), `Manager` (one `claude -p` stream-json process per open
   chat; `--session-id` then `--resume`; idle close after 15 minutes; Stop is
@@ -220,7 +242,10 @@ It sits here so threads that aren't about ox don't load it.
     (`acts.go`, under `filelock`): files before and after, so `Undo`
     re-resolves each path and writes only when the file still holds what
     ox wrote; what he undid reaches Drover in its next message
-    (`Meta.Undid`, `undidNote`). `snooze_ask` and `drop_ask` refuse a run's
+    (`Meta.Undid`, `undidNote`). `sendcheck.go` looks for each Bash send
+    on GitHub (`gh <pr|issue> view N --json comments`) 30s, 2m and 5m
+    after it ran; not found, or no call within the hour after Go, the card
+    comes back (`cards.Reopen`, pinging him) and the act is pending again. `snooze_ask` and `drop_ask` refuse a run's
     card and a Merge card (`hideable`). `crew` is `Engine.NewGoal` (repo under `~/.ox/repos` or a
     git folder); `message_run` is `Engine.DroverNote` (a note in the run,
     never his answer to a card), `stop_run` and `stop_everything` go to the
@@ -271,6 +296,22 @@ It sits here so threads that aren't about ox don't load it.
   sum.golang.org. Tests
   replay recorded streams (Claude's are scrubbed live captures) through
   `testdata/fakeagent`.
+- `internal/levels` — levels and the day, in `~/.ox/levels/levels.json`
+  under `filelock` (`Change`): his `Hours` (8:30–22:30 Asia/Kolkata by
+  default, both ends counted, `In`, `StartOn`, `EndOn`, `Week`), his
+  "Didn't need to ask me" `Rules` (`rules.go`: `TopicOf` masks refs,
+  numbers and quoted words so a rule matches the next card of that kind on
+  its track; `Match` never matches the card he said it on or one that
+  always asks; `Skipped` counts), earned trust (`trust.go`: `Count` his
+  answers against `Noted` over 14 days, `Next` at 12+ answers and 11 of 12,
+  `Ask` the Call card), and the day (`day.go`: `Top` and `MorningCard`,
+  `Parked` and `FridayCard`, `BuildEvening` from Drover's acts, ox's own
+  answers, undone ones, cards closed when a PR merged, and quiet-run
+  restarts). Day cards carry `day:morning-<date>`, `day:friday-<week>`,
+  `day:trust-<track>` sources; their answers go to `Engine.Answered`.
+- `internal/notify` — pings: `Notifier`, `Mac` (osascript, words as argv),
+  `Log` (`~/.ox/logs/pings.jsonl`), `Many`. Slice 4 adds the phone and
+  Slack behind the same interface.
 - `internal/goals` — goals and their runs: one file,
   `~/.ox/goals/goals.json`, changed under `filelock.With` (`Change`;
   `ErrUnchanged` writes nothing), with the off switch (`File.Off`). Goal
@@ -304,7 +345,16 @@ It sits here so threads that aren't about ox don't load it.
   goal's cards; `task:<n>` cards too). `api.go` is the Go API pages and
   Drover's tools call: `NewGoal`, `ChangeBrief`, `StartRun`,
   `Message`, `DroverNote`, `StopRun`, `StopGoal`, `Park`, `Unpark`, `StopEverything`,
-  `TurnOn` (his click only), `Fly`, `Autopilot`, `Answered`. Tests replay
+  `TurnOn` (his click only), `Fly`, `Autopilot`, `Answered`, `UndoAuto`
+  (stops what ox started on its own), `Reopen` (a goal closed on Friday,
+  with its cards). `day.go` runs after the goals each tick: `applyLevels`
+  (rule, then the track's level; a countdown starts only inside his
+  hours), `dayCards` (morning within `MorningFor` of his start, evening at
+  his end with a ping, Friday from 17:00; `sweepDay` withdraws stale
+  ones), `trust` (on slow ticks, inside hours), `pings` (a new card once,
+  batched; a reminder after `levels.RemindAfter` with `news`; cards from
+  before ox serve started never ping). His top 3 tick first (`topFirst`).
+  `CheckSends` runs `Config.Sends` (`drover.SendCheck`) outside the lock. Tests replay
   recorded streams through `crew/testdata/fakeagent` (sequence mode:
   `N.jsonl`, `N.edit`, `N.sleep`, `N.hold`) and a fake gh.
 - Frozen harness: `internal/{harness,mission,watcher,job,mcpserver}`. A mission
@@ -334,6 +384,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── chats/           # Drover chats: meta.json, events.jsonl, settings.json per chat
 ├── drover-mcp/      # each chat's MCP config with its token, where no read rule of Drover's reaches
 ├── drover/          # settings.json (his to edit), offered.json, acts.json: what Drover did, for Undo
+├── levels/          # levels.json: his hours, rules, trust suggestions, the day's cards
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees
 ```

@@ -10,6 +10,45 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- Levels, per track, on the Levels page: Asks you (every card waits),
+  Goes ahead unless you stop it (the card counts down 15 minutes inside
+  your hours, then goes with Drover's pick; Stop keeps it for your
+  answer), Tells you after (Drover's pick at once, listed in the evening
+  note with Undo). The level is one line in `tracks.yaml`, comments kept.
+  Sends as you, merges, deletes, anything on prod and spending money ask
+  at every level: the card store refuses ox answering them on its own,
+  and `ox card add --always prod|money` marks one a thread knows about.
+- Earned trust: every card with buttons notes Drover's pick before you
+  answer. When you pick the same at least 11 times in 12 over two weeks
+  (12 answers or more), a Call card on Levels and Today asks to lower that
+  track's level, naming the one miss; Yes sets it, Not yet waits for two
+  more weeks of answers.
+- "Didn't need to ask me" now acts: that kind of card stops on its track
+  (ox goes with Drover's pick and says so in the evening note), listed on
+  Levels under "Cards you didn't need" with what happens now, how many it
+  skipped, and Undo that. The card you said it on still waits for you.
+- Your hours, 8:30 to 22:30 IST unless you change them on Levels. Pings,
+  reminders and the day's cards happen only inside them; cards still wait
+  on Today outside.
+- The day on Today: the morning's "Make these your top 3 today?" (each
+  goal with why, the rest folded with why; Go, Reorder, Swap one), whose
+  goals' runs start first and cards rank first; the evening's "What I did
+  without asking today" (Drover's just-does-it acts, Tells-you-after and
+  Goes-ahead answers, rules' answers, cards closed because a PR merged,
+  each with Undo; quiet-run restarts folded; Got it folds it away);
+  Friday 17:00 "Close these parked goals?" (parked a week, untouched;
+  ticks pick which; closing keeps branches and notes, Reopen in Archive).
+- Reminders: a card waiting 3 hours pings again, only inside your hours
+  and only when something new happened on it, and rises to the top of
+  Today. Pings are macOS notifications and lines in
+  `~/.ox/logs/pings.jsonl`; nothing leaves the machine (`OX_NOTIFY=log`:
+  the log only).
+- Sends are checked: after a Send's `gh pr|issue comment` goes out on
+  your Go, ox looks for the comment on GitHub; if it isn't there after
+  three looks, or Drover never made the call within the hour, the card
+  comes back saying so, and your next Go lets the call through again.
+- `OX_CLOCK_FILE` moves ox serve's clock by the duration in a file, for
+  live checks of the day.
 - Drover's typed tools, in the dock and a Drover chat's page. Drover
   changes things only through ox's tools, and each tool writes its own
   card from what it does. A change on this machine (memory files, skills,

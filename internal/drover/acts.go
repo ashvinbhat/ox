@@ -87,9 +87,14 @@ type Act struct {
 	Fresh   bool       `json:"fresh,omitempty"` // the day file was new
 	Call    *ExactCall `json:"call,omitempty"`
 	Err     string     `json:"err,omitempty"`
-	Created time.Time  `json:"created"`
-	Done    time.Time  `json:"done,omitzero"`
-	Undone  time.Time  `json:"undone,omitzero"`
+	// A send's check: how many looks found nothing, the last look, and
+	// when it was found where it went.
+	Checks    int       `json:"checks,omitempty"`
+	CheckedAt time.Time `json:"checkedAt,omitzero"`
+	Landed    time.Time `json:"landed,omitzero"`
+	Created   time.Time `json:"created"`
+	Done      time.Time `json:"done,omitzero"`
+	Undone    time.Time `json:"undone,omitzero"`
 }
 
 // Undoable says whether Undo applies to the act now.

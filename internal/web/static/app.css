@@ -553,3 +553,67 @@ a:hover { color: #352c99; }
 .cdetail pre { margin: 4px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--soft); font-family: var(--mono); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
 .steer-note { display: block; text-align: right; font-size: 12px; color: var(--ink2); }
 .steer-note.read { color: #1f7a4d; }
+
+/* Levels: how much ox asks, his hours, the cards he didn't need */
+.lv-head { flex-direction: column; align-items: flex-start; gap: 2px; }
+.lv-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.lv-top .card p { font-size: 14px; line-height: 21px; }
+.lv-off { box-shadow: var(--shadow), inset 0 0 0 1.5px #e6b3bd; }
+.off-eyebrow { color: #a3243a; }
+.lv-off .stop-all { box-shadow: inset 0 0 0 1.5px #a3243a; color: #a3243a; background: var(--card); }
+.hours-form > summary { list-style: none; }
+.hours-form > summary::-webkit-details-marker { display: none; }
+.hours-sum { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; cursor: pointer; }
+.hours-sum .btn { margin-left: auto; }
+.chip.big { font-size: 13px; padding: 6px 12px; background: var(--soft-btn); color: var(--ink); }
+.chip.white { background: var(--card); color: var(--ink); }
+.hours-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pform input[type="time"] { font: inherit; font-size: 14px; min-height: 40px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.lv-suggest { background: #fff7ee; box-shadow: var(--shadow), inset 0 0 0 1.5px #f0c38f; }
+.lv-rows { padding: 4px 18px; }
+.lv-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; align-items: center; padding: 9px 0; }
+.lv-row + .lv-row { border-top: 1px solid var(--line); }
+.lv-row > b { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--soft-btn); border-radius: 12px; padding: 3px; justify-self: start; }
+.seg-btn { font: inherit; font-size: 13px; font-weight: 600; min-height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--ink2); cursor: pointer; }
+.seg-btn:hover { color: var(--ink); }
+.seg-btn.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(30, 38, 71, 0.12); }
+.lv-never { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-radius: 18px; background: #e9ebf2; padding: 14px 18px; font-size: 14px; }
+.lv-never b { margin-right: 6px; }
+.lv-rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 18px; font-size: 14px; }
+.lv-rule + .lv-rule { border-top: 1px solid var(--line); }
+@media (max-width: 760px) {
+  .lv-top { grid-template-columns: minmax(0, 1fr); }
+  .lv-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .lv-rule { grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; }
+}
+
+/* A card that goes unless he stops it */
+.goes { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 12px; border-radius: 12px; background: #e3eefd; color: #1f57a8; font-size: 14px; }
+.goes .btn { margin-left: auto; }
+.goes-left { font-variant-numeric: tabular-nums; }
+
+/* The day's cards: the morning's top goals, Friday's parked goals */
+.ditems { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 21px; }
+.ditems.rest, .ditems.friday { padding-left: 0; list-style: none; }
+.ditems li { display: flex; gap: 10px; align-items: center; }
+.ditems li::marker { font-weight: 700; }
+.ditems li.out { outline: 2px dashed #f0c38f; outline-offset: 4px; border-radius: 8px; }
+.ditem { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ditems .btn { flex: none; min-height: 36px; padding: 0 12px; font-size: 13px; border-radius: 12px; }
+.ditems .btn[hidden] { display: none; }
+.ditems label.check { display: flex; gap: 10px; align-items: flex-start; width: 100%; cursor: pointer; }
+.ditems label.check input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
+.ditems-fold .ditems { padding: 0 0 12px 22px; }
+[data-items-mode][aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--primary); }
+
+/* The evening note */
+.evening { padding: 18px 22px; display: flex; flex-direction: column; gap: 10px; }
+.evening .move-q { margin: 0; font-size: 17px; line-height: 24px; }
+.elines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; font-size: 14px; line-height: 20px; }
+.eline { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0; }
+.eline + .eline { border-top: 1px solid var(--line); }
+.eline-text { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.eline-undo { margin-left: auto; }
+.eline.undone .eline-text { color: var(--ink2); text-decoration: line-through; }
+.evening .fold-body { margin: 0; padding: 0 0 12px 22px; }
