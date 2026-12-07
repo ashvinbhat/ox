@@ -9,15 +9,19 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/ashvinbhat/ox/internal/filelock"
 )
 
 // Drover's own Claude settings live in ~/.ox/drover/settings.json, apart
 // from his user settings, so his desktop threads don't change. ox writes the
-// file with the defaults below when it's missing and never rewrites it: his
-// edits are kept. Each time a chat's claude starts, ox adds the floor (bypass
-// mode off, the secret denies, no API key) and passes the result with
-// --settings. Claude keeps only the last --settings it's given, so the floor
-// has to be in the same file.
+// file with the defaults below when it's missing. After that it only adds a
+// default rule it never offered before (a new ox brings one), once: a rule
+// he removed stays removed, and nothing of his is changed. Each time a
+// chat's claude starts, ox adds the floor (bypass mode off, the secret
+// denies, no API key, and for Drover itself no file edits and ox's tools)
+// and passes the result with --settings. Claude keeps only the last
+// --settings it's given, so the floor has to be in the same file.
 
 // settingsSchema lets an editor check the file as he edits it.
 const settingsSchema = "https://json.schemastore.org/claude-code-settings.json"
@@ -124,6 +128,7 @@ var writes = []string{
 var secrets = []string{
 	"Read(~/.ox/secrets.env*)",
 	"Read(~/.ox/ox.yaml*)",
+	"Read(~/.ox/chats/*/mcp.json)",
 	"Read(//**/.env)",
 	"Read(//**/.env.*)",
 	"Read(~/.ssh/**)",
@@ -171,36 +176,133 @@ func defaultSettings() []byte {
 }
 
 // EnsureSettings returns his settings file, writing the defaults first when
-// it's missing. An existing file is never rewritten.
+// it's missing, and adding the defaults it never offered him before.
 func EnsureSettings(path string) ([]byte, error) {
+	var out []byte
+	err := filelock.With(path+".lock", func() error {
+		b, fresh, err := ensureSettings(path)
+		if err != nil {
+			return err
+		}
+		if fresh {
+			out = b
+			return offer(path, nil)
+		}
+		out, err = addDefaults(path, b)
+		return err
+	})
+	return out, err
+}
+
+// offeredPath remembers which default rules ox has put in his file.
+func offeredPath(path string) string { return filepath.Join(filepath.Dir(path), "offered.json") }
+
+// offer records the default rules as offered, plus those already in his
+// file before ox kept count.
+func offer(path string, more []string) error {
+	allow, ask, deny := Rules()
+	seen := slices.Concat(allow, ask, deny, more)
+	slices.Sort(seen)
+	b, _ := json.MarshalIndent(slices.Compact(seen), "", "  ")
+	return os.WriteFile(offeredPath(path), append(b, '\n'), 0o600)
+}
+
+// addDefaults puts each default rule he hasn't seen yet in its list in his
+// file. A rule ox offered once and he removed stays out; his own rules and
+// every other key stay as they are. The first time it changes the file a
+// copy of his goes beside it.
+func addDefaults(path string, b []byte) ([]byte, error) {
+	var seen []string
+	if raw, err := os.ReadFile(offeredPath(path)); err == nil {
+		_ = json.Unmarshal(raw, &seen)
+	}
+	var s map[string]any
+	if json.Unmarshal(b, &s) != nil || s == nil {
+		return b, nil // chatSettings says what's wrong with it
+	}
+	perms, ok := s["permissions"].(map[string]any)
+	if !ok {
+		if s["permissions"] != nil {
+			return b, nil
+		}
+		perms = map[string]any{}
+	}
+	allow, ask, deny := Rules()
+	added := false
+	for _, l := range []struct {
+		key   string
+		rules []string
+	}{{"allow", allow}, {"ask", ask}, {"deny", deny}} {
+		have, err := rules(perms[l.key])
+		if err != nil {
+			return b, nil
+		}
+		for _, r := range l.rules {
+			if !slices.Contains(have, r) && !slices.Contains(seen, r) {
+				have = append(have, r)
+				added = true
+			}
+		}
+		if len(have) > 0 {
+			perms[l.key] = have
+		}
+	}
+	if !added {
+		return b, offer(path, seen)
+	}
+	s["permissions"] = perms
+	out, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, '\n')
+	backup := path + ".before-ox"
+	if _, err := os.Stat(backup); errors.Is(err, fs.ErrNotExist) {
+		if err := os.WriteFile(backup, b, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, out, 0o600); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return nil, err
+	}
+	return out, offer(path, seen)
+}
+
+// ensureSettings reads his file, writing the defaults when there's none.
+func ensureSettings(path string) ([]byte, bool, error) {
 	b, err := os.ReadFile(path)
 	if err == nil {
-		return b, nil
+		return b, false, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
-		return os.ReadFile(path) // another chat wrote it first
+		b, err := os.ReadFile(path) // another chat wrote it first
+		return b, false, err
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	b = defaultSettings()
 	if _, err := f.Write(b); err != nil {
 		f.Close()
 		os.Remove(path)
-		return nil, err
+		return nil, false, err
 	}
-	return b, f.Close()
+	return b, true, f.Close()
 }
 
 // chatSettings is what a chat's claude runs with: his file plus the floor.
-func chatSettings(path string) ([]byte, error) {
+func chatSettings(path string, r role) ([]byte, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
 	b, err := EnsureSettings(path)
 	if err != nil {
 		return nil, err
@@ -212,16 +314,55 @@ func chatSettings(path string) ([]byte, error) {
 	if s == nil {
 		return nil, &SettingsError{path, errors.New("it isn't a JSON object")}
 	}
-	if err := floor(s); err != nil {
+	if err := floor(s, r); err != nil {
 		return nil, &SettingsError{path, err}
 	}
 	return json.MarshalIndent(s, "", "  ")
 }
 
-// floor adds what Drover always runs with, whatever his file says: bypass
+// role is which rules a chat runs under. Drover itself changes things only
+// through ox's tools; a chat that continues a desktop thread or flies a
+// run works on code, as the thread or run did, and asks with a card.
+type role int
+
+const (
+	roleWork role = iota
+	roleDrover
+)
+
+// roleOf is a chat's role.
+func roleOf(m Meta) role {
+	if m.Thread == "" && m.Run == "" {
+		return roleDrover
+	}
+	return roleWork
+}
+
+// noEdits are refused for Drover itself, whatever his file allows: it
+// never edits a file. A change on this machine goes through ox's change
+// tool, a change to a repo to the crew.
+var noEdits = []string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash(ox card add *)"}
+
+// explorerRules let Drover hand wide reads to its read-only explorer.
+var explorerRules = []string{"Agent(" + ExplorerAgent + ")", "Task(" + ExplorerAgent + ")"}
+
+// otherAgents are Claude's built-in subagents and skills, refused for
+// Drover: a subagent with every tool, or a skill whose allowed-tools grant
+// more, would get past what Drover itself may do. The explorer is the one
+// subagent it runs.
+var otherAgents = func() []string {
+	out := []string{"Skill"}
+	for _, a := range []string{"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide"} {
+		out = append(out, "Agent("+a+")", "Task("+a+")")
+	}
+	return out
+}()
+
+// floor adds what a chat always runs with, whatever his file says: bypass
 // mode can't be turned on mid-chat, the secret denies are in place, and
-// nothing hands Claude an API key.
-func floor(s map[string]any) error {
+// nothing hands Claude an API key. Drover itself also gets no file edits,
+// ox's typed tools and its explorer.
+func floor(s map[string]any, r role) error {
 	perms := map[string]any{}
 	if raw, ok := s["permissions"]; ok && raw != nil {
 		p, ok := raw.(map[string]any)
@@ -234,9 +375,23 @@ func floor(s map[string]any) error {
 	if err != nil {
 		return fmt.Errorf(`"permissions.deny" %w`, err)
 	}
-	for _, r := range secrets {
-		if !slices.Contains(deny, r) {
-			deny = append(deny, r)
+	need := secrets
+	if r == roleDrover {
+		need = slices.Concat(secrets, noEdits, otherAgents)
+		allow, err := rules(perms["allow"])
+		if err != nil {
+			return fmt.Errorf(`"permissions.allow" %w`, err)
+		}
+		for _, t := range slices.Concat(ToolRules(), explorerRules) {
+			if !slices.Contains(allow, t) {
+				allow = append(allow, t)
+			}
+		}
+		perms["allow"] = allow
+	}
+	for _, rule := range need {
+		if !slices.Contains(deny, rule) {
+			deny = append(deny, rule)
 		}
 	}
 	perms["deny"] = deny

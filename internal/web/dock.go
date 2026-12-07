@@ -25,6 +25,8 @@ type dockData struct {
 	Cards  []CardView
 	More   int
 	Token  string
+	Plan   planPin
+	Queued string
 }
 
 // dock lays out the dock from the last build and the docked chat.
@@ -32,10 +34,23 @@ func (s *Server) dock(sh shot, now time.Time) *dockData {
 	if s.Chats == nil {
 		return nil
 	}
-	d := &dockData{State: drover.StateYours, Token: s.csrf()}
+	d := &dockData{State: drover.StateYours, Token: s.csrf(), Plan: planPin{ID: "dock-plan"}}
+	if meta, ok := s.Chats.Main(); ok {
+		d.Chat, d.State, d.Queued = meta.ID, meta.State, meta.Queued
+		d.Plan = pinOf("dock-plan", meta.Plan)
+		evs, _ := s.Chats.Store().Events(meta.ID)
+		blocks := drover.Blocks(evs, meta.State)
+		if len(blocks) > dockTurns {
+			blocks = blocks[len(blocks)-dockTurns:]
+		}
+		s.fillRaised(blocks)
+		d.Blocks = blocks
+	}
+	// A card raised in the dock's own chat shows there, not twice.
+	inChat := raisedIDs(d.Blocks)
 	n := 0
 	for _, v := range sh.today.cards() {
-		if v.Chat {
+		if v.Chat || inChat[v.ID] {
 			continue
 		}
 		n++
@@ -44,15 +59,6 @@ func (s *Server) dock(sh shot, now time.Time) *dockData {
 		}
 	}
 	d.More = n - len(d.Cards)
-	if meta, ok := s.Chats.Main(); ok {
-		d.Chat, d.State = meta.ID, meta.State
-		evs, _ := s.Chats.Store().Events(meta.ID)
-		blocks := drover.Blocks(evs, meta.State)
-		if len(blocks) > dockTurns {
-			blocks = blocks[len(blocks)-dockTurns:]
-		}
-		d.Blocks = blocks
-	}
 	return d
 }
 

@@ -27,6 +27,12 @@ type rig struct {
 
 func newRig(t *testing.T, env ...string) *rig {
 	t.Helper()
+	return newRigWith(t, nil, env...)
+}
+
+// newRigWith is newRig with its Config changed first.
+func newRigWith(t *testing.T, edit func(*Config), env ...string) *rig {
+	t.Helper()
 	bin, err := filepath.Abs("testdata/fakeclaude")
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +42,9 @@ func newRig(t *testing.T, env ...string) *rig {
 	r := &rig{t: t, out: t.TempDir(), store: &Store{Dir: filepath.Join(t.TempDir(), "chats")}}
 	base := append(os.Environ(), "FAKE_OUT="+r.out, "FAKE_HELLO="+hello, "FAKE_AUTH="+auth)
 	r.cfg = Config{Store: r.store, Bin: bin, Dir: t.TempDir(), Env: append(base, env...)}
+	if edit != nil {
+		edit(&r.cfg)
+	}
 	r.start()
 	t.Cleanup(func() {
 		r.m.Shutdown(5 * time.Second)
@@ -53,6 +62,20 @@ func (r *rig) start() {
 	m = NewManager(cfg)
 	m.Recover()
 	r.m = m
+}
+
+// startWork starts a chat that works on code, as a flown run's does: it
+// asks with permission cards, where Drover itself has ox's tools.
+func (r *rig) startWork(text string) (Meta, error) {
+	meta, err := r.store.Create("work", nil, "", time.Now())
+	if err != nil {
+		return Meta{}, err
+	}
+	meta, err = r.store.Update(meta.ID, time.Now(), func(c *Meta) { c.Run = "g1-1" })
+	if err != nil {
+		return Meta{}, err
+	}
+	return meta, r.m.Send(meta.ID, text)
 }
 
 // restart is ox serve stopping and starting again.
@@ -206,10 +229,15 @@ func TestChatRunsWithTheSafeFlagsInItsFolder(t *testing.T) {
 	if _, err := os.Stat(r.m.SettingsPath()); err != nil {
 		t.Errorf("Drover's settings file wasn't written: %v", err)
 	}
-	for _, bad := range []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "bypassPermissions", "--bare", "--setting-sources", "--strict-mcp-config"} {
+	for _, bad := range []string{"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "bypassPermissions", "--bare", "--strict-mcp-config"} {
 		if slices.Contains(args, bad) {
 			t.Errorf("claude got %s: %v", bad, args)
 		}
+	}
+	// Drover loads only his user settings (TestDroverRefusesARawWrite);
+	// nothing else picks which settings load.
+	if i := slices.Index(args, "--setting-sources"); i >= 0 && args[i+1] != "user" {
+		t.Errorf("--setting-sources %s: %v", args[i+1], args)
 	}
 	pwd, _ := os.ReadFile(filepath.Join(r.out, "pwd"))
 	if got, _ := filepath.EvalSymlinks(strings.TrimSpace(string(pwd))); got != mustReal(t, r.cfg.Dir) {
@@ -268,7 +296,7 @@ func TestChatEnvironmentCarriesNoKeys(t *testing.T) {
 
 func TestPermitCardAllowOnce(t *testing.T) {
 	r := newRig(t)
-	meta, _ := r.m.Start("permit please", nil)
+	meta, _ := r.startWork("permit please")
 	r.waitState(meta.ID, StatePermit)
 	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
 	if card.Tool != "Bash" || !strings.Contains(string(card.Input), `"command":"touch probe"`) {
@@ -293,7 +321,7 @@ func TestPermitCardAllowOnce(t *testing.T) {
 
 func TestPermitCardDeny(t *testing.T) {
 	r := newRig(t)
-	meta, _ := r.m.Start("permit please", nil)
+	meta, _ := r.startWork("permit please")
 	r.waitState(meta.ID, StatePermit)
 	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
 	if err := r.m.Decide(meta.ID, card.ID, Deny); err != nil {
@@ -381,7 +409,7 @@ func TestStopEndsAProcessThatIgnoresTheInterrupt(t *testing.T) {
 
 func TestStopWithdrawsAnOpenCard(t *testing.T) {
 	r := newRig(t)
-	meta, _ := r.m.Start("permit please", nil)
+	meta, _ := r.startWork("permit please")
 	r.waitState(meta.ID, StatePermit)
 	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
 	if err := r.m.Stop(meta.ID); err != nil {
@@ -429,7 +457,7 @@ func TestIdleProcessCloses(t *testing.T) {
 
 func TestSweepLeavesAWaitingCard(t *testing.T) {
 	r := newRig(t)
-	meta, _ := r.m.Start("permit please", nil)
+	meta, _ := r.startWork("permit please")
 	r.waitState(meta.ID, StatePermit)
 	r.m.Sweep(time.Now().Add(IdleAfter + time.Hour))
 	time.Sleep(100 * time.Millisecond)
@@ -440,7 +468,7 @@ func TestSweepLeavesAWaitingCard(t *testing.T) {
 
 func TestRestartMidTurnEndsTheTurnAndItsCard(t *testing.T) {
 	r := newRig(t)
-	meta, _ := r.m.Start("permit please", nil)
+	meta, _ := r.startWork("permit please")
 	r.waitState(meta.ID, StatePermit)
 	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
 
@@ -752,7 +780,7 @@ func TestQueuedReplyWaitsUntilSent(t *testing.T) {
 
 func TestPermitCardAskWhy(t *testing.T) {
 	r := newRig(t)
-	meta, _ := r.m.Start("permit please", nil)
+	meta, _ := r.startWork("permit please")
 	r.waitState(meta.ID, StatePermit)
 	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
 	if err := r.m.Decide(meta.ID, card.ID, Why); err != nil {

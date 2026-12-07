@@ -11,6 +11,10 @@
 #   stuck    starts a turn and never ends it, ignoring an interrupt
 #   authfail replays $FAKE_AUTH (Claude Code signed out)
 #   wake     answers, then starts a turn of its own, as a background task does
+#   steer    starts a tool call, takes the next line as a message sent
+#            mid-turn and echoes it back as --replay-user-messages does,
+#            then ends the turn saying what it read
+#   wait     takes a second over its turn, then ends it
 # A --resume of a session it never made fails like Claude does when
 # $FAKE_LOST is set. With --fork-session it answers as a new session.
 out=${FAKE_OUT:?}
@@ -89,6 +93,16 @@ while IFS= read -r line; do
       exit 0 ;;
     *authfail*)
       cat "${FAKE_AUTH:?}" ;;
+    *steer*)
+      printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_steer","name":"Bash","input":{"command":"ox now"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$session"
+      IFS= read -r next
+      text=$(printf '%s' "$next" | sed -n 's/.*"content":"\([^"]*\)".*/\1/p')
+      printf '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_steer","type":"tool_result","content":"nothing waits","is_error":false}]},"session_id":"%s"}\n' "$session"
+      printf '{"type":"user","message":{"role":"user","content":"%s"},"isReplay":true,"session_id":"%s"}\n' "$text" "$session"
+      say "read: $text"; result "read" ;;
+    *wait*)
+      sleep 1
+      say "waited"; result "waited" ;;
     *wake*)
       say "started a background task"; result "started"
       sleep 1

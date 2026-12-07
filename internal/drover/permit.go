@@ -19,11 +19,38 @@ type permitIn struct {
 }
 
 // PermitHandler serves the "ox" MCP server Claude reaches through the chat's
-// --mcp-config. Its one tool, permit, shows the call as a card and answers
-// once Ashvin does. A request without the token of a running chat's process
-// is refused; Claude Code hides the tool from the model itself.
+// --mcp-config. A request without the token of a running chat's process is
+// refused; Claude Code hides the permit tool from the model itself.
+//
+// Drover itself gets ox's typed tools, and its permit tool refuses
+// anything its rules don't allow, but the one exact call a Send or Delete
+// card's Go covers. A chat that continues a desktop thread or flies a run
+// gets only the permit tool, which shows the call as a card and answers
+// once Ashvin does.
 func (m *Manager) PermitHandler() http.Handler {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "ox", Version: "1"}, nil)
+	work := mcp.NewServer(&mcp.Implementation{Name: "ox", Version: "1"}, nil)
+	m.addPermit(work)
+	drover := mcp.NewServer(&mcp.Implementation{Name: "ox", Version: "1"}, nil)
+	m.addPermit(drover)
+	m.addTools(drover)
+	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		if chat, ok := m.chatFor(r.Header); ok {
+			if meta, err := m.cfg.Store.Get(chat); err == nil && roleOf(meta) == roleDrover {
+				return drover
+			}
+		}
+		return work
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := m.chatFor(r.Header); !ok {
+			http.Error(w, "unknown chat", http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func (m *Manager) addPermit(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "permit",
 		Description: "Ox's permission prompt: shows the tool call to Ashvin in the chat and returns his answer.",
@@ -36,18 +63,26 @@ func (m *Manager) PermitHandler() http.Handler {
 		if !ok {
 			return answer(Deny, nil), nil, nil
 		}
+		meta, err := m.cfg.Store.Get(chat)
+		if err != nil {
+			return answer(Deny, nil), nil, nil
+		}
+		if roleOf(meta) == roleDrover {
+			if ok, why := m.gate(chat, in.ToolName, in.Input); !ok {
+				return refuse(why), nil, nil
+			}
+			return answer(Allow, in.Input), nil, nil
+		}
 		input, _ := json.Marshal(in.Input)
 		decision := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input)
 		return answer(decision, in.Input), nil, nil
 	})
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := m.chatFor(r.Header); !ok {
-			http.Error(w, "unknown chat", http.StatusUnauthorized)
-			return
-		}
-		h.ServeHTTP(w, r)
-	})
+}
+
+// refuse is the permit tool's no, with why.
+func refuse(why string) *mcp.CallToolResult {
+	b, _ := json.Marshal(map[string]any{"behavior": "deny", "message": why})
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
 }
 
 // answer is the permit tool's reply in the shape Claude Code reads: allow

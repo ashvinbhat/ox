@@ -10,6 +10,40 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- Drover's typed tools, in the dock and a Drover chat's page. Drover
+  changes things only through ox's tools, and each tool writes its own
+  card from what it does. A change on this machine (memory files, skills,
+  `drover/settings.json`, `tracks.yaml`, `stops.md`) is a Needs-your-OK
+  card: why, what Do it changes, the exact diff under Details, and Undo.
+  Snoozing or dropping an ask, adding a yoke task, logging a decision and
+  saving a memory just happen, each a ✓ line in the chat with Undo, which
+  puts back exactly what was there and only if nobody changed it since
+  (`drover.memory_saves: ask` in ox.yaml makes a memory save ask first).
+  Crew work is a goal's Start card with Change the brief. Send, Delete,
+  Merge, Call and Fact are their cards, headed by what the call does;
+  Drover's own words are marked as Drover's. Go on a Send or Delete lets
+  through the one exact call you read, once, within the hour; a Bash send
+  is only a `gh` comment and a Bash delete one plain command. Only your
+  click on Today or in a Drover chat carries a card out: `ox card answer`
+  and Drover's run messages never do. Drover can't snooze or drop a run's
+  card or a Merge card. Message a run, stop a run, and Stop everything are
+  tools; turning it back on is your click only. Drover hears what you
+  undid in its next message. Every act goes in `~/.ox/drover/acts.json`
+  for the evening note.
+- Plan first: an ask that takes more than one change shows as a plan, a
+  Start card on Today and pinned in the chat, with Go and Change the plan.
+  Nothing changes before Go; then each step shows working, done or skipped
+  as Drover goes, and Stop marks the one it was on.
+- Talk to Drover while it works: a message lands after its current tool
+  call and before its next step ("Drover read this before its next step"),
+  or After it's done holds it until the turn ends, with Take it back.
+- Long output goes to a file: `look` (ox now, a PR's diff or checks, a
+  run's log, the journal) keeps the full text in the chat's folder and
+  gives Drover the last 40 lines and the path; the chat shows one folded
+  line (#587).
+- Drover's explorer subagent for wide reads: Read, Grep and Glob only,
+  under Drover's secret denies; no other subagent or skill runs for
+  Drover (#590).
 - Goals and runs in `ox serve`: a goal is one end state (its title, what's
   true when it's done, how you'll know, and the brief), reached by runs,
   each in its own worktree on Claude or Codex. A goal starts as a Start
@@ -444,6 +478,16 @@ mission harness is frozen.
   (`internal/version.Version`); the release workflow and Makefile both set it.
 
 ### Changed
+- Drover never runs a raw command that writes: its permit tool refuses
+  anything its rules don't allow, with no card to allow it, and points it
+  at ox's tools and the crew. Edit, Write and `ox card add` are off for
+  Drover. It loads only your user settings beside its own, so a folder's
+  allow rules can't let a write past ox. Thread forks and You-fly runs keep
+  their permission cards.
+- Drover's settings floor adds the defaults your `~/.ox/drover/settings.json`
+  lacks, once each, keeping every edit of yours (a default you take out
+  stays out), with a copy of your file as `settings.json.before-ox` (#596).
+  A change card to that file only adds or removes named permission rules.
 - A sub-thread raises its stop as a card (`ox card add`, with its pick,
   what Go does, the undo and a Send's exact text), and its report says
   which card it raised (CLAUDE.md's Stops rule).

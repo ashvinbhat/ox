@@ -63,7 +63,7 @@
 {{- with $t.TrackGoal}}<p class="sub track-goal">{{.}}</p>{{end}}
 {{- with $t.Move}}
 <section class="card move" id="card-{{.ID}}" data-id="{{.ID}}" aria-labelledby="move-h">
-<div class="move-meta"><h2 id="move-h" class="eyebrow">YOUR MOVE</h2><span class="chip {{.Tone}}">{{.Kind}}</span>{{with .TrackName}}<span class="chip grey">{{.}}</span>{{end}}<span class="sub when">{{.Waited}}</span>{{if not .Chat}}{{template "cardmore" (cardIn . "today" $.Chats)}}{{end}}</div>
+<div class="move-meta"><h2 id="move-h" class="eyebrow">YOUR MOVE</h2><span class="chip {{.Tone}}">{{.Chip}}</span>{{with .TrackName}}<span class="chip grey">{{.}}</span>{{end}}<span class="sub when">{{.Waited}}</span>{{if not .Chat}}{{template "cardmore" (cardIn . "today" $.Chats)}}{{end}}</div>
 <b class="move-q">{{.Question}}</b>
 {{- if .Chat}}
 <p class="sub">From the chat {{.Where}}. Open it to allow or deny.</p>
@@ -82,7 +82,7 @@
 {{- range .}}
 <li class="crow nav" id="card-{{.ID}}" data-id="{{.ID}}" tabindex="-1">
 <div class="crow-line">
-<span class="chip {{.Tone}}">{{.Kind}}</span>{{if .TrackName}}<span class="chip grey">{{.TrackName}}</span>{{else}}<span class="nochip"></span>{{end}}
+<span class="chip {{.Tone}}">{{.Chip}}</span>{{if .TrackName}}<span class="chip grey">{{.TrackName}}</span>{{else}}<span class="nochip"></span>{{end}}
 {{- if .Chat}}<a class="crow-text" href="{{href .Open}}">{{.Question}}</a>
 {{- else}}<button type="button" class="crow-text" data-expand aria-expanded="false" aria-controls="cf-{{.ID}}">{{.Question}}</button>{{end}}
 {{- if .Main.URL}}<a class="btn soft sm main" href="{{href .Main.URL}}"{{if .Main.NewTab}} target="_blank" rel="noopener noreferrer"{{end}}>{{.Main.Label}}{{if .Main.NewTab}} ↗<span class="sr"> (opens in a new tab)</span>{{end}}</a>
@@ -136,12 +136,17 @@
 {{- if $v.Brief}}
 <div class="brief"><span class="eyebrow">THE BRIEF</span><div class="brief-text">{{$v.Brief}}</div></div>
 {{- end}}
+{{- with $v.Steps}}
+<ol class="csteps">{{range .}}<li><span class="cstep-text">{{.Text}}</span>{{with .Tag}}<span class="chip grey">{{.}}</span>{{end}}</li>{{end}}</ol>
+{{- end}}
 <dl class="facts">
+{{- range $v.Facts}}<dt>{{.K}}</dt><dd>{{.V}}</dd>{{end}}
 {{- with $v.Pick}}<dt>Drover's pick</dt><dd>{{.}}</dd>{{end}}
 {{- with $v.Go}}<dt>Go does</dt><dd>{{.}}</dd>{{end}}
 {{- with $v.Undo}}<dt>Undo</dt><dd>{{.}}</dd>{{end}}
 {{- if $v.Where}}<dt>From</dt><dd>{{$v.Where}}{{if $v.Open}} · <a href="{{href $v.Open}}">Open it</a>{{end}}</dd>{{end}}
 </dl>
+{{- with $v.Detail}}<details class="cdetail"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>Details: the exact change</summary><pre>{{.}}</pre></details>{{end}}
 {{- if $v.Behind}}<p class="sub">{{if eq $v.Behind 1}}1 more card on this goal waits{{else}}{{$v.Behind}} more cards on this goal wait{{end}} behind this one.</p>{{end}}
 {{- if $v.Unneeded}}<p class="sub">You said ox didn't need to ask you this. Answer it anyway; ox learns from it later.</p>{{end}}
 <div class="actions cbtns">
@@ -154,6 +159,7 @@
 {{- end}}
 {{- if $v.Edit}}<button type="button" class="btn soft sm" data-card-do="edit">Edit</button>{{end}}
 {{- with $v.BriefGoal}}<button type="button" class="btn soft sm" data-card-do="brief" data-goal="{{.}}">Change the brief</button>{{end}}
+{{- with $v.PlanChat}}<button type="button" class="btn soft sm" data-card-do="plan" data-chat="{{.}}">Change the plan</button>{{end}}
 {{- with $v.Snooze}}<button type="button" class="btn soft sm" data-card-do="snooze">{{.}}</button>{{end}}
 </div>
 </div>
@@ -174,14 +180,17 @@
 <aside class="card dock" id="dock" aria-label="Drover" data-chat="{{.Chat}}" data-state="{{.State}}">
 <div class="dock-head">{{template "mark"}}<b>Drover</b><span class="chip grey">one chat, every track</span>{{if .Chat}}<a class="dock-full" href="/chats/{{.Chat}}">Full chat</a>{{end}}</div>
 <div id="dock-cards">{{template "dockcards" .}}</div>
+{{template "planpin" .Plan}}
 <div class="dock-thread" id="dock-thread" aria-live="polite">{{range .Blocks}}{{template "block" .}}{{end}}</div>
 <p class="sub dock-hello" id="dock-hello"{{if .Blocks}} hidden{{end}}>Talk to Drover about anything, on any track. It answers here, and raises a card when it needs you.</p>
+<p class="held" id="dock-held"{{if not .Queued}} hidden{{end}}><span>Goes when Drover's done: <q id="dock-held-text">{{.Queued}}</q></span><button type="button" class="btn soft sm" id="dock-unqueue">Take it back</button></p>
 <p class="say-error" id="dock-error" role="alert" hidden></p>
 <div class="dock-about" id="dock-about" hidden><span class="chip grey">About</span><span class="dock-about-text" id="dock-about-text"></span><button type="button" class="dock-about-x" id="dock-about-x" aria-label="Not about this card">×</button></div>
 <form class="dock-say" id="dock-say" autocomplete="off">
 <label for="dock-box" class="sr">Talk to Drover</label>
 <textarea id="dock-box" rows="1" placeholder="Talk to Drover"></textarea>
 <button type="button" class="btn soft sm dock-stop" id="dock-stop">Stop</button>
+<button type="button" class="btn soft sm dock-after" id="dock-after" title="Send when Drover's done, not before its next step">After it's done</button>
 <button type="submit" class="send" aria-label="Send"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 L9 4"/><path d="M4.5 8.5 L9 4 L13.5 8.5"/></svg></button>
 </form>
 </aside>
@@ -193,7 +202,7 @@
 <h2 class="eyebrow" id="dock-cards-h">WAITING ON YOU</h2>
 <ul>
 {{- range .}}
-<li class="dcard" data-id="{{.ID}}"><details><summary><span class="chip {{.Tone}}">{{.Kind}}</span><span class="dcard-q">{{.Question}}</span></summary>{{template "cardfull" (cardIn . "drover" false)}}</details></li>
+<li class="dcard" data-id="{{.ID}}"><details><summary><span class="chip {{.Tone}}">{{.Chip}}</span><span class="dcard-q">{{.Question}}</span></summary>{{template "cardfull" (cardIn . "drover" false)}}</details></li>
 {{- end}}
 </ul>
 {{- with $.More}}<a class="dock-more" href="/">{{.}} more on Today</a>{{end}}
@@ -328,7 +337,7 @@
 <section class="sec" aria-labelledby="goal-card-h">
 <h2 id="goal-card-h" class="eyebrow">ITS ONE OPEN CARD</h2>
 {{- with $d.Card}}
-<a class="card goal-card" href="{{href $d.CardURL}}"><span class="chip {{.Tone}}">{{.Kind}}</span><b>{{.Question}}</b>{{if $d.Behind}}<span class="sub goal-behind">{{$d.Behind}} more {{if eq $d.Behind 1}}waits{{else}}wait{{end}} behind it</span>{{end}}</a>
+<a class="card goal-card" href="{{href $d.CardURL}}"><span class="chip {{.Tone}}">{{.Chip}}</span><b>{{.Question}}</b>{{if $d.Behind}}<span class="sub goal-behind">{{$d.Behind}} more {{if eq $d.Behind 1}}waits{{else}}wait{{end}} behind it</span>{{end}}</a>
 {{- else}}
 <p class="card quiet-note">Nothing waits on you here.</p>
 {{- end}}
@@ -378,7 +387,7 @@
 </div>
 <p class="run-what"><b>This run:</b> {{if $r.Brief}}{{$r.Brief}}{{else}}{{$r.Title}}{{end}} <span class="sub">Run {{$r.N}} of {{$d.Of}} in the goal “{{$d.G.Title}}”.</span></p>
 {{- if $d.ChatURL}}<p class="fly-here"><span class="chip lavender">You fly</span> You have the controls. <a href="{{href $d.ChatURL}}">Open its chat</a></p>{{end}}
-{{- with $d.Card}}<a class="goal-card waits" href="{{href $d.CardURL}}"><span class="chip {{.Tone}}">{{.Kind}}</span><b>{{.Question}}</b><span class="sub goal-behind">Answer it on Today</span></a>{{end}}
+{{- with $d.Card}}<a class="goal-card waits" href="{{href $d.CardURL}}"><span class="chip {{.Tone}}">{{.Chip}}</span><b>{{.Question}}</b><span class="sub goal-behind">Answer it on Today</span></a>{{end}}
 <ol class="steps">
 {{- range $d.Steps}}
 <li class="step s-{{.Mark}}"><span class="mark m-{{.Mark}}" aria-hidden="true">{{if eq .Mark "done"}}✓{{else if eq .Mark "stopped"}}✕{{end}}</span><span class="step-text">{{if eq .Mark "now"}}<b>{{.Text}}</b>{{else}}{{.Text}}{{end}}</span><span class="sub step-when">{{.When}}</span>{{if or .Note .Link}}<span></span><span class="sub step-note">{{.Note}}{{with .Link}} <a href="{{href .}}" target="_blank" rel="noopener noreferrer">The PR ↗<span class="sr"> (opens in a new tab)</span></a>{{end}}</span>{{end}}</li>

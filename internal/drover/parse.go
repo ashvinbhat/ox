@@ -20,6 +20,9 @@ type line struct {
 	// API's streaming events; a subagent's carry its parent tool call.
 	Event  *streamEvent `json:"event"`
 	Parent *string      `json:"parent_tool_use_id"`
+	// IsReplay marks his message echoed back as Claude takes it in
+	// (--replay-user-messages): mid-turn, before its next step.
+	IsReplay bool `json:"isReplay"`
 }
 
 type streamEvent struct {
@@ -50,6 +53,7 @@ type parsed struct {
 	failed  bool   // the turn ended in an error
 	delta   string // more of the text Drover is writing
 	reset   bool   // the text written so far is done: logged, or a new message began
+	replay  string // his message, as Claude took it in
 }
 
 // resultMax keeps a tool's output in the log short: the chat shows a peek,
@@ -104,6 +108,13 @@ func parse(raw []byte) parsed {
 			}
 		}
 	case "user":
+		if l.IsReplay {
+			var text string
+			if json.Unmarshal(msg.Content, &text) == nil {
+				p.replay = text
+			}
+			return p
+		}
 		for _, b := range blocks {
 			if b.Type == "tool_result" {
 				p.events = append(p.events, Event{Kind: KindResult, ID: b.ToolUseID, Text: clipBytes(toolText(b.Content), resultMax), IsError: b.IsError})

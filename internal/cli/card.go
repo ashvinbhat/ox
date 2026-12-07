@@ -190,20 +190,19 @@ prints it): Go covers only that text. A card already answered elsewhere, or
 withdrawn, says so and changes nothing. Only his answer goes here: never
 answer a card for him.
 
-Run in a Drover chat, the answer counts as given there. ox serve passes it
-on to whoever asked: the thread that raised the card, or another Drover
-chat. One this chat or this thread raised is already heard.`,
+It's recorded as answered from the command line: it never carries out a
+change, send or plan Drover raised the card for; only his click does. ox
+serve passes it on to whoever asked: the thread that raised the card, or
+another Drover chat. One this chat or this thread raised is already heard.`,
 	Args:         cobra.ExactArgs(2),
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c := requireConfig()
 		now := time.Now()
 		chat, thread := os.Getenv(drover.ChatEnv), os.Getenv(desktop.HostEnv)
-		where := cards.InCLI
-		if chat != "" {
-			where = cards.InDrover
-		}
-		out, err := cards.Answer(c.Home, args[0], args[1], cardHash, where, now)
+		// Always from the command line, wherever it runs: only his click
+		// on a page counts as his, and carries out what a card asked for.
+		out, err := cards.Answer(c.Home, args[0], args[1], cardHash, cards.InCLI, now)
 		var taken *cards.Taken
 		if errors.As(err, &taken) {
 			return fmt.Errorf("%s: %w", args[0], err)

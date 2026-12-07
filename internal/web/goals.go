@@ -196,6 +196,7 @@ func goalCard(v *CardView, src string, gs []goals.Goal) {
 			if g.Approved.IsZero() && g.Card == v.ID {
 				v.BriefGoal = g.ID
 			}
+			v.Facts = []Fact{{"Repo", tilde(g.Repo)}, {"Done when", g.DoneWhen}, {"Comes back as", "a PR you review"}}
 		}
 	}
 }

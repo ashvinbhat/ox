@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -26,6 +29,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/park"
 	"github.com/ashvinbhat/ox/internal/tracks"
 	"github.com/ashvinbhat/ox/internal/web"
+	"github.com/ashvinbhat/ox/internal/yokecli"
 )
 
 // AddrEnv overrides where ox serve listens.
@@ -114,7 +118,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	srv.AllowRemote = serveAllowRemote
 	srv.OxHome = cfg.Home
 	srv.Refresh = func(now time.Time) { refreshPRsIfDue(cfg.Home, now) }
-	chats, dir, err := droverChats(cfg.Home, ln.Addr().String(), srv.Changed)
+	chats, dir, err := droverChats(cfg.Home, ln.Addr().String(), cfg.Drover.MemoryAsk(), srv.Changed)
 	if err != nil {
 		return err
 	}
@@ -133,6 +137,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	srv.Engine = eng
+	chats.SetEngine(eng)
 	go eng.Run()
 	go sweepChats(ctx, chats)
 	defer chats.Shutdown(5 * time.Second)
@@ -196,11 +201,12 @@ func threadWaits(in web.Inputs, forked map[string]bool) []engine.ThreadWait {
 // environment cleaned of every Anthropic and Claude variable and every
 // secrets.env name, in OX_DROVER_DIR or the folder ox serve starts in. Chats
 // that were mid-turn when the last server stopped end, saying so.
-func droverChats(oxHome, addr string, changed func()) (*drover.Manager, string, error) {
+func droverChats(oxHome, addr string, memoryAsk bool, changed func()) (*drover.Manager, string, error) {
 	cfg, err := droverConfig(oxHome, addr, changed)
 	if err != nil {
 		return nil, "", err
 	}
+	cfg.MemoryAsk = memoryAsk
 	m := drover.NewManager(cfg)
 	m.Recover()
 	return m, cfg.Dir, nil
@@ -226,7 +232,47 @@ func droverConfig(oxHome, addr string, changed func()) (drover.Config, error) {
 		PermitURL: "http://" + addr + "/drover/mcp",
 		Settings:  drover.SettingsPath(oxHome),
 		OnChange:  changed,
+		Tasks:     droverTasks{},
+		Ox:        oxBinary(),
 	}, nil
+}
+
+// oxBinary is this ox, for Drover's looks: the same build ox serve runs.
+func oxBinary() string {
+	if exe, err := os.Executable(); err == nil {
+		return exe
+	}
+	return "ox"
+}
+
+// droverTasks adds and drops yoke tasks for Drover's tools. The title goes
+// after --, so it's never read as a flag.
+type droverTasks struct{}
+
+func (droverTasks) Add(title string, tags []string, priority int, body string) (int, error) {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	key := "drover:" + hex.EncodeToString(b)
+	args := []string{"add", "-k", key, "-p", strconv.Itoa(priority)}
+	for _, t := range tags {
+		args = append(args, "-t", t)
+	}
+	if body != "" {
+		args = append(args, "--body="+body)
+	}
+	if _, err := yokecli.Exec(append(args, "--", title)...); err != nil {
+		return 0, err
+	}
+	t, err := yokecli.Get(key)
+	if err != nil {
+		return 0, err
+	}
+	return t.Seq, nil
+}
+
+func (droverTasks) Drop(n int) error {
+	_, err := yokecli.Exec("drop", strconv.Itoa(n))
+	return err
 }
 
 // sweepChats closes chat processes that have been quiet for the idle time.

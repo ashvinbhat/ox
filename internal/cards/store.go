@@ -217,6 +217,9 @@ func Edit(oxHome, id, text string, now time.Time) (Card, error) {
 		if c.Kind != Send {
 			return errors.New("only a Send card has text to edit")
 		}
+		if c.Fixed {
+			return errors.New("this text is part of the exact call the card makes, so it can't change here: ask Drover for it again with the new text")
+		}
 		if c.State == Withdrawn {
 			return &Taken{Card: *c}
 		}
@@ -272,6 +275,19 @@ func Withdraw(oxHome, id, why string, now time.Time) (Card, error) {
 			return &Taken{Card: *c}
 		}
 		c.State, c.Why = Withdrawn, oneLine(why)
+		return nil
+	})
+}
+
+// Restore puts back a card withdrawn with exactly why: an Undo of the
+// withdraw, and nothing else. A card withdrawn for another reason, or one
+// he answered, stays as it is.
+func Restore(oxHome, id, why string, now time.Time) (Card, error) {
+	return update(oxHome, id, now, func(c *Card) error {
+		if c.State != Withdrawn || c.Why != oneLine(why) {
+			return &Taken{Card: *c}
+		}
+		c.State, c.Why, c.Auto = Open, "", false
 		return nil
 	})
 }

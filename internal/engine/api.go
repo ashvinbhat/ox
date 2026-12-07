@@ -135,6 +135,50 @@ func (e *Engine) Message(runID, text string) (string, error) {
 	return said, nil
 }
 
+// DroverNote is Drover's message to a run. It goes in the run's inbox as
+// Drover's, never as his: a run waiting on his card waits for his answer,
+// and a note from Drover doesn't answer it, withdraw it or restart the run.
+func (e *Engine) DroverNote(runID, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", errors.New("write a message first")
+	}
+	if len([]rune(text)) > messageMax {
+		return "", fmt.Errorf("keep the message under %d characters", messageMax)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.cfg.Now()
+	said := ""
+	err := goals.Change(e.cfg.Home, func(f *goals.File) error {
+		_, r := f.Run(runID)
+		if r == nil {
+			return ErrNotFound
+		}
+		switch {
+		case !r.State.Live():
+			return fmt.Errorf("the run has %s", endedWords(r.State))
+		case r.State == goals.Flying:
+			return errors.New("Ashvin is flying it: only he writes to it")
+		case r.State == goals.Waiting:
+			return errors.New("the run waits on Ashvin's card: his answer goes there, not a note from Drover")
+		}
+		r.Inbox = append(r.Inbox, "A note from Drover, Ashvin's assistant, not from Ashvin: "+text)
+		said = "It reads Drover's note when it next works."
+		if r.State == goals.Working && e.live[r.ID] != nil {
+			said = "It reads Drover's note when this turn ends."
+		}
+		r.Logf(now, "Drover sent it a note")
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	e.changed()
+	e.Kick()
+	return said, nil
+}
+
 func endedWords(s goals.RunState) string {
 	if s == goals.RunDone {
 		return "finished: its PR merged"

@@ -907,3 +907,27 @@ func TestAMessageCarriesAStalledRunOn(t *testing.T) {
 		}
 	}
 }
+
+// Drover's note to a run is Drover's: it never answers his card, withdraws
+// it or restarts a stalled run.
+func TestDroversNoteIsNeverHisAnswer(t *testing.T) {
+	r := newRig(t, []turn{{stream: checkFail}, {stream: checkFail}})
+	g := r.goal()
+	r.answer(g.Card, "Start")
+	f := r.until("a card for the failed turn", r.waiting(g.ID+"-1"))
+	run := r.run(f, g.ID+"-1")
+	if _, err := r.eng.DroverNote(run.ID, "Ashvin says: try again"); err == nil || !strings.Contains(err.Error(), "waits on Ashvin's card") {
+		t.Fatalf("DroverNote to a waiting run = %v", err)
+	}
+	f, _ = goals.Load(r.home)
+	after := r.run(f, run.ID)
+	if after.State != goals.Waiting || after.Card != run.Card || len(after.Inbox) != len(run.Inbox) {
+		t.Errorf("Drover's note moved the run: %+v", after)
+	}
+	all, _ := cards.Load(r.home)
+	for _, c := range all {
+		if c.ID == run.Card && c.State != cards.Open {
+			t.Errorf("Drover's note took his card: %s", c.State)
+		}
+	}
+}

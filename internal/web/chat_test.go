@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashvinbhat/ox/internal/asks"
 	"github.com/ashvinbhat/ox/internal/drover"
 )
 
@@ -92,6 +93,23 @@ func (c *chatServer) start(text string) string {
 		c.t.Fatalf("POST /chats answered %+v", out)
 	}
 	return out.ID
+}
+
+// startWork starts a chat that works on code, as a flown run's does: it
+// asks with permission cards, where Drover itself has ox's tools.
+func (c *chatServer) startWork(text string) string {
+	c.t.Helper()
+	meta, err := c.m.Store().Create("work", nil, "", time.Now())
+	if err == nil {
+		meta, err = c.m.Store().Update(meta.ID, time.Now(), func(m *drover.Meta) { m.Run = "g1-1" })
+	}
+	if err == nil {
+		err = c.m.Send(meta.ID, text)
+	}
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return meta.ID
 }
 
 func (c *chatServer) waitState(id string, want drover.State) {
@@ -182,7 +200,7 @@ func TestPermitCardRoundTripThroughThePage(t *testing.T) {
 	for _, d := range []string{drover.Allow, drover.Deny} {
 		t.Run(d, func(t *testing.T) {
 			c := newChatServer(t, Inputs{})
-			id := c.start("permit please")
+			id := c.startWork("permit please")
 			c.waitState(id, drover.StatePermit)
 
 			page := get(t, c.s.Handler(), "/chats/"+id).Body.String()
@@ -344,7 +362,7 @@ func TestTodayShowsChats(t *testing.T) {
 func TestChatPageForANewChatAndAMissingOne(t *testing.T) {
 	c := newChatServer(t, Inputs{})
 	page := get(t, c.s.Handler(), "/chats/new").Body.String()
-	for _, want := range []string{`<body class="chat-page" data-chat="" data-state="yours">`, `id="say-box"`, "Ask Drover anything.", `href="/">Back to Today</a>`, `aria-label="Today and tracks"`} {
+	for _, want := range []string{`<body class="chat-page" data-chat="" data-state="yours" data-steer="1">`, `id="say-box"`, "Ask Drover anything.", `href="/">Back to Today</a>`, `aria-label="Today and tracks"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("new chat page is missing %q", want)
 		}
@@ -429,7 +447,7 @@ func TestAnsweredCardsFoldOnThePage(t *testing.T) {
 	} {
 		t.Run(tc.decision, func(t *testing.T) {
 			c := newChatServer(t, Inputs{})
-			id := c.start("permit please")
+			id := c.startWork("permit please")
 			c.waitState(id, drover.StatePermit)
 			page := get(t, c.s.Handler(), "/chats/"+id).Body.String()
 			var acts []string
@@ -458,7 +476,7 @@ func TestAnsweredCardsFoldOnThePage(t *testing.T) {
 // card's answer, and the call doesn't run.
 func TestAskDroverWhyFromThePage(t *testing.T) {
 	c := newChatServer(t, Inputs{})
-	id := c.start("permit please")
+	id := c.startWork("permit please")
 	c.waitState(id, drover.StatePermit)
 	card := cardButtons.FindStringSubmatch(get(t, c.s.Handler(), "/chats/"+id).Body.String())[2]
 	res := c.post("/chats/"+id+"/permits/"+card, map[string]string{"decision": "why"})
@@ -477,5 +495,42 @@ func TestAskDroverWhyFromThePage(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusConflict {
 		t.Errorf("an unknown answer = %d, want 409", res.StatusCode)
+	}
+}
+
+// Undo on a ✓ line puts back what Drover did; an act that isn't in the
+// log, or isn't an act's id, is a 404 that says so.
+func TestUndoOnATickLine(t *testing.T) {
+	c := newChatServer(t, fixture())
+	id := c.start("hello")
+	c.waitState(id, drover.StateYours)
+	now := time.Now()
+	home := c.m.Home()
+	if err := asks.Act(home, asks.DoSnooze, []string{"memory"}, "", now); err != nil {
+		t.Fatal(err)
+	}
+	log := map[string]any{"next": 2, "acts": []map[string]any{{"id": "a1", "chat": id, "kind": "snooze", "line": "Snoozed the memory check", "state": "done", "ask": "memory", "created": now}}}
+	b, _ := json.Marshal(log)
+	if err := os.MkdirAll(filepath.Join(home, "drover"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "drover", "acts.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := c.post("/drover/acts/a1/undo", nil)
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "Undone: Snoozed the memory check.") {
+		t.Fatalf("undo = %d %s", res.StatusCode, body)
+	}
+	if snoozed, _ := asks.LoadSnoozed(home); snoozed["memory"] != (time.Time{}) {
+		t.Error("the ask is still snoozed")
+	}
+	for path, want := range map[string]int{"/drover/acts/a1/undo": http.StatusConflict, "/drover/acts/a9/undo": http.StatusNotFound, "/drover/acts/x/undo": http.StatusNotFound} {
+		res := c.post(path, nil)
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("%s = %d, want %d", path, res.StatusCode, want)
+		}
 	}
 }

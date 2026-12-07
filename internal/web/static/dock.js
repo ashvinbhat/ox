@@ -17,6 +17,9 @@
   const about = document.getElementById('dock-about');
   const aboutText = document.getElementById('dock-about-text');
   const stop = document.getElementById('dock-stop');
+  const after = document.getElementById('dock-after');
+  const held = document.getElementById('dock-held');
+  const heldText = document.getElementById('dock-held-text');
   const keep = 12; // turns kept in the dock; the full chat has the rest
   let chat = dock.dataset.chat || '';
   let card = '';
@@ -80,7 +83,16 @@
       put(d.id, d.html);
     });
     events.addEventListener('state', (e) => {
-      dock.dataset.state = JSON.parse(e.data).state;
+      const d = JSON.parse(e.data);
+      dock.dataset.state = d.state;
+      showHeld(d.queued || '');
+    });
+    events.addEventListener('plan', (e) => {
+      const d = JSON.parse(e.data);
+      const old = document.getElementById('dock-plan');
+      const tpl = document.createElement('template');
+      tpl.innerHTML = d.html.replace('id="plan"', 'id="dock-plan"').trim();
+      if (old && tpl.content.firstElementChild) old.replaceWith(tpl.content.firstElementChild);
     });
   }
 
@@ -95,17 +107,25 @@
     box.style.height = Math.min(box.scrollHeight, 200) + 'px';
   }
 
-  async function send() {
+  function showHeld(text) {
+    held.hidden = !text;
+    heldText.textContent = text;
+  }
+
+  // While Drover works, a message goes in before its next step, or with
+  // After it's done once the turn ends.
+  async function send(later) {
     const text = box.value.trim();
     if (!text) { box.focus(); return; }
-    if (busy()) { showError(new Error('Drover is still working. Wait for it, or stop it.')); return; }
     showError(null);
+    const working = busy();
     try {
-      const r = await post('/drover/say', { text, card });
+      const r = await post('/drover/say', { text, card, after: !!later });
       box.value = '';
       autosize();
       setAbout('', '');
-      dock.dataset.state = 'working';
+      if (working && later) showHeld(text);
+      else dock.dataset.state = 'working';
       if (r.chat !== chat) {
         chat = r.chat;
         dock.dataset.chat = chat;
@@ -116,9 +136,31 @@
     }
   }
 
-  form.addEventListener('submit', (e) => { e.preventDefault(); send(); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); send(false); });
+  after.addEventListener('click', () => send(true));
   box.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(false); }
+  });
+  document.getElementById('dock-unqueue').addEventListener('click', async () => {
+    if (!chat) return;
+    const text = heldText.textContent;
+    try {
+      await post('/chats/' + encodeURIComponent(chat) + '/unqueue');
+      showHeld('');
+      if (!box.value.trim()) box.value = text;
+      autosize();
+      box.focus();
+    } catch (e) {
+      showError(e);
+    }
+  });
+  // Change the plan, from the plan's card: say what to change here.
+  document.addEventListener('ox:plan', (e) => {
+    if (!chat || e.detail.chat !== chat) return;
+    e.preventDefault();
+    if (!box.value.trim()) box.value = 'Change the plan: ';
+    autosize();
+    box.focus();
   });
   box.addEventListener('input', autosize);
   document.getElementById('dock-about-x').addEventListener('click', () => { setAbout('', ''); box.focus(); });

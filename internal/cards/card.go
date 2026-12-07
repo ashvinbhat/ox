@@ -102,6 +102,17 @@ type Card struct {
 	// Note is what the source adds: "backend#35 merged since; still
 	// needed?".
 	Note string `json:"note,omitempty"`
+	// Label is the chip's words when they aren't the kind's: "Needs your
+	// OK" on a change Drover asks for, "Plan" on its plan.
+	Label string `json:"label,omitempty"`
+	// Detail is the exact change, folded under Details: written by ox
+	// from what the tool will do, never by whoever raised the card.
+	Detail string `json:"detail,omitempty"`
+	// Steps are a plan's steps, each with what it needs from him.
+	Steps []Step `json:"steps,omitempty"`
+	// Fixed marks a Send whose text is part of the exact call it makes:
+	// it can't be edited on the card, only asked for again.
+	Fixed bool `json:"fixed,omitempty"`
 
 	State      State     `json:"state"`
 	Answer     string    `json:"answer,omitempty"`
@@ -120,6 +131,13 @@ type Card struct {
 	Delivered time.Time `json:"delivered,omitzero"`
 	Created   time.Time `json:"created"`
 	Updated   time.Time `json:"updated"`
+}
+
+// Step is one step of a plan: what it does, and its tag (just reads, asks
+// you once, crew · a PR).
+type Step struct {
+	Text string `json:"text"`
+	Tag  string `json:"tag"`
 }
 
 // HashOf is the hash a Send's answer must carry: the text he saw.
@@ -172,6 +190,9 @@ const (
 	optionsMax  = 6
 	answerMax   = 2000
 	trackMax    = 40
+	labelMax    = 30
+	detailMax   = 40000
+	stepsMax    = 12
 )
 
 var (
@@ -218,6 +239,22 @@ func (c *Card) check() error {
 	c.Hash = ""
 	if c.Text != "" {
 		c.Hash = HashOf(c.Text)
+	}
+	c.Label = oneLine(c.Label)
+	if runes(c.Label) > labelMax {
+		return fmt.Errorf("keep the label under %d characters", labelMax)
+	}
+	if runes(c.Detail) > detailMax {
+		return fmt.Errorf("keep the details under %d characters", detailMax)
+	}
+	if len(c.Steps) > stepsMax {
+		return fmt.Errorf("give at most %d steps", stepsMax)
+	}
+	for i := range c.Steps {
+		c.Steps[i].Text, c.Steps[i].Tag = oneLine(c.Steps[i].Text), oneLine(c.Steps[i].Tag)
+		if c.Steps[i].Text == "" || runes(c.Steps[i].Text) > fieldMax || runes(c.Steps[i].Tag) > labelMax {
+			return fmt.Errorf("step %d needs a line under %d characters and a short tag", i+1, fieldMax)
+		}
 	}
 	if runes(c.Track) > trackMax {
 		return fmt.Errorf("track %q is too long", c.Track)

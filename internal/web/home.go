@@ -133,6 +133,15 @@ type CardView struct {
 	// whose brief he can still change, before his Go.
 	Brief     string `json:"brief,omitempty"`
 	BriefGoal string `json:"briefGoal,omitempty"`
+	// Label names what the card is in his words ("Needs your OK", "Plan")
+	// over its kind; Detail is the exact change, folded under Details;
+	// Steps a plan's steps; Facts what a goal's Start card says it does;
+	// PlanChat the chat whose plan Change the plan goes to.
+	Label    string       `json:"label,omitempty"`
+	Detail   string       `json:"detail,omitempty"`
+	Steps    []cards.Step `json:"steps,omitempty"`
+	Facts    []Fact       `json:"facts,omitempty"`
+	PlanChat string       `json:"planChat,omitempty"`
 	// Main is the row's button: answer, read it, open on GitHub.
 	Main Action `json:"main"`
 	// Chat marks a chat waiting on him, not a card: Open is its one action.
@@ -142,6 +151,20 @@ type CardView struct {
 	Waited string    `json:"-"`
 	Since  time.Time `json:"-"`
 	Thread string    `json:"-"`
+}
+
+// Fact is one line of what a card says it does.
+type Fact struct {
+	K string `json:"k"`
+	V string `json:"v"`
+}
+
+// Chip is the card's chip: its label, else its kind.
+func (v CardView) Chip() string {
+	if v.Label != "" {
+		return v.Label
+	}
+	return v.Kind
 }
 
 // Action is something he can do from a row: follow a link (a GitHub page in
@@ -272,7 +295,14 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 	v := CardView{ID: c.ID, Kind: string(c.Kind), Tone: tones[string(c.Kind)], Track: c.Track, TrackName: names[c.Track],
 		Question: c.Question, Pick: c.Pick, Go: c.Go, Undo: c.Undo, Note: c.Note, Where: c.Where, Text: c.Text, Hash: c.Hash,
 		Options: c.Options, Free: c.Free(), Link: web(c.Link), Open: orDefault(threadURL(c.Thread), engineURL(c.Source)), Behind: cards.WaitingBehind(all, c),
-		TakenBack: c.TakenBack, Unneeded: !c.Unneeded.IsZero(), Waited: waited(now.Sub(c.Created)), Since: c.Created, Thread: c.Thread}
+		TakenBack: c.TakenBack, Unneeded: !c.Unneeded.IsZero(), Waited: waited(now.Sub(c.Created)), Since: c.Created, Thread: c.Thread,
+		Label: c.Label, Detail: c.Detail, Steps: c.Steps}
+	if chat, ok := strings.CutPrefix(c.Source, cards.SourceDrover); ok {
+		v.Open = orDefault(v.Open, "/chats/"+chat)
+		if c.Label == drover.PlanLabel {
+			v.PlanChat = chat
+		}
+	}
 	if v.TrackName == "" {
 		v.Track = ""
 	}
@@ -288,7 +318,7 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 			v.Main = Action{Label: labelOpen, URL: v.Open}
 		}
 	case cards.Send:
-		v.Snooze, v.Edit = "Not now", true
+		v.Snooze, v.Edit = "Not now", !c.Fixed
 		v.Main = Action{Label: "Read it", Expand: true}
 	case cards.Delete:
 		v.Snooze = "Not now"

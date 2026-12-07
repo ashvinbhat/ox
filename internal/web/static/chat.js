@@ -17,6 +17,9 @@
   const token = document.querySelector('meta[name="ox-token"]').content;
   const pin = document.getElementById('pin');
   const held = document.getElementById('held');
+  // Drover's own chats take a message while it works: it reads it before
+  // its next step, or After it's done holds it until the turn ends.
+  const steers = body.dataset.steer === '1';
   // A desktop thread's page: its history streams with the chat that
   // continues it, and his first reply makes that chat.
   const threadID = body.dataset.thread || '';
@@ -112,6 +115,13 @@
       const d = JSON.parse(e.data);
       put(d.id, d.html);
     });
+    events.addEventListener('plan', (e) => {
+      const d = JSON.parse(e.data);
+      const old = document.getElementById('plan');
+      const tpl = document.createElement('template');
+      tpl.innerHTML = d.html.trim();
+      if (old && tpl.content.firstElementChild) old.replaceWith(tpl.content.firstElementChild);
+    });
     events.addEventListener('state', (e) => {
       const d = JSON.parse(e.data);
       setState(d.state);
@@ -124,6 +134,7 @@
         }
         showHeld(d.queued || '');
       }
+      if (steers) showHeld(d.queued || '');
       if (d.title) {
         title.textContent = d.title;
         document.title = d.title + ' · ox';
@@ -136,9 +147,9 @@
     box.style.height = Math.min(box.scrollHeight, window.innerHeight * 0.4) + 'px';
   }
 
-  async function send() {
+  async function send(after) {
     const text = box.value.trim();
-    if (!text || busy()) return;
+    if (!text || (busy() && !steers)) return;
     showError(null);
     try {
       if (threadID) {
@@ -163,7 +174,15 @@
         history.replaceState(null, '', res.url);
         connect();
       } else {
-        await post('/chats/' + encodeURIComponent(chat) + '/send', { text });
+        const working = busy();
+        await post('/chats/' + encodeURIComponent(chat) + '/send', { text, after: !!after });
+        if (working && after) {
+          showHeld(text);
+          box.value = '';
+          keepDraft();
+          autosize();
+          return;
+        }
       }
       box.value = '';
       keepDraft();
@@ -177,12 +196,23 @@
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    send();
+    send(false);
+  });
+  const afterBtn = form.querySelector('[data-after]');
+  if (afterBtn) afterBtn.addEventListener('click', () => send(true));
+  // Change the plan, from the plan's card: say what to change here.
+  document.addEventListener('ox:plan', (e) => {
+    if (!chat || e.detail.chat !== chat) return;
+    e.preventDefault();
+    if (!box.value.trim()) box.value = 'Change the plan: ';
+    autosize();
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
   });
   box.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      send();
+      send(false);
     }
   });
   box.addEventListener('input', () => {
@@ -192,6 +222,19 @@
 
   document.addEventListener('click', async (e) => {
     const u = e.target.closest('[data-action="unqueue"]');
+    if (u && steers && chat) {
+      const text = document.getElementById('held-text').textContent;
+      try {
+        await post('/chats/' + encodeURIComponent(chat) + '/unqueue');
+        showHeld('');
+        if (!box.value.trim()) box.value = text;
+        autosize();
+        box.focus();
+      } catch (e2) {
+        showError(e2);
+      }
+      return;
+    }
     if (u && threadID) {
       const text = document.getElementById('held-text').textContent;
       try {
