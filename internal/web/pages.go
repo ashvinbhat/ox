@@ -42,7 +42,7 @@ const archiveMax = 100
 
 // buildArchive lists cards answered or withdrawn and chats closed, newest
 // first, filtered to a track when one is named.
-func buildArchive(in Inputs, chats []drover.Meta, track string, now time.Time) []ArchiveRow {
+func buildArchive(in Inputs, chats []drover.Meta, pasts []drover.Past, track string, now time.Time) []ArchiveRow {
 	names := trackNames(in.Tracks)
 	var out []ArchiveRow
 	for _, c := range in.Cards {
@@ -98,6 +98,13 @@ func buildArchive(in Inputs, chats []drover.Meta, track string, now time.Time) [
 			out = append(out, ArchiveRow{Kind: "Chat", Tone: toneLavender, Text: c.Title, Outcome: "Chat closed.", Open: openChat(c), at: c.Closed})
 		}
 	}
+	for _, p := range pasts {
+		if track != "" && p.Track != track {
+			continue
+		}
+		out = append(out, ArchiveRow{Kind: "Chat", Tone: toneLavender, TrackName: names[p.Track], Text: pastTitle(p, names),
+			Outcome: pastWhy(p), Open: Action{Label: labelOpen, URL: p.URL()}, at: p.To})
+	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at.After(out[j].at) })
 	if len(out) > archiveMax {
 		out = out[:archiveMax]
@@ -110,6 +117,25 @@ func buildArchive(in Inputs, chats []drover.Meta, track string, now time.Time) [
 
 func quoteWord(s string) string { return "“" + clip(s, 80) + "”" }
 
+// pastTitle names a chat's past session: whose chat, and from when.
+func pastTitle(p drover.Past, names map[string]string) string {
+	who := "Drover's chat"
+	if name := names[p.Track]; name != "" {
+		who = "The " + name + " chat"
+	} else if !p.Main {
+		who = orDefault(p.Title, "A chat")
+	}
+	return who + ", " + p.From.Local().Format("2 Jan 15:04") + " to " + p.To.Local().Format("2 Jan 15:04")
+}
+
+// pastWhy is why a session ended.
+func pastWhy(p drover.Past) string {
+	if p.Why == drover.FreshNew {
+		return "You started a new chat."
+	}
+	return "It started fresh at the start of your day."
+}
+
 func (s *Server) archivePage(w http.ResponseWriter, r *http.Request) {
 	now := s.Now()
 	sh := s.cached(now)
@@ -119,12 +145,16 @@ func (s *Server) archivePage(w http.ResponseWriter, r *http.Request) {
 		track = ""
 	}
 	var chats []drover.Meta
+	var pasts []drover.Past
 	if s.Chats != nil {
 		chats, _ = s.Chats.Store().List()
+		for _, c := range chats {
+			pasts = append(pasts, s.Chats.Store().Pasts(c.ID)...)
+		}
 	}
 	d := s.pageData(sh, "Archive", "/archive")
 	d.Page = "archive"
-	d.Archive = &archiveData{Rows: buildArchive(sh.in, chats, track, now), Track: track, TrackName: names[track]}
+	d.Archive = &archiveData{Rows: buildArchive(sh.in, chats, pasts, track, now), Track: track, TrackName: names[track]}
 	s.render(w, "page", d)
 }
 

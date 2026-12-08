@@ -1,9 +1,9 @@
-// The Drover dock beside Today: the one Drover chat, every track's. It
-// streams the chat's turns (blocks swapped in by id, as on a chat's page),
-// sends what he writes, answers Drover's permission cards, and stops a
-// turn. "Ask Drover" on a card puts that card above the box, so the next
-// message carries it, and a track filtered on Today goes with every
-// message. Today's Start box sends through the same say, with its track.
+// The dock beside Today: Drover's chat, above every track; on a track's
+// page, that track's own chat. It streams the chat's turns (blocks swapped
+// in by id, as on a chat's page), sends what he writes, answers permission
+// cards, stops a turn, and starts the chat fresh (New chat). "Ask Drover"
+// on a card puts that card above the box, so the next message carries it.
+// Today's Start box sends through the same say: the server picks the chat.
 // The chat's stream also carries Today's version, which goes on to the
 // page as ox:version.
 (() => {
@@ -22,6 +22,7 @@
   const after = document.getElementById('dock-after');
   const held = document.getElementById('dock-held');
   const heldText = document.getElementById('dock-held-text');
+  const newChat = document.getElementById('dock-new');
   const keep = 12; // turns kept in the dock; the full chat has the rest
   let chat = dock.dataset.chat || '';
   let card = '';
@@ -72,6 +73,11 @@
     if (events) events.close();
     events = new EventSource('/chats/' + encodeURIComponent(chat) + '/events');
     events.addEventListener('open', () => { fresh = true; });
+    // The chat started fresh: its new session's blocks replace the old.
+    events.addEventListener('reset', () => {
+      fresh = true;
+      newChat.hidden = true;
+    });
     document.dispatchEvent(new CustomEvent('ox:stream'));
     events.addEventListener('version', (e) => {
       document.dispatchEvent(new CustomEvent('ox:version', { detail: e.data }));
@@ -86,7 +92,9 @@
     });
     events.addEventListener('state', (e) => {
       const d = JSON.parse(e.data);
+      const was = busy();
       dock.dataset.state = d.state;
+      if (was && !busy()) document.dispatchEvent(new CustomEvent('ox:dock'));
       showHeld(d.queued || '');
     });
     events.addEventListener('plan', (e) => {
@@ -114,24 +122,30 @@
     heldText.textContent = text;
   }
 
-  // The track filtered on Today, "" for all of it.
-  const filtered = () => {
-    const stack = document.querySelector('#today .stack');
-    return stack ? stack.dataset.track || '' : '';
-  };
-
-  // say is the one way his words reach Drover from this page: the dock's
-  // box and the Start box. The server picks the chat that hears them.
+  // say is the one way his words reach a chat from this page: the dock's
+  // box and the Start box. On a track's page they go to its chat, on
+  // Today to Drover: the server picks.
   async function say(text, opts) {
     const working = busy();
-    const r = await post('/drover/say', Object.assign({ text, track: filtered() }, opts));
+    const r = await post('/drover/say', Object.assign({ text, track: dock.dataset.track || '' }, opts));
     if (working && opts.after) showHeld(text);
     else dock.dataset.state = 'working';
     if (r.chat !== chat) {
       chat = r.chat;
       dock.dataset.chat = chat;
+      let full = document.getElementById('dock-full');
+      if (!full) {
+        full = document.createElement('a');
+        full.className = 'dock-full';
+        full.id = 'dock-full';
+        full.textContent = 'Full chat';
+        newChat.before(full);
+      }
+      full.href = '/chats/' + encodeURIComponent(chat);
       connect();
     }
+    newChat.hidden = false;
+    return r;
   }
 
   // While Drover works, a message goes in before its next step, or with
@@ -150,9 +164,9 @@
     }
   }
 
-  // Today's Start box: Enter hands the line to Drover with the track
-  // filtered, or the one he picked. Its answer shows here, and the plan or
-  // goal's Start card on Today under that track.
+  // Today's Start box: Enter hands the line to the track's chat on its
+  // page, or to Drover on Today with the track he picked, if any. Its
+  // answer shows here, and the plan or goal's Start card on Today.
   async function start(form) {
     const input = form.querySelector('#start-box');
     const pick = form.querySelector('#start-track');
@@ -162,10 +176,10 @@
     if (fail) fail.hidden = true;
     input.readOnly = true;
     try {
-      await say(text, { track: pick ? pick.value : form.dataset.track || '', start: true });
+      const r = await say(text, { track: form.dataset.track || '', pick: pick ? pick.value : '', start: true });
       input.value = '';
       if (pick) pick.value = '';
-      if (window.oxSay) window.oxSay('Sent to Drover. Nothing runs before your Go.');
+      if (window.oxSay) window.oxSay('Sent to ' + (r.to || 'Drover') + '. Nothing runs before your Go.');
     } catch (e) {
       if (fail) { fail.textContent = String(e.message || e); fail.hidden = false; }
     } finally {
@@ -212,6 +226,22 @@
   });
   box.addEventListener('input', autosize);
   document.getElementById('dock-about-x').addEventListener('click', () => { setAbout('', ''); box.focus(); });
+
+  // New chat: a new session from what carries over; this one goes to
+  // Archive. The stream's reset redraws the dock.
+  newChat.addEventListener('click', async () => {
+    if (!chat) return;
+    newChat.disabled = true;
+    showError(null);
+    try {
+      await post('/chats/' + encodeURIComponent(chat) + '/fresh');
+      newChat.hidden = true;
+    } catch (e) {
+      showError(e);
+    } finally {
+      newChat.disabled = false;
+    }
+  });
 
   stop.addEventListener('click', async () => {
     if (!chat) return;

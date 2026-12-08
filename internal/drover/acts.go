@@ -26,19 +26,21 @@ import (
 type ActKind string
 
 const (
-	ActChange   ActKind = "change"   // files on this machine, on his OK
-	ActMemory   ActKind = "memory"   // a memory saved
-	ActSnooze   ActKind = "snooze"   // an ask or card snoozed
-	ActDrop     ActKind = "drop"     // an ask dropped, or a card withdrawn
-	ActTask     ActKind = "task"     // a yoke task added
-	ActDecision ActKind = "decision" // a decision logged in the journal
-	ActSend     ActKind = "send"     // a Send card's exact call
-	ActDelete   ActKind = "delete"   // a Delete card's exact call
-	ActStatus   ActKind = "status"   // a yoke task's status changed (yoke done)
-	ActNote     ActKind = "note"     // a note on a yoke task: no Undo, yoke keeps notes
-	ActLedger   ActKind = "ledger"   // ox's review ledger written (ox review record or ask)
-	ActAllow    ActKind = "allow"    // a part he always allows: Undo forgets it
-	ActReview   ActKind = "review"   // ox review start: a checkout and diff, no Undo
+	ActChange    ActKind = "change"     // files on this machine, on his OK
+	ActMemory    ActKind = "memory"     // a memory saved
+	ActSnooze    ActKind = "snooze"     // an ask or card snoozed
+	ActDrop      ActKind = "drop"       // an ask dropped, or a card withdrawn
+	ActTask      ActKind = "task"       // a yoke task added
+	ActDecision  ActKind = "decision"   // a decision logged in the journal
+	ActSend      ActKind = "send"       // a Send card's exact call
+	ActDelete    ActKind = "delete"     // a Delete card's exact call
+	ActStatus    ActKind = "status"     // a yoke task's status changed (yoke done)
+	ActNote      ActKind = "note"       // a note on a yoke task: no Undo, yoke keeps notes
+	ActLedger    ActKind = "ledger"     // ox's review ledger written (ox review record or ask)
+	ActAllow     ActKind = "allow"      // a part he always allows: Undo forgets it
+	ActReview    ActKind = "review"     // ox review start: a checkout and diff, no Undo
+	ActTrackNote ActKind = "track-note" // a track chat kept its track note
+	ActMove      ActKind = "move"       // Drover moved a goal to another track
 )
 
 // ActState is where an act stands.
@@ -95,7 +97,11 @@ type Act struct {
 	Block   string     `json:"block,omitempty"`
 	Fresh   bool       `json:"fresh,omitempty"` // the day file was new
 	Call    *ExactCall `json:"call,omitempty"`
-	Err     string     `json:"err,omitempty"`
+	// A goal moved between tracks: from where, to where.
+	Goal      string `json:"goal,omitempty"`
+	FromTrack string `json:"fromTrack,omitempty"`
+	ToTrack   string `json:"toTrack,omitempty"`
+	Err       string `json:"err,omitempty"`
 	// A send's check: how many looks found nothing, the last look, and
 	// when it was found where it went.
 	Checks    int       `json:"checks,omitempty"`
@@ -112,7 +118,7 @@ func (a Act) Undoable() bool {
 		return false
 	}
 	switch a.Kind {
-	case ActChange, ActMemory, ActSnooze, ActDrop, ActTask, ActDecision, ActLedger:
+	case ActChange, ActMemory, ActSnooze, ActDrop, ActTask, ActDecision, ActLedger, ActTrackNote, ActMove:
 		return true
 	case ActAllow:
 		return a.Allowed != ""

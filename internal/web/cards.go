@@ -147,11 +147,22 @@ func dismissed(c cards.Card) string {
 	return "Dismissed."
 }
 
+// fromChat is the track's chat that raised a card, "the Onboarding chat",
+// or "" when no track's chat did.
+func fromChat(c cards.Card) string {
+	if c.Track == "" || !strings.HasPrefix(c.Source, cards.SourceDrover) || !strings.HasSuffix(c.Where, " chat") {
+		return ""
+	}
+	return c.Where
+}
+
 // sentTo says where an answer went.
 func sentTo(c cards.Card) string {
 	switch {
 	case c.Thread != "":
 		return "It went to the thread."
+	case fromChat(c) != "":
+		return "It went to " + fromChat(c) + "."
 	case strings.HasPrefix(c.Source, cards.SourceDrover):
 		return "It went to the Drover chat that asked."
 	case strings.HasPrefix(c.Source, cards.SourceAsk) && c.Kind == cards.Start:
@@ -315,15 +326,17 @@ var (
 	errThreadBusy = errors.New("It's still working on its last message. Reply when it stops?")
 )
 
-// droverSay sends his message to Drover: from the dock, or from Today's
-// Start box (start). With a card, the card goes along, so Drover knows
-// what he's asking about; with a track, the track he's on.
+// droverSay sends his message from the dock, or from Today's Start box
+// (start): on a track's page (track) to that track's chat, on Today to
+// Drover. With a card, the card goes along, so the chat knows what he's
+// asking about; pick is the track he picked in Today's Start box.
 func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text  string `json:"text"`
 		Card  string `json:"card"`
 		After bool   `json:"after"`
 		Track string `json:"track"`
+		Pick  string `json:"pick"`
 		Start bool   `json:"start"`
 	}
 	if err := readJSON(r, &in); err != nil {
@@ -350,13 +363,17 @@ func (s *Server) droverSay(w http.ResponseWriter, r *http.Request) {
 	if in.After {
 		how = drover.HowAfter
 	}
-	meta, err := s.sayIn(in.Track, in.Text, context, how, in.Start)
+	meta, err := s.sayIn(in.Track, in.Pick, in.Text, context, how, in.Start)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	s.Changed()
-	writeJSON(w, map[string]string{"chat": meta.ID})
+	to := "Drover"
+	if name := s.trackName(meta.OnTrack()); name != "" {
+		to = "the " + name + " chat"
+	}
+	writeJSON(w, map[string]string{"chat": meta.ID, "to": to})
 }
 
 // cardContext is a card as Drover reads it under his message.

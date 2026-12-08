@@ -161,12 +161,17 @@
   async function reloadDock() {
     const dc = document.getElementById('dock-cards');
     if (!dc) return;
-    const res = await fetch('/dock', { cache: 'no-store' });
+    const track = document.getElementById('dock').dataset.track || '';
+    const res = await fetch('/dock' + (track ? '?track=' + encodeURIComponent(track) : ''), { cache: 'no-store' });
     if (!res.ok) return;
     const open = new Set(Array.from(dc.querySelectorAll('.dcard details[open]')).map((d) => d.closest('.dcard').dataset.id));
+    const keeps = dc.querySelector('.dock-keeps[open]');
     dc.innerHTML = await res.text();
     for (const li of dc.querySelectorAll('.dcard')) if (open.has(li.dataset.id)) li.querySelector('details').open = true;
+    if (keeps && dc.querySelector('.dock-keeps')) dc.querySelector('.dock-keeps').open = true;
   }
+  // A turn ended in the dock: what the chat keeps may have changed.
+  document.addEventListener('ox:dock', () => { reloadDock(); });
 
   document.addEventListener('ox:version', (e) => {
     if (e.detail && e.detail !== version()) {

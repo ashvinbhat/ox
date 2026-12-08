@@ -307,9 +307,24 @@ func droverChats(oxHome, addr string, memoryAsk bool, changed func(), now func()
 	}
 	cfg.MemoryAsk, cfg.Now = memoryAsk, now
 	cfg.Projects = drover.ProjectsDir() // where a fork's point is read
+	cfg.Tracks = func() []drover.TrackInfo { return trackInfos(oxHome) }
+	cfg.DayStart = func(t time.Time) time.Time {
+		st, _ := levels.Load(oxHome)
+		return st.HoursOr().StartOn(t)
+	}
 	m := drover.NewManager(cfg)
 	m.Recover()
 	return m, cfg.Dir, nil
+}
+
+// trackInfos are the tracks in tracks.yaml, as track chats know them.
+func trackInfos(oxHome string) []drover.TrackInfo {
+	ts, _ := tracks.Load(oxHome)
+	out := make([]drover.TrackInfo, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, drover.TrackInfo{Label: t.Label(), Name: t.Name, Goal: t.Goal})
+	}
+	return out
 }
 
 func droverConfig(oxHome, addr string, changed func()) (drover.Config, error) {

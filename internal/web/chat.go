@@ -48,6 +48,13 @@ type chatData struct {
 	// shown on that earlier copy's own page.
 	Earlier string
 	Later   string
+	// Fresh: the chat starts fresh each morning and on New chat (Drover's
+	// own and each track's); CanFresh, it has something to start from.
+	// Track is the track whose chat this is.
+	Fresh     bool
+	CanFresh  bool
+	Track     string
+	TrackName string
 }
 
 // chatRoutes adds the chat pages, their actions and the permit tool's MCP
@@ -57,6 +64,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /chats/new", s.newChat)
 	mux.HandleFunc("GET /chats/{id}", s.chatPage)
 	mux.HandleFunc("GET /chats/{id}/events", s.chatEvents)
+	mux.HandleFunc("GET /chats/{id}/past/{stamp}", s.pastPage)
 	mux.HandleFunc("POST /chats", s.mutating(s.createChat))
 	mux.HandleFunc("POST /chats/{id}/{action}", s.mutating(s.chatAction))
 	mux.HandleFunc("POST /chats/{id}/permits/{card}", s.mutating(s.decide))
@@ -149,7 +157,10 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 	}
 	evs, _ := s.Chats.Store().Events(id)
 	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/" + meta.ID), RunURL: runURL(meta.Run),
-		Steer: true, Plan: pinOf("plan", meta.Plan)}
+		Steer: true, Plan: pinOf("plan", meta.Plan), Fresh: drover.Rolls(meta), Track: meta.OnTrack(), TrackName: s.trackName(meta.OnTrack())}
+	for _, ev := range evs {
+		d.CanFresh = d.CanFresh || ev.Kind == drover.KindYou
+	}
 	if meta.Next != "" {
 		d.Later = threadURL(meta.Thread)
 	}
@@ -204,6 +215,7 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 	sent := map[string]string{}
 	lastState := ""
 	lastPin := ""
+	fresh := ""
 	send := func(event string, v any) error {
 		b, _ := json.Marshal(v)
 		_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
@@ -217,6 +229,17 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 		evs, err := s.Chats.Store().Events(id)
 		if err != nil {
 			return err
+		}
+		// The chat started fresh: the page drops the session before, and
+		// gets every block of the new one.
+		if f := meta.Fresh.String(); f != fresh {
+			if fresh != "" {
+				if err := send("reset", map[string]string{}); err != nil {
+					return err
+				}
+				clear(sent)
+			}
+			fresh = f
 		}
 		blocks := drover.View(evs, meta.State, s.Chats.Draft(id))
 		s.fillRaised(blocks)
@@ -358,6 +381,8 @@ func (s *Server) chatAction(w http.ResponseWriter, r *http.Request) {
 		err = s.Chats.Retry(id)
 	case "continue":
 		err = s.Chats.Send(id, "Continue where you left off.")
+	case "fresh":
+		_, err = s.Chats.NewChat(id)
 	default:
 		http.NotFound(w, r)
 		return
@@ -425,4 +450,64 @@ func chatSummaries(m *drover.Manager, now time.Time) []drover.Summary {
 	}
 	drover.SortRecent(out)
 	return out
+}
+
+// pastData is a chat's past session, read-only.
+type pastData struct {
+	Token  string
+	Title  string
+	Why    string
+	Back   string
+	Blocks []drover.Block
+	Side   sideData
+}
+
+// pastPage is a session a chat started fresh from, as it ended: read-only,
+// with the way back to the chat. Its cards still answer from here.
+func (s *Server) pastPage(w http.ResponseWriter, r *http.Request) {
+	id, stamp := r.PathValue("id"), r.PathValue("stamp")
+	p, err := s.Chats.Store().Past(id, stamp)
+	if err != nil {
+		http.Error(w, "There's no such session. Archive lists them: /archive", http.StatusNotFound)
+		return
+	}
+	evs, _ := s.Chats.Store().PastEvents(id, stamp)
+	blocks := drover.Blocks(evs, drover.StateYours)
+	s.fillRaised(blocks)
+	// A past session only reads: its ✓ lines lose Undo and the cards it
+	// raised show as lines. What still waits is on Today and in the chat.
+	for i := range blocks {
+		if blocks[i].Turn == nil {
+			continue
+		}
+		var keep []drover.Part
+		for _, part := range blocks[i].Turn.Parts {
+			if part.Card != nil {
+				continue // its process ended: nothing waits on that call now
+			}
+			part.Latest = false
+			if part.Act != nil && !part.Act.Undone {
+				act := *part.Act
+				act.ID = ""
+				part.Act = &act
+			}
+			if rc, ok := part.Raised.(raisedCard); ok && rc.Done == "" {
+				rc.Done = "open on Today"
+				part.Raised = rc
+			}
+			keep = append(keep, part)
+		}
+		blocks[i].Turn.Parts = keep
+	}
+	names := trackNames(s.cached(s.Now()).in.Tracks)
+	d := pastData{Token: s.csrf(), Title: pastTitle(p, names), Why: pastWhy(p), Back: "/chats/" + id, Blocks: blocks, Side: s.side("/archive")}
+	var buf bytes.Buffer
+	if err := pages.ExecuteTemplate(&buf, "past", d); err != nil {
+		log.Printf("ox serve: render a past session: %v", err)
+		http.Error(w, "render failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = buf.WriteTo(w)
 }

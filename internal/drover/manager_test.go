@@ -144,11 +144,20 @@ func (r *rig) envs() []string {
 	return out
 }
 
+// kinds is the events' kinds in order, the process lines left out. A
+// call's tool line and its permission card race (Claude's stream and the
+// permit tool's HTTP call reach ox side by side), so a card logged just
+// before its tool line reads as tool, then card.
 func kinds(evs []Event) []Kind {
 	var ks []Kind
 	for _, ev := range evs {
 		if ev.Kind != KindProc {
 			ks = append(ks, ev.Kind)
+		}
+	}
+	for i := 1; i < len(ks); i++ {
+		if ks[i-1] == KindPermit && ks[i] == KindTool {
+			ks[i-1], ks[i] = KindTool, KindPermit
 		}
 	}
 	return ks
