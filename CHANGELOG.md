@@ -55,6 +55,61 @@ mission harness is frozen.
   comes back saying so, and your next Go lets the call through again.
 - `OX_CLOCK_FILE` moves ox serve's clock by the duration in a file, for
   live checks of the day.
+- Drover and thread chats ask only when you're needed. Reads never ask: ox
+  parses each Bash command with a real shell parser (bash and zsh) and lets
+  it run with no card when every part is a known read with safe flags
+  (`gh pr view|list|checks|diff`, `gh api` GETs, `git show|log|diff|…`,
+  `cat`, `grep`, `jq`, ox and yoke reads; pipelines, `;`, `&&`, `||`, `cd`,
+  variables, loops and `$(…)` of reads). It folds into the turn's
+  "Looked at" line. A redirect to a file, `tee`, a writing flag, an
+  unknown command, `python -c`, `eval` or anything ox can't parse still
+  asks. Reads of secret files are refused, not asked: every path is
+  resolved (`cd`, `~`, `$HOME`, symlinks, globs, `grep -r` walks) against
+  the secret denies (which cover ox's home wherever `OX_HOME` puts it),
+  and reads outside the working folder, ox's home, `~/.claude/projects`
+  and `skills`, and temp ask. gh stays on github.com: a URL to another
+  host, `-R host/owner/repo` or `--hostname` asks. A send you allowed
+  isn't asked again within the hour: the same command, PR and words, and
+  the same file contents for `--file`, with any pipe tail. ox and yoke bookkeeping (`yoke add|done|note`,
+  `ox journal add`, `ox review record|ask`) just runs and shows as ✓ lines
+  with Undo, read from yoke's log, the journal and the review ledger: Undo
+  marks an added task dropped, puts a status back, takes a journal entry
+  out, or puts a ledger file back if nobody changed it since.
+- What runs is what ox checked: each read runs as `command cat`,
+  `builtin cd ./x`, `git -c safe.bareRepository=explicit`, past his
+  aliases, functions, `$CDPATH` and a bare repo's config. Flags are
+  allowlists per tool, matched exactly; loops are followed until their
+  state settles; symlinks and `..` are resolved the way the system opens
+  them. More plain reads run: `sed -n 'N,Mp'`, grep's flags after a file
+  name, `ox …|yoke … --help`, and a `cd` into a folder that exists keeps
+  the variables set after it.
+- Work chats (a thread's fork, a flown run) take your message any time.
+  While one works, your message reaches it before its next step, as in
+  Drover's chat. While a permission card waits, writing is your answer:
+  the call doesn't run, the card closes, and Claude reads your words as
+  why. The send box is never disabled while the chat is alive.
+- Always allow on a permission card. It shows when the call has no stop
+  in it (no send as you, merge, delete or prod) and every part ox didn't
+  know is one it can learn. It allows the call and remembers each part,
+  a program and its subcommand (`gh run watch`) or an MCP tool's full
+  name, in `~/.ox/drover/allowed.json`. From then on that part runs with
+  no card in every chat; the words after it don't widen it, and a learned
+  part still never reads a secret or writes into ox's or Claude's
+  settings, a dotfile or a folder on PATH. It never learns a program that
+  runs other code (python, node, a shell, `eval`, `xargs`, `env`, `find`,
+  awk, sed, build tools), installs or runs code through a subcommand
+  (`brew install`, `mise run`, anywhere in the call, so `brew -v install`
+  too), changes the system, or deletes. Each part is a
+  ✓ line with Undo, which forgets it.
+- Connector reads run with no card: an MCP tool named for a read (read,
+  get, list, search, fetch, view, query, or the app's name and then one,
+  as `slack_read_channel`), on the app's own server, with no URL in its
+  input. In a checkout ox made (`~/.ox/worktrees/<repo>/<name>`), `git
+  checkout`, `switch` and `fetch` run with no card as a ✓ line, hooks off,
+  a checkout as `git checkout <rev> --`; push, reset and anything outside
+  still ask. `ox review start <PR URL>` is bookkeeping, a ✓ line with no
+  Undo. Drover and work chats are told to read with jq, cat, grep and
+  git, not a python one-liner.
 - Drover's typed tools, in the dock and a Drover chat's page. Drover
   changes things only through ox's tools, and each tool writes its own
   card from what it does. A change on this machine (memory files, skills,

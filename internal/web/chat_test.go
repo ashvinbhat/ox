@@ -45,6 +45,7 @@ func newChatServer(t *testing.T, in Inputs, setup ...func(*Server)) *chatServer 
 		Store:     drover.NewStore(t.TempDir()),
 		Bin:       bin,
 		Dir:       t.TempDir(),
+		Home:      t.TempDir(),
 		Env:       append(os.Environ(), "FAKE_OUT="+t.TempDir(), "FAKE_HELLO="+hello),
 		PermitURL: url + "/drover/mcp",
 		OnChange:  s.Changed,

@@ -6,14 +6,15 @@
 #            for the session it was given
 #   permit   asks ox's permit tool over HTTP (the URL and token from the
 #            --mcp-config file) to run `touch probe`, then says what it heard:
-#            allowed, denied, or asked why
+#            allowed, denied, or asked why; the tool's reply is kept in
+#            $FAKE_OUT/permit-reply
 #   slow     writes part of a message, then waits for an interrupt
 #   stuck    starts a turn and never ends it, ignoring an interrupt
 #   authfail replays $FAKE_AUTH (Claude Code signed out)
 #   wake     answers, then starts a turn of its own, as a background task does
 #   steer    starts a tool call, takes the next line as a message sent
-#            mid-turn and echoes it back as --replay-user-messages does,
-#            then ends the turn saying what it read
+#            mid-turn and, given --replay-user-messages, echoes it back as
+#            Claude does, then ends the turn saying what it read
 #   wait     takes a second over its turn, then ends it
 # A --resume of a session it never made fails like Claude does when
 # $FAKE_LOST is set. With --fork-session it answers as a new session.
@@ -65,6 +66,7 @@ while IFS= read -r line; do
       auth=$(sed -n 's/.*"Authorization": "\(.*\)".*/\1/p' "$config")
       reply=$(curl -s -X POST "$url" -H "Authorization: $auth" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
         -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"permit","arguments":{"tool_name":"Bash","input":{"command":"touch probe","description":"Make the probe file"},"tool_use_id":"toolu_fake1"}}}')
+      printf '%s' "$reply" > "$out/permit-reply"
       case "$reply" in
         *'\"behavior\":\"allow\"'*)
           printf '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_fake1","type":"tool_result","content":"made it","is_error":false}]},"session_id":"%s"}\n' "$session"
@@ -98,7 +100,10 @@ while IFS= read -r line; do
       IFS= read -r next
       text=$(printf '%s' "$next" | sed -n 's/.*"content":"\([^"]*\)".*/\1/p')
       printf '{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_steer","type":"tool_result","content":"nothing waits","is_error":false}]},"session_id":"%s"}\n' "$session"
-      printf '{"type":"user","message":{"role":"user","content":"%s"},"isReplay":true,"session_id":"%s"}\n' "$text" "$session"
+      case " $* " in
+        *" --replay-user-messages "*)
+          printf '{"type":"user","message":{"role":"user","content":"%s"},"isReplay":true,"session_id":"%s"}\n' "$text" "$session" ;;
+      esac
       say "read: $text"; result "read" ;;
     *wait*)
       sleep 1

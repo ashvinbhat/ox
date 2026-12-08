@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -328,6 +329,7 @@ func droverConfig(oxHome, addr string, changed func()) (drover.Config, error) {
 		Settings:  drover.SettingsPath(oxHome),
 		OnChange:  changed,
 		Tasks:     droverTasks{},
+		Yoke:      droverYoke{},
 		Ox:        oxBinary(),
 	}, nil
 }
@@ -367,6 +369,35 @@ func (droverTasks) Add(title string, tags []string, priority int, body string) (
 
 func (droverTasks) Drop(n int) error {
 	_, err := yokecli.Exec("drop", strconv.Itoa(n))
+	return err
+}
+
+// droverYoke is what a bookkeeping ✓ line reads from yoke: its event log,
+// a task's number, and Undo putting a status back.
+type droverYoke struct{}
+
+func (droverYoke) Events(n int) ([]drover.YokeEvent, error) {
+	out, err := yokecli.Exec("log", "--json", "-n", strconv.Itoa(n))
+	if err != nil {
+		return nil, err
+	}
+	var evs []drover.YokeEvent
+	if err := json.Unmarshal([]byte(out), &evs); err != nil {
+		return nil, fmt.Errorf("yoke log: %w", err)
+	}
+	return evs, nil
+}
+
+func (droverYoke) Find(ref string) (string, int, error) {
+	t, err := yokecli.Get(ref)
+	if err != nil {
+		return "", 0, err
+	}
+	return t.ID, t.Seq, nil
+}
+
+func (droverYoke) SetStatus(seq int, status string) error {
+	_, err := yokecli.Exec("edit", strconv.Itoa(seq), "--status", status)
 	return err
 }
 

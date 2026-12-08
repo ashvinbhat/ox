@@ -240,8 +240,8 @@ var (
 		regexp.MustCompile(`^/cards/c[0-9]+/(undo|keep)$`),
 		regexp.MustCompile(`^/drover/acts/[a-z0-9]+/undo$`),
 	}
-	chatActions = []string{"allow", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue"}
-	dockActions = []string{"allow", "deny", "why", "retry", "continue", "open-settings"}
+	chatActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue"}
+	dockActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings"}
 )
 
 // No dead ends: on every page ox serves, every link goes to a page of

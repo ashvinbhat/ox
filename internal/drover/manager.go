@@ -55,6 +55,11 @@ type Config struct {
 	MemoryAsk bool
 	Ox        string                                                                // the ox binary; empty means ox on PATH
 	Run       func(ctx context.Context, bin string, args ...string) ([]byte, error) // empty means exec
+	// Home is his home folder, for ~ and $HOME in a command ox checks;
+	// empty means the real one. Yoke is yoke's event log, for the ✓
+	// lines of bookkeeping a command did.
+	Home string
+	Yoke Yoke
 }
 
 // Manager runs each open chat's claude process and the permission cards
@@ -69,6 +74,9 @@ type Manager struct {
 	subs    map[string]map[chan struct{}]struct{}
 	closing bool
 	engine  Engine
+	readers sync.WaitGroup       // each process's reader, to its last write
+	expects map[string]*expected // tool_use id → bookkeeping waiting on its result
+	gos     []sendGo             // sends he allowed in a thread's chat
 
 	sendMu sync.Mutex // one message at a time: the busy check and the send
 	forkMu sync.Mutex // one chat per desktop thread
@@ -93,6 +101,8 @@ type proc struct {
 type permit struct {
 	chat   string
 	answer chan string
+	said   string   // what he wrote, when his message closed the card
+	learn  []string // what Always allow on it remembers; none: no Always
 }
 
 // NewManager is a Manager over cfg.
@@ -115,7 +125,7 @@ func NewManager(cfg Config) *Manager {
 	if cfg.Run == nil {
 		cfg.Run = runOut
 	}
-	return &Manager{cfg: cfg, live: map[string]*proc{}, tokens: map[string]string{}, permits: map[string]*permit{}, subs: map[string]map[chan struct{}]struct{}{}}
+	return &Manager{cfg: cfg, live: map[string]*proc{}, tokens: map[string]string{}, permits: map[string]*permit{}, subs: map[string]map[chan struct{}]struct{}{}, expects: map[string]*expected{}}
 }
 
 // Store is the chats' store.
@@ -208,10 +218,11 @@ func (m *Manager) Continue(t ThreadRef, text string, queue bool) (Meta, error) {
 	return meta, m.Send(meta.ID, text)
 }
 
-// SendQueued sends the reply a chat held for its thread's turn to end.
+// SendQueued sends the reply a chat held for its thread's turn, or its
+// own, to end. A chat still working keeps it until its turn ends.
 func (m *Manager) SendQueued(id string) error {
 	meta, err := m.cfg.Store.Get(id)
-	if err != nil || meta.Queued == "" {
+	if err != nil || meta.Queued == "" || meta.State == StateWorking || meta.State == StatePermit {
 		return err
 	}
 	if _, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) { c.Queued = "" }); err != nil {
@@ -440,6 +451,8 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 			return nil, err
 		}
 		args = droverArgs(args, agents)
+	} else {
+		args = append(args, "--append-system-prompt", WorkRules)
 	}
 	if err := checkArgs(args); err != nil {
 		return nil, err
@@ -484,12 +497,14 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	p.cmd, p.stdin = cmd, stdin
 	m.live[meta.ID] = p
 	m.tokens[token] = meta.ID
+	m.readers.Add(1)
 	go m.read(p, stdout, stderr)
 	return p, nil
 }
 
 // read turns the process's stream into the chat's events until it ends.
 func (m *Manager) read(p *proc, stdout io.Reader, stderr io.Closer) {
+	defer m.readers.Done()
 	rd := bufio.NewReaderSize(stdout, 1<<16)
 	for {
 		b, err := rd.ReadBytes('\n')
@@ -555,6 +570,7 @@ func (m *Manager) take(p *proc, got parsed) {
 	if woke {
 		m.settle(p.chat)
 	}
+	var results []string
 	for _, ev := range got.events {
 		if got.turnEnd && stopping {
 			// The turn ended because he stopped it: say so, not the error.
@@ -562,6 +578,12 @@ func (m *Manager) take(p *proc, got parsed) {
 		}
 		ev.Time = now
 		m.log(p.chat, ev)
+		if ev.Kind == KindResult {
+			results = append(results, ev.ID)
+		}
+	}
+	if len(results) > 0 || got.turnEnd {
+		m.landed(p.chat, results, got.turnEnd)
 	}
 	if !got.turnEnd {
 		return
@@ -590,6 +612,7 @@ func (m *Manager) exited(p *proc) {
 	}
 	now := m.cfg.Now()
 	m.log(p.chat, Event{Time: now, Kind: KindProc, Text: "closed"})
+	m.landed(p.chat, nil, true)
 	switch {
 	case busy && stopping:
 		m.log(p.chat, Event{Time: now, Kind: KindEnd, Text: "stopped"})
@@ -829,13 +852,20 @@ func (m *Manager) Shutdown(wait time.Duration) {
 	for _, p := range ps {
 		_ = p.stdin.Close()
 	}
-	deadline := time.After(wait)
+	end := time.Now().Add(wait)
 	for _, p := range ps {
 		select {
 		case <-p.exited:
-		case <-deadline:
+		case <-time.After(time.Until(end)):
 			killGroup(p)
 		}
+	}
+	// A process that already ended may still be writing its close.
+	read := make(chan struct{})
+	go func() { m.readers.Wait(); close(read) }()
+	select {
+	case <-read:
+	case <-time.After(time.Until(end)):
 	}
 }
 

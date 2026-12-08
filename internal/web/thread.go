@@ -226,7 +226,7 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 	now := s.Now()
 	td, turns := s.threadView(sess, r.URL.Query().Get("all") == "1", now)
 	s.blocks(&td, turns)
-	d := chatData{Token: s.csrf(), Title: sess.Title, State: drover.StateYours, ThreadID: id, Thread: &td, Side: s.side(threadURL(id))}
+	d := chatData{Token: s.csrf(), Title: sess.Title, State: drover.StateYours, ThreadID: id, Thread: &td, Side: s.side(threadURL(id)), Steer: true}
 	if d.Title == "" {
 		d.Title = "Untitled chat"
 	}
@@ -387,9 +387,31 @@ func (s *Server) threadReply(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text  string `json:"text"`
 		Queue bool   `json:"queue"`
+		After bool   `json:"after"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if meta, ok := s.fork(id); ok && meta.Started {
+		// The chat that continues it takes his words as any chat does:
+		// while it works, before its next step or after; while a card
+		// waits, as his answer to it.
+		how := drover.HowNow
+		if in.After {
+			how = drover.HowAfter
+		}
+		if err := s.Chats.Tell(meta.ID, in.Text, "", how); err != nil {
+			answerErr(w, err)
+			return
+		}
+		held := false
+		if now, err := s.Chats.Store().Get(meta.ID); err == nil {
+			held = in.After && now.Queued != ""
+		}
+		s.replied(id, s.Now())
+		s.Changed()
+		writeJSON(w, map[string]any{"chat": meta.ID, "queued": held})
 		return
 	}
 	meta, held, err := s.continueThread(id, in.Text, in.Queue, s.Now())

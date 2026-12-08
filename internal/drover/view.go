@@ -90,9 +90,10 @@ type Call struct {
 	Waiting bool   // a card for it waits on him
 	Denied  bool   // it didn't run: he said no, asked why, or the turn ended
 	Refused bool   // a deny rule in Drover's settings refused it
-	Answer  string // his answer to its card: Allow, Deny, Why or Ended
+	Answer  string // his answer to its card: Allow, Always, Deny, Why or Ended
 	card    bool   // a card was raised for it
 	standIn bool   // made from a card that matched no call
+	looked  bool   // ox proved it only reads, so it ran with no card
 }
 
 // Card is a permission card.
@@ -103,6 +104,9 @@ type Card struct {
 	Why      string // Claude's own description of the call, when it gave one
 	Show     string // what the call does, in full: the command, the file, the URL
 	Input    string // the exact input, pretty JSON
+	// Learn is what Always allow remembers ("gh run watch"); empty: the
+	// card has a stop in it, or a part ox never learns, and no Always.
+	Learn string
 }
 
 // Blocks lays out a chat's log. state is the chat's state now: a turn
@@ -121,9 +125,13 @@ func View(evs []Event, state State, draft string) []Block {
 	var order []*Call
 	cardCall := map[string]*Call{}
 	answered := map[string]bool{}
+	looked := map[string]bool{}
 	for _, ev := range evs {
-		if ev.Kind == KindDecided {
+		switch ev.Kind {
+		case KindDecided:
 			answered[ev.ID] = true
+		case KindLooked:
+			looked[ev.Text] = true
 		}
 	}
 	acts := map[string]*ActLine{}
@@ -178,7 +186,7 @@ func View(evs []Event, state State, draft string) []Block {
 				continue
 			}
 			g := group(open())
-			c := &Call{id: ev.ID, Tool: toolName(ev.Tool), Detail: detail(ev.Input)}
+			c := &Call{id: ev.ID, Tool: toolName(ev.Tool), Detail: detail(ev.Input), looked: looked[ev.ID]}
 			if ev.Tool == "mcp__ox__"+toolLook {
 				var in lookIn
 				_ = json.Unmarshal(ev.Input, &in)
@@ -217,7 +225,7 @@ func View(evs []Event, state State, draft string) []Block {
 				continue
 			}
 			c.Waiting, c.Answer = false, ev.Decision
-			if ev.Decision != Allow {
+			if ev.Decision != Allow && ev.Decision != Always {
 				c.Denied = true
 			} else if c.standIn {
 				c.Done = true // allowed; its result has no call to land on
@@ -298,7 +306,7 @@ func cardFor(ev Event, calls map[string]*Call, order []*Call) *Call {
 func yours(calls []*Call) string {
 	n := 0
 	for _, c := range calls {
-		if c.Answer == Allow {
+		if c.Answer == Allow || c.Answer == Always {
 			n++
 		}
 	}
@@ -332,7 +340,7 @@ func newCard(ev Event) *Card {
 	var in map[string]any
 	_ = json.Unmarshal(ev.Input, &in)
 	pretty, _ := json.MarshalIndent(in, "", "  ")
-	c := &Card{ID: ev.ID, Tool: toolName(ev.Tool), Input: string(pretty)}
+	c := &Card{ID: ev.ID, Tool: toolName(ev.Tool), Input: string(pretty), Learn: strings.Join(ev.Learn, ", ")}
 	str := func(k string) string { s, _ := in[k].(string); return strings.TrimSpace(s) }
 	switch strings.ToLower(ev.Tool) {
 	case "bash":
@@ -450,6 +458,8 @@ func summarizeTop(calls []*Call, top int) string {
 			continue
 		}
 		switch {
+		case raw == "Bash" && c.looked:
+			add("look", c.Detail)
 		case raw == "Bash":
 			add("run", c.Detail)
 		case raw == "Read" || raw == "NotebookRead":

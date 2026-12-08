@@ -17,8 +17,9 @@
   const token = document.querySelector('meta[name="ox-token"]').content;
   const pin = document.getElementById('pin');
   const held = document.getElementById('held');
-  // Drover's own chats take a message while it works: it reads it before
-  // its next step, or After it's done holds it until the turn ends.
+  // Every chat takes a message while it works: it reads it before its next
+  // step, or After it's done holds it until the turn ends. While a card
+  // waits, the message is his answer: the call doesn't run.
   const steers = body.dataset.steer === '1';
   // A desktop thread's page: its history streams with the chat that
   // continues it, and his first reply makes that chat.
@@ -153,7 +154,7 @@
     showError(null);
     try {
       if (threadID) {
-        const res = await post('/thread/' + encodeURIComponent(threadID) + '/reply', { text, queue: body.dataset.busy === '1' });
+        const res = await post('/thread/' + encodeURIComponent(threadID) + '/reply', { text, queue: body.dataset.busy === '1', after: !!after });
         chat = res.chat;
         body.dataset.chat = chat;
         hidePin();
@@ -266,7 +267,7 @@
     b.disabled = true;
     showError(null);
     try {
-      if (action === 'allow' || action === 'deny' || action === 'why') {
+      if (action === 'allow' || action === 'always' || action === 'deny' || action === 'why') {
         await post('/chats/' + encodeURIComponent(chat) + '/permits/' + encodeURIComponent(b.dataset.card), { decision: action });
       } else {
         await post('/chats/' + encodeURIComponent(chat) + '/' + action);

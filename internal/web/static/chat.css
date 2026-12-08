@@ -114,6 +114,8 @@
 }
 .permit-head { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; font-size: 15px; }
 .permit-why { margin: 0; font-size: 14px; line-height: 21px; color: #3b4163; }
+.permit-learn { margin: 0; font-size: 12px; line-height: 18px; color: #6b7190; }
+.permit-learn code { font-size: 12px; }
 .permit-show, .permit-input pre {
   margin: 0; background: #ffffff; border-radius: 12px; padding: 10px 12px;
   font-family: var(--mono); font-size: 12.5px; line-height: 19px;
@@ -182,8 +184,10 @@
 /* What shows in which state */
 .when-busy, .when-closed, .when-empty { display: none; }
 body[data-state="working"] .when-busy, body[data-state="permit"] .when-busy { display: inline-flex; }
-body[data-state="working"] .send, body[data-state="permit"] .send { opacity: 0.4; }
-body[data-steer="1"][data-state="working"] .send { opacity: 1; }
+body[data-steer=""][data-state="working"] .send, body[data-steer=""][data-state="permit"] .send { opacity: 0.4; }
+.when-working, .when-permit { display: none; }
+body[data-state="working"] .when-working, body[data-state="permit"] .when-permit { display: block; }
+body[data-state="permit"] .after { display: none; }
 .after {
   flex: none; height: 44px; border: 0; border-radius: 14px; padding: 0 14px;
   align-items: center; background: var(--soft-btn); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;

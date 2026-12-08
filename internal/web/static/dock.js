@@ -228,7 +228,7 @@
     b.disabled = true;
     showError(null);
     try {
-      if (a === 'allow' || a === 'deny' || a === 'why') {
+      if (a === 'allow' || a === 'always' || a === 'deny' || a === 'why') {
         await post('/chats/' + encodeURIComponent(chat) + '/permits/' + encodeURIComponent(b.dataset.card), { decision: a });
       } else if (a === 'open-settings') {
         await post('/drover/settings/open');

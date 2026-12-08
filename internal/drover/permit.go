@@ -5,9 +5,13 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/ashvinbhat/ox/internal/livepath"
 )
 
 // permitIn is what Claude Code sends the permission prompt tool: the tool
@@ -67,6 +71,10 @@ func (m *Manager) addPermit(srv *mcp.Server) {
 		if err != nil {
 			return answer(Deny, nil), nil, nil
 		}
+		res, v := m.before(meta, in)
+		if res != nil {
+			return res, nil, nil
+		}
 		if roleOf(meta) == roleDrover {
 			if ok, why := m.gate(chat, in.ToolName, in.Input); !ok {
 				return refuse(why), nil, nil
@@ -74,9 +82,152 @@ func (m *Manager) addPermit(srv *mcp.Server) {
 			return answer(Allow, in.Input), nil, nil
 		}
 		input, _ := json.Marshal(in.Input)
-		decision := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input)
+		decision, said := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input, v.Learn)
+		if decision == Wrote {
+			return refuse(wroteReason(said)), nil, nil
+		}
+		if decision == Always {
+			m.learn(chat, v.Learn)
+			decision = Allow
+		}
+		if decision == Allow && v.Kind == kindSend {
+			// His Allow covers this send again within the hour, with its
+			// file as it was when the card went up.
+			m.rememberGo(chat, v.Send)
+		}
 		return answer(decision, in.Input), nil, nil
 	})
+}
+
+// sendGo is a send he allowed on a card in a thread's chat: the same send
+// runs again within the hour with no second card.
+type sendGo struct {
+	chat string
+	key  string
+	at   time.Time
+}
+
+// bashKeys are what a Bash call may carry for ox to judge it: a call in
+// the background ends before its command does.
+var bashKeys = []string{"command", "description", "timeout"}
+
+// prove judges a Bash or Read call from what it does.
+func (m *Manager) prove(meta Meta, in permitIn) (shellVerdict, bool) {
+	switch in.ToolName {
+	case "Bash":
+		for k := range in.Input {
+			if !slices.Contains(bashKeys, k) {
+				return shellVerdict{Kind: kindAsk, Why: "the call carries " + k}, true
+			}
+		}
+		cmd, _ := in.Input["command"].(string)
+		return classifyBash(cmd, m.policy(meta)), true
+	case "Read":
+		for k := range in.Input {
+			if k != "file_path" && k != "offset" && k != "limit" {
+				return shellVerdict{Kind: kindAsk}, true
+			}
+		}
+		path, _ := in.Input["file_path"].(string)
+		return classifyRead(path, m.policy(meta)), true
+	}
+	if _, _, ok := mcpName(in.ToolName); ok {
+		return m.toolVerdict(in.ToolName, in.Input), true
+	}
+	return shellVerdict{Kind: kindAsk}, false
+}
+
+// before is what ox decides before any card. A read runs and folds into
+// the turn's "Looked at" line; a secret is refused, not asked;
+// bookkeeping runs and shows as ✓ lines once its result is back; a send he
+// already allowed in this chat runs again. A nil result goes on to his
+// card (a thread's chat) or Drover's gate.
+func (m *Manager) before(meta Meta, in permitIn) (*mcp.CallToolResult, shellVerdict) {
+	v, ok := m.prove(meta, in)
+	if !ok {
+		return nil, v
+	}
+	switch v.Kind {
+	case kindRefuse:
+		return refuse(secretRefusal + v.Why + "."), v
+	case kindRead:
+		if len(v.Local) == 0 && (in.ToolName == "Bash" || strings.HasPrefix(in.ToolName, "mcp__")) {
+			m.log(meta.ID, Event{Kind: KindLooked, Text: in.ToolUseID})
+		}
+		for _, l := range v.Local {
+			m.log(meta.ID, Event{Kind: KindAct, Text: l})
+		}
+		return answer(Allow, rewritten(in.Input, v)), v
+	case kindBook:
+		m.expect(meta.ID, in.ToolUseID, v.Books)
+		return answer(Allow, rewritten(in.Input, v)), v
+	case kindSend:
+		if roleOf(meta) != roleDrover && m.goCovers(meta.ID, v.Send) {
+			m.log(meta.ID, Event{Kind: KindAct, Text: "Ran again under your Allow this hour: " + clipRunes(v.Send.Line, 160)})
+			return answer(Allow, rewritten(in.Input, v)), v
+		}
+	}
+	return nil, v
+}
+
+// rewritten is a Bash call's input with the command ox checked, as it
+// runs: past any alias or function in his shell. A call he allows on a
+// card runs as he read it.
+func rewritten(input map[string]any, v shellVerdict) map[string]any {
+	if v.Run == "" {
+		return input
+	}
+	out := make(map[string]any, len(input))
+	for k, x := range input {
+		out[k] = x
+	}
+	out["command"] = v.Run
+	return out
+}
+
+// secretRefusal starts what Claude reads when ox refuses a secret read.
+const secretRefusal = "ox refused this read: "
+
+// policy is where a chat's commands run and what their reads may touch.
+func (m *Manager) policy(meta Meta) shellPolicy {
+	dir := m.cfg.Dir
+	if roleOf(meta) != roleDrover && isDir(meta.Dir) {
+		dir = meta.Dir
+	}
+	home := m.cfg.Home
+	if home == "" {
+		home, _ = livepath.Home()
+	}
+	p := readPolicy(home, m.Home(), dir)
+	p.Learned = m.allowedFor()
+	return p
+}
+
+// goCovers says he allowed the same send in this chat within the hour.
+func (m *Manager) goCovers(chat string, s *sendCall) bool {
+	now := m.cfg.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, g := range m.gos {
+		if g.chat == chat && g.key == s.Key && now.Sub(g.at) <= goFor {
+			return true
+		}
+	}
+	return false
+}
+
+// rememberGo keeps his Allow of a send for the hour, dropping stale ones.
+func (m *Manager) rememberGo(chat string, s *sendCall) {
+	now := m.cfg.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := m.gos[:0]
+	for _, g := range m.gos {
+		if now.Sub(g.at) <= goFor {
+			kept = append(kept, g)
+		}
+	}
+	m.gos = append(kept, sendGo{chat: chat, key: s.Key, at: now})
 }
 
 // refuse is the permit tool's no, with why.
@@ -122,22 +273,28 @@ func (m *Manager) chatFor(h http.Header) (string, bool) {
 	return "", false
 }
 
+// wroteReason is what Claude reads when his message closed its card: the
+// call didn't run, and his words say what to do instead.
+func wroteReason(said string) string {
+	return "Ashvin didn't answer the card: he wrote to you instead, so this call didn't run. His message:\n\n" + said + "\n\nRead it and adjust before your next step."
+}
+
 // ask puts a card in the chat and waits for his answer, the turn ending,
-// or Claude giving up on the call.
-func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input json.RawMessage) string {
+// or Claude giving up on the call. said is his message when he wrote in
+// the chat instead.
+func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input json.RawMessage, learn []string) (decision, said string) {
 	card := randHex(8)
-	pm := &permit{chat: chat, answer: make(chan string, 1)}
+	pm := &permit{chat: chat, answer: make(chan string, 1), learn: learn}
 	m.mu.Lock()
 	if m.closing {
 		m.mu.Unlock()
-		return Ended
+		return Ended, ""
 	}
 	m.permits[card] = pm
 	m.mu.Unlock()
-	m.log(chat, Event{Kind: KindPermit, ID: card, Tool: tool, Input: input, Text: toolUseID})
+	m.log(chat, Event{Kind: KindPermit, ID: card, Tool: tool, Input: input, Text: toolUseID, Learn: learn})
 	m.settle(chat)
 
-	var decision string
 	select {
 	case decision = <-pm.answer:
 	case <-ctx.Done():
@@ -150,25 +307,31 @@ func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input j
 	closing := m.closing
 	m.mu.Unlock()
 	if closing {
-		return Ended
+		return Ended, ""
 	}
 	if decision == Ended {
 		m.log(chat, Event{Kind: KindDecided, ID: card, Decision: Ended})
 	}
 	m.settle(chat)
-	return decision
+	if decision == Wrote {
+		m.mu.Lock()
+		said = pm.said
+		m.mu.Unlock()
+	}
+	return decision, said
 }
 
-// Decide answers a card: Allow once, Deny, or Ask Drover why. Why doesn't
-// run the call: Claude can't speak while its call waits on the card, so
-// the card closes with his question, and Drover answers and asks again.
+// Decide answers a card: Allow once, Always allow (only on a card that
+// offers it), Deny, or Ask Drover why. Why doesn't run the call: Claude
+// can't speak while its call waits on the card, so the card closes with
+// his question, and Drover answers and asks again.
 func (m *Manager) Decide(chat, card, decision string) error {
-	if decision != Allow && decision != Deny && decision != Why {
+	if decision != Allow && decision != Always && decision != Deny && decision != Why {
 		return ErrGone
 	}
 	m.mu.Lock()
 	pm := m.permits[card]
-	if pm == nil || pm.chat != chat {
+	if pm == nil || pm.chat != chat || (decision == Always && len(pm.learn) == 0) {
 		m.mu.Unlock()
 		return ErrGone
 	}

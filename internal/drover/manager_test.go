@@ -41,10 +41,11 @@ func newRigWith(t *testing.T, edit func(*Config), env ...string) *rig {
 	auth, _ := filepath.Abs("../crew/testdata/claude-auth-failed.jsonl")
 	r := &rig{t: t, out: t.TempDir(), store: &Store{Dir: filepath.Join(t.TempDir(), "chats")}}
 	base := append(os.Environ(), "FAKE_OUT="+r.out, "FAKE_HELLO="+hello, "FAKE_AUTH="+auth)
-	r.cfg = Config{Store: r.store, Bin: bin, Dir: t.TempDir(), Env: append(base, env...)}
+	r.cfg = Config{Store: r.store, Bin: bin, Dir: t.TempDir(), Env: append(base, env...), Home: t.TempDir()}
 	if edit != nil {
 		edit(&r.cfg)
 	}
+	r.store = r.cfg.Store
 	r.start()
 	t.Cleanup(func() {
 		r.m.Shutdown(5 * time.Second)

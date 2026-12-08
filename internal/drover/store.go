@@ -114,6 +114,7 @@ const (
 	KindCard    Kind = "card"    // a card a tool raised (ID): it shows in the chat
 	KindPlan    Kind = "plan"    // a plan's card (ID)
 	KindRead    Kind = "read"    // Drover read the message he sent mid-turn (ID: its seq)
+	KindLooked  Kind = "looked"  // ox proved a call (Text: its tool_use id) only reads: it ran with no card
 )
 
 // Fixes an error can offer, beyond Try again.
@@ -129,6 +130,7 @@ const (
 	Deny  = "deny"
 	Why   = "why"   // he asked Drover why it wants the call; it doesn't run
 	Ended = "ended" // the turn ended first: stopped, or ox restarted
+	Wrote = "wrote" // he wrote in the chat instead: the call doesn't run, his words say why
 )
 
 // WhyText is his message when he asks Drover why it wants a call.
@@ -148,6 +150,7 @@ type Event struct {
 	Decision string          `json:"decision,omitempty"`
 	Fix      string          `json:"fix,omitempty"`
 	Steer    bool            `json:"steer,omitempty"` // you: sent while Drover worked, read before its next step
+	Learn    []string        `json:"learn,omitempty"` // a card: what its Always allow would remember
 }
 
 // Store keeps chats under Dir (~/.ox/chats).
