@@ -32,6 +32,12 @@ Run `gh pr checks <n> --repo <owner/repo>`. For a red required check, read
 the failed job's log and name the cause (a test, the compile, a Sonar gate) in
 the verdict. Never re-run CI.
 
+Read the review threads already on the PR, from bots and from people
+(`gh pr view <n> --repo <owner/repo> --comments`, and
+`gh api repos/<owner>/<repo>/pulls/<n>/comments` for inline ones). A finding
+already raised there gets a +1 in the review body, not a second inline
+comment, with new evidence only when you have some.
+
 ## 2. Understand why before judging code
 
 Read the PR title and body and the ask message. If the body cites a ticket
@@ -110,6 +116,11 @@ function, type, field, enum value, config key, endpoint or event:
    - on a list, search or paging endpoint, whether the controller can extend
      `TenantAwareBaseController`. Ask that first, before clamps or page
      metadata.
+   - a rename, a changed stereotype or annotation, or a moved package that
+     takes a class out of an architecture rule's scope (an ArchUnit rule, a
+     frozen store, a lint; the commit messages often say so). Ask whether the
+     rule should exempt that kind of class explicitly, so the reason is
+     written down instead of a name stepping around it.
 7. **Security.** Who can send this input: any logged-in user, a service key,
    anonymous? What reaches storage, logs and metric tags verbatim? Is it scoped
    per tenant? Is metric cardinality bounded?

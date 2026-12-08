@@ -620,6 +620,11 @@ mission harness is frozen.
   replay or classify the changed thing by name (local runners, eval harnesses,
   trace collectors): a new name they don't know stops or gets the wrong label
   there, and a prefix match can catch it by accident.
+- `/review-pr` reads the review threads already on a PR, bots' and people's,
+  and +1s a finding already raised there in its review body instead of
+  posting it again inline. It flags a rename, a changed annotation or a moved
+  package that takes a class out of an architecture rule's scope, and asks
+  whether the rule should exempt that kind of class explicitly instead.
 - A thread's track comes from its title first, then its PRs' repos and
   branches, so an ox thread that opened a review-desk PR stays on ox.
 - `ox now` puts a thread in review only while a PR it opened is open. A
