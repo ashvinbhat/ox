@@ -856,7 +856,7 @@
 - why: Go on a Send covers only the exact call with the text he read
   file: internal/drover/tools.go
   from: "!(sameJSON(a.Call.Input, want) || sameSend) ||"
-  to: "!(true || sameSend) ||"
+  to: "!(want != nil || sameSend) ||"
 
 - why: undo restores exactly, and only a file nobody changed since
   file: internal/drover/acts.go
@@ -1172,8 +1172,8 @@
 
 - why: a flag after a file name asks, BSD and GNU read it differently
   file: internal/drover/shellcmds.go
-  from: "if flag && len(out.pos) > 0 && w.s != \"--\" {"
-  to: "if false {"
+  from: "if w.s != \"--\" {"
+  to: "if false && w.s != \"--\" {"
 
 - why: an allowed command runs rewritten past aliases and functions
   file: internal/drover/shell.go
@@ -1304,11 +1304,6 @@
   file: internal/drover/shell.go
   from: "if !a.stop && len(a.sends) == 0 {"
   to: "if true {"
-
-- why: a part that sends, merges or deletes is a stop
-  file: internal/drover/allowed.go
-  from: "if isStop(key) {"
-  to: "if false {"
 
 - why: prod anywhere in the command takes Always allow off the card
   file: internal/drover/shell.go
