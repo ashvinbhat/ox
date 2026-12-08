@@ -74,6 +74,7 @@ type Manager struct {
 	subs    map[string]map[chan struct{}]struct{}
 	closing bool
 	engine  Engine
+	readers sync.WaitGroup       // each process's reader, to its last write
 	expects map[string]*expected // tool_use id → bookkeeping waiting on its result
 	gos     []sendGo             // sends he allowed in a thread's chat
 
@@ -496,12 +497,14 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	p.cmd, p.stdin = cmd, stdin
 	m.live[meta.ID] = p
 	m.tokens[token] = meta.ID
+	m.readers.Add(1)
 	go m.read(p, stdout, stderr)
 	return p, nil
 }
 
 // read turns the process's stream into the chat's events until it ends.
 func (m *Manager) read(p *proc, stdout io.Reader, stderr io.Closer) {
+	defer m.readers.Done()
 	rd := bufio.NewReaderSize(stdout, 1<<16)
 	for {
 		b, err := rd.ReadBytes('\n')
@@ -849,13 +852,20 @@ func (m *Manager) Shutdown(wait time.Duration) {
 	for _, p := range ps {
 		_ = p.stdin.Close()
 	}
-	deadline := time.After(wait)
+	end := time.Now().Add(wait)
 	for _, p := range ps {
 		select {
 		case <-p.exited:
-		case <-deadline:
+		case <-time.After(time.Until(end)):
 			killGroup(p)
 		}
+	}
+	// A process that already ended may still be writing its close.
+	read := make(chan struct{})
+	go func() { m.readers.Wait(); close(read) }()
+	select {
+	case <-read:
+	case <-time.After(time.Until(end)):
 	}
 }
 
