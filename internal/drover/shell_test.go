@@ -374,11 +374,19 @@ func TestClassifyBypasses(t *testing.T) {
 		{`gh pr comment 1 -R a/b --web`, kindAsk},
 	} {
 		v := classifyBash(c.cmd, p)
-		if v.Kind != c.want {
+		if v.Kind != c.want && !(walksUp(c.cmd) && v.Kind == kindRefuse) {
 			t.Errorf("%s: got %v (%s), want %v", c.cmd, v.Kind, v.Why, c.want)
 		}
 	}
 	_ = home
+}
+
+// walksUp is a command that cds up out of the test's home before a read:
+// where the walk passes the home under a short temp path (Linux's /tmp),
+// the read is the secret and is refused; under macOS's deeper one a folder
+// outside the roots asks first. Either way it never runs.
+func walksUp(cmd string) bool {
+	return strings.Contains(cmd, "cd ..; done; cat .ssh/id_rsa")
 }
 
 func (k cmdKind) String() string {
