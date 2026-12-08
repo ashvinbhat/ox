@@ -35,7 +35,10 @@ func Args(m Meta, mcpConfig, settings string) []string {
 		"--permission-prompt-tool", PermitTool,
 		"--mcp-config", mcpConfig,
 		"--settings", settings,
-		"--disallowedTools", "AskUserQuestion"}
+		"--disallowedTools", "AskUserQuestion",
+		// His messages echoed back as Claude reads them, so a message sent
+		// mid-turn shows when the chat read it.
+		"--replay-user-messages"}
 	if m.Model != "" {
 		args = append(args, "--model", m.Model)
 	}
@@ -119,13 +122,12 @@ func mcpConfig(url, token string) ([]byte, error) {
 	}, "", "  ")
 }
 
-// droverArgs are what Drover itself adds: his messages echoed back as
-// Claude reads them (so a message sent mid-turn shows when Drover read
-// it), its rules, the read-only explorer subagent, and only his user
-// settings beside Drover's own: an allow rule in the folder Drover works
-// in (a project's or local settings) can't let a raw write past ox.
+// droverArgs are what Drover itself adds: its rules, the read-only
+// explorer subagent, and only his user settings beside Drover's own: an
+// allow rule in the folder Drover works in (a project's or local
+// settings) can't let a raw write past ox.
 func droverArgs(args []string, agents string) []string {
-	return append(args, "--replay-user-messages", "--append-system-prompt", DroverRules, "--agents", agents, "--setting-sources", "user")
+	return append(args, "--append-system-prompt", DroverRules, "--agents", agents, "--setting-sources", "user")
 }
 
 // DroverRules are the rules ox gives Drover on top of Claude Code's own.

@@ -37,9 +37,9 @@ type chatData struct {
 	// RunURL is the run he flies in this chat: its page, where he hands it
 	// back to autopilot.
 	RunURL string
-	// Steer: he can write while Drover works (Drover's own chats). Queued
-	// is what he held for the end of the turn. Plan is the plan pinned on
-	// top.
+	// Steer: he can write while the chat works or a card waits, every
+	// chat. Queued is what he held for the end of the turn. Plan is the
+	// plan pinned on top.
 	Steer  bool
 	Queued string
 	Plan   planPin
@@ -144,7 +144,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 	}
 	evs, _ := s.Chats.Store().Events(id)
 	d := chatData{Token: s.csrf(), ID: meta.ID, Title: meta.Title, Draft: meta.Draft, State: meta.State, Ask: meta.Ask, Blocks: drover.Blocks(evs, meta.State), Settings: tilde(s.Chats.SettingsPath()), Side: s.side("/chats/" + meta.ID), RunURL: runURL(meta.Run),
-		Steer: meta.Steers(), Plan: pinOf("plan", meta.Plan)}
+		Steer: true, Plan: pinOf("plan", meta.Plan)}
 	if d.Steer {
 		d.Queued = meta.Queued
 	}
@@ -235,10 +235,7 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		queued := ""
-		if meta.Steers() {
-			queued = meta.Queued
-		}
+		queued := meta.Queued
 		state := string(meta.State) + "\x00" + queued + "\x00" + meta.Title
 		if state != lastState {
 			lastState = state

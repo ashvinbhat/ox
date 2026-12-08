@@ -3,7 +3,6 @@ package drover
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1042,10 +1041,54 @@ func TestSteerLandsBeforeTheNextStep(t *testing.T) {
 	if m, _ := r.store.Get(meta.ID); m.Queued != "" {
 		t.Errorf("still queued: %q", m.Queued)
 	}
-	// A thread's chat still refuses while busy.
-	w, _ := r.startWork("wait a second")
-	if err := r.m.Tell(w.ID, "hi", "", HowNow); !errors.Is(err, ErrBusy) {
-		t.Errorf("a work chat took a steer: %v", err)
+	// A work chat (a thread's fork, a flown run) takes a steer the same way.
+	w, _ := r.startWork("steer this")
+	r.waitFor(w.ID, func(ev Event) bool { return ev.Kind == KindTool && ev.ID == "toolu_steer" })
+	if err := r.m.Tell(w.ID, "look at main.go", "", HowNow); err != nil {
+		t.Fatalf("a work chat refused a steer: %v", err)
+	}
+	r.waitFor(w.ID, func(ev Event) bool { return ev.Kind == KindRead })
+	r.waitFor(w.ID, func(ev Event) bool { return ev.Kind == KindDrover && ev.Text == "read: look at main.go" })
+}
+
+// He writes while a work chat's card waits: the call doesn't run, the card
+// closes, and Claude gets his words as the reason before its next step.
+func TestWritingDeniesAWaitingCard(t *testing.T) {
+	r := newRig(t)
+	meta, _ := r.startWork("permit please")
+	r.waitState(meta.ID, StatePermit)
+	card := r.waitFor(meta.ID, func(ev Event) bool { return ev.Kind == KindPermit })
+	if err := r.m.Tell(meta.ID, "don't touch it, use the other file", "", HowNow); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState(meta.ID, StateYours)
+	evs, _ := r.store.Events(meta.ID)
+	var decided, read, you Event
+	for _, ev := range evs {
+		switch {
+		case ev.Kind == KindDecided && ev.ID == card.ID:
+			decided = ev
+		case ev.Kind == KindRead:
+			read = ev
+		case ev.Kind == KindYou && ev.Steer:
+			you = ev
+		}
+	}
+	if decided.Decision != Wrote {
+		t.Errorf("the card closed as %q, want %q", decided.Decision, Wrote)
+	}
+	if you.Text != "don't touch it, use the other file" || read.ID != fmt.Sprint(you.Seq) {
+		t.Errorf("his message %+v, read %+v", you, read)
+	}
+	if evs[len(evs)-2].Text != "denied" {
+		t.Errorf("Claude heard %q, want denied", evs[len(evs)-2].Text)
+	}
+	reply, _ := os.ReadFile(filepath.Join(r.out, "permit-reply"))
+	if !strings.Contains(string(reply), "don't touch it, use the other file") || !strings.Contains(string(reply), `\"behavior\":\"deny\"`) {
+		t.Errorf("the permit tool answered %s, want a deny with his words", reply)
+	}
+	if err := r.m.Decide(meta.ID, card.ID, Allow); err != ErrGone {
+		t.Errorf("allowing the card after he wrote = %v, want ErrGone", err)
 	}
 }
 

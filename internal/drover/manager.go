@@ -100,6 +100,7 @@ type proc struct {
 type permit struct {
 	chat   string
 	answer chan string
+	said   string // what he wrote, when his message closed the card
 }
 
 // NewManager is a Manager over cfg.
@@ -215,10 +216,11 @@ func (m *Manager) Continue(t ThreadRef, text string, queue bool) (Meta, error) {
 	return meta, m.Send(meta.ID, text)
 }
 
-// SendQueued sends the reply a chat held for its thread's turn to end.
+// SendQueued sends the reply a chat held for its thread's turn, or its
+// own, to end. A chat still working keeps it until its turn ends.
 func (m *Manager) SendQueued(id string) error {
 	meta, err := m.cfg.Store.Get(id)
-	if err != nil || meta.Queued == "" {
+	if err != nil || meta.Queued == "" || meta.State == StateWorking || meta.State == StatePermit {
 		return err
 	}
 	if _, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) { c.Queued = "" }); err != nil {

@@ -82,7 +82,10 @@ func (m *Manager) addPermit(srv *mcp.Server) {
 			return answer(Allow, in.Input), nil, nil
 		}
 		input, _ := json.Marshal(in.Input)
-		decision := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input)
+		decision, said := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input)
+		if decision == Wrote {
+			return refuse(wroteReason(said)), nil, nil
+		}
 		if decision == Allow && v.Kind == kindSend {
 			// His Allow covers this send again within the hour, with its
 			// file as it was when the card went up.
@@ -258,22 +261,28 @@ func (m *Manager) chatFor(h http.Header) (string, bool) {
 	return "", false
 }
 
+// wroteReason is what Claude reads when his message closed its card: the
+// call didn't run, and his words say what to do instead.
+func wroteReason(said string) string {
+	return "Ashvin didn't answer the card: he wrote to you instead, so this call didn't run. His message:\n\n" + said + "\n\nRead it and adjust before your next step."
+}
+
 // ask puts a card in the chat and waits for his answer, the turn ending,
-// or Claude giving up on the call.
-func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input json.RawMessage) string {
+// or Claude giving up on the call. said is his message when he wrote in
+// the chat instead.
+func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input json.RawMessage) (decision, said string) {
 	card := randHex(8)
 	pm := &permit{chat: chat, answer: make(chan string, 1)}
 	m.mu.Lock()
 	if m.closing {
 		m.mu.Unlock()
-		return Ended
+		return Ended, ""
 	}
 	m.permits[card] = pm
 	m.mu.Unlock()
 	m.log(chat, Event{Kind: KindPermit, ID: card, Tool: tool, Input: input, Text: toolUseID})
 	m.settle(chat)
 
-	var decision string
 	select {
 	case decision = <-pm.answer:
 	case <-ctx.Done():
@@ -286,13 +295,18 @@ func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input j
 	closing := m.closing
 	m.mu.Unlock()
 	if closing {
-		return Ended
+		return Ended, ""
 	}
 	if decision == Ended {
 		m.log(chat, Event{Kind: KindDecided, ID: card, Decision: Ended})
 	}
 	m.settle(chat)
-	return decision
+	if decision == Wrote {
+		m.mu.Lock()
+		said = pm.said
+		m.mu.Unlock()
+	}
+	return decision, said
 }
 
 // Decide answers a card: Allow once, Deny, or Ask Drover why. Why doesn't

@@ -1264,3 +1264,18 @@
   file: internal/drover/shellcmds.go
   from: "if w.known && strings.ContainsAny(w.s, \"$`[(\") {"
   to: "if _ = w; false {"
+
+- why: his message while a work chat's card waits denies the call with his words
+  file: internal/drover/steer.go
+  from: "if len(cards) > 0 {"
+  to: "if len(cards) < 0 {"
+
+- why: every chat, a work chat too, echoes his mid-turn message so it shows as read
+  file: internal/drover/args.go
+  from: "\"--replay-user-messages\"}"
+  to: "}"
+
+- why: a card he wrote over tells Claude his words as the reason
+  file: internal/drover/permit.go
+  from: "if decision == Wrote {\n\t\treturn refuse(wroteReason(said)), nil, nil"
+  to: "if decision == \"never\" {\n\t\treturn refuse(wroteReason(said)), nil, nil"

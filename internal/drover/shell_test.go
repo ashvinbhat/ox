@@ -525,6 +525,13 @@ func TestSendKeyHashesGluedFile(t *testing.T) {
 	if key() == before {
 		t.Error("a changed file kept the same key")
 	}
+	big := filepath.Join(filepath.Dir(body), "big.md")
+	if err := os.WriteFile(big, make([]byte, 5<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := classifyBash("gh pr comment 1 -R a/b -F big.md", p); v.Kind != kindAsk {
+		t.Errorf("a 5 MB file: got %v (%s), want ask", v.Kind, v.Why)
+	}
 }
 
 // A ~/.ox deny covers ox's home wherever OX_HOME puts it.

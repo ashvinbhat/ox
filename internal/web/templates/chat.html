@@ -60,9 +60,12 @@
 <p class="hello when-empty">Ask Drover anything. It works in the ox checkout with your settings, memory and skills, and asks here before anything your settings don't allow.</p>
 {{- end}}
 <div class="closed when-closed"><span>This chat is closed.</span><button type="button" class="btn soft sm" data-action="reopen">Reopen</button><a class="btn soft sm" href="/">Back to Today</a></div>
-{{- if .Steer}}
+{{- if and .Steer (not .Thread)}}
 <p class="held" id="held"{{if not .Queued}} hidden{{end}}><span>Goes when Drover's done: <q id="held-text">{{.Queued}}</q></span><button type="button" class="btn soft sm" data-action="unqueue">Take it back</button></p>
-<p class="steer-hint when-busy">Write any time: Drover reads it before its next step.</p>
+{{- end}}
+{{- if .Steer}}
+<p class="steer-hint when-working">Write any time: it reads your message before its next step.</p>
+<p class="steer-hint when-permit">Or write here instead: the call won't run, and it reads your words first.</p>
 {{- end}}
 {{- with .Thread}}
 <p class="held" id="held"{{if not .Queued}} hidden{{end}}><span>Your reply goes when it finishes: <q id="held-text">{{.Queued}}</q></span><button type="button" class="btn soft sm" data-action="unqueue">Take it back</button></p>
@@ -114,7 +117,7 @@
 <details class="tools" data-key="{{(index .Tools.Calls 0).Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Tools.Summary}}{{with .Tools.Yours}} · <b class="yours">{{.}}</b>{{end}}</span>{{if .Tools.Running}}<span class="spin" aria-label="running"></span>{{end}}</summary>
 <ul class="calls">
 {{- range .Tools.Calls}}
-<li class="call{{if .IsError}} bad{{end}}"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if eq .Answer "why"}} <span class="call-state">not run: you asked why</span>{{else if eq .Answer "deny"}} <span class="call-state">you denied it</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .Refused}} <span class="call-state">refused: on the deny list</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}{{if eq .Answer "allow"}} <span class="call-yours">you allowed it</span>{{end}}</div>{{with .Output}}<pre class="out">{{.}}</pre>{{end}}</li>
+<li class="call{{if .IsError}} bad{{end}}"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if eq .Answer "why"}} <span class="call-state">not run: you asked why</span>{{else if eq .Answer "wrote"}} <span class="call-state">not run: you wrote instead</span>{{else if eq .Answer "deny"}} <span class="call-state">you denied it</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .Refused}} <span class="call-state">refused: on the deny list</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}{{if eq .Answer "allow"}} <span class="call-yours">you allowed it</span>{{end}}</div>{{with .Output}}<pre class="out">{{.}}</pre>{{end}}</li>
 {{- end}}
 </ul>
 </details>

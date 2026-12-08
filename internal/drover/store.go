@@ -130,6 +130,7 @@ const (
 	Deny  = "deny"
 	Why   = "why"   // he asked Drover why it wants the call; it doesn't run
 	Ended = "ended" // the turn ended first: stopped, or ox restarted
+	Wrote = "wrote" // he wrote in the chat instead: the call doesn't run, his words say why
 )
 
 // WhyText is his message when he asks Drover why it wants a call.

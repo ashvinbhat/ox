@@ -7,11 +7,13 @@ import (
 	"strings"
 )
 
-// Steering: he can write to Drover while it works. His message goes to
-// Claude at once and Claude takes it in after the tool call it's on,
-// before its next step; Claude echoes it back then (--replay-user-
-// messages), and the chat shows "Drover read this before its next step".
-// Or it waits until the turn ends ("After it's done"), held in Queued.
+// Steering: he can write to any chat while it works, Drover's own, a
+// thread's or a run's. His message goes to Claude at once and Claude takes
+// it in after the tool call it's on, before its next step; Claude echoes it
+// back then (--replay-user-messages), and the chat shows "Drover read this
+// before its next step". Or it waits until the turn ends ("After it's
+// done"), held in Queued. While a permission card waits, his message is
+// his answer: the call doesn't run, and Claude reads his words as why.
 
 // How is when a message of his reaches a Drover chat that's working.
 type How string
@@ -21,9 +23,10 @@ const (
 	HowAfter How = "after" // once the turn ends
 )
 
-// Tell sends his message to a chat. A Drover chat that's working reads it
-// before its next step, or, with HowAfter, gets it when the turn ends. A
-// chat that continues a thread or flies a run refuses it while busy.
+// Tell sends his message to a chat. A chat waiting on a card takes it as
+// his answer: each waiting call is denied with his words. A chat that's
+// working reads it before its next step, or, with HowAfter, gets it when
+// the turn ends.
 func (m *Manager) Tell(id, text, context string, how How) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -33,11 +36,19 @@ func (m *Manager) Tell(id, text, context string, how How) error {
 	if err != nil {
 		return err
 	}
-	if roleOf(meta) != roleDrover {
-		return m.send(id, text, context)
-	}
 	m.sendMu.Lock()
 	m.mu.Lock()
+	var cards []string
+	for card, pm := range m.permits {
+		if pm.chat == id {
+			cards = append(cards, card)
+		}
+	}
+	if len(cards) > 0 {
+		m.mu.Unlock()
+		defer m.sendMu.Unlock()
+		return m.wrote(meta, cards, text, context)
+	}
 	p := m.live[id]
 	working := p != nil && p.busy && !p.stopping
 	m.mu.Unlock()
@@ -74,6 +85,43 @@ func (m *Manager) Tell(id, text, context string, how How) error {
 	if werr != nil {
 		return errors.New("Drover's process closed before it took the message")
 	}
+	return nil
+}
+
+// wrote closes the cards waiting in a chat with his message: each call is
+// denied with his words as why, so Claude reads them before its next step,
+// and the chat shows his message as read.
+func (m *Manager) wrote(meta Meta, cards []string, text, context string) error {
+	you := Event{Time: m.cfg.Now(), Kind: KindYou, Text: text, Context: strings.TrimSpace(context), Steer: true}
+	if note := undidNote(meta.Undid); note != "" {
+		you.Context = strings.TrimSpace(you.Context + "\n\n" + note)
+	}
+	evs, err := m.cfg.Store.Append(meta.ID, you)
+	if err != nil {
+		return err
+	}
+	if len(meta.Undid) > 0 {
+		_, _ = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) { c.Undid = c.Undid[min(len(meta.Undid), len(c.Undid)):] })
+	}
+	said := content(you)
+	for _, card := range cards {
+		m.mu.Lock()
+		pm := m.permits[card]
+		delete(m.permits, card)
+		if pm != nil {
+			pm.said = said
+		}
+		m.mu.Unlock()
+		if pm == nil {
+			continue // answered meanwhile
+		}
+		m.log(meta.ID, Event{Time: m.cfg.Now(), Kind: KindDecided, ID: card, Decision: Wrote})
+		pm.answer <- Wrote
+	}
+	if len(evs) > 0 {
+		m.log(meta.ID, Event{Kind: KindRead, ID: strconv.Itoa(evs[len(evs)-1].Seq)})
+	}
+	m.settle(meta.ID)
 	return nil
 }
 
@@ -121,10 +169,10 @@ func (m *Manager) markRead(id, text string) {
 	}
 }
 
-// sendAfter sends what he held for the end of a Drover chat's turn.
+// sendAfter sends what he held for the end of a chat's turn.
 func (m *Manager) sendAfter(id string) {
 	meta, err := m.cfg.Store.Get(id)
-	if err != nil || meta.Queued == "" || roleOf(meta) != roleDrover {
+	if err != nil || meta.Queued == "" {
 		return
 	}
 	_ = m.SendQueued(id)
@@ -134,12 +182,8 @@ func (m *Manager) sendAfter(id string) {
 // goes back in the input box.
 func (m *Manager) holdAfter(id string) {
 	meta, err := m.cfg.Store.Get(id)
-	if err != nil || meta.Queued == "" || roleOf(meta) != roleDrover {
+	if err != nil || meta.Queued == "" {
 		return
 	}
 	_ = m.Unqueue(id)
 }
-
-// Steers says whether the chat is Drover's own, where he can write while
-// it works: a thread's or a run's chat waits for its turn to end.
-func (m Meta) Steers() bool { return roleOf(m) == roleDrover }
