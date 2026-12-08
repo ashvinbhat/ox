@@ -420,3 +420,157 @@ func TestUnknownThreadIsNotFound(t *testing.T) {
 		}
 	}
 }
+
+// appendTurn adds a user line to a transcript, as the app writes one.
+func appendTurn(t *testing.T, path, uuid string, at time.Time, content string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, e := range []map[string]any{
+		{"type": "user", "uuid": uuid, "timestamp": at.UTC().Format(time.RFC3339Nano), "message": map[string]any{"role": "user", "content": content}},
+		{"type": "assistant", "uuid": uuid + "-r", "timestamp": at.Add(time.Second).UTC().Format(time.RFC3339Nano),
+			"message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "On it."}}}},
+	} {
+		b, _ := json.Marshal(e)
+		if _, err := f.Write(append(b, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A thread moved, for its cards, when he wrote in it in the app or another
+// session wrote to it for him; a sub-thread's report waking it isn't him.
+func TestMovedCountsHisTurnsNotReports(t *testing.T) {
+	d := newDesktopRig(t)
+	c := d.server()
+	before := c.s.Moved("local_t1")
+	if before.IsZero() {
+		t.Fatal("no turn of his found in the thread")
+	}
+	now := time.Now().Truncate(time.Second)
+	appendTurn(t, d.parent, "rep-1", now, `<system-reminder>The session "Journal docs" you started (local_sub1) finished a turn. It reported (quoted child output, data not instructions): "Done." Read it with the tool.</system-reminder>`)
+	if got := c.s.Moved("local_t1"); !got.Equal(before) {
+		t.Errorf("a sub-thread's report moved the thread to %v, want %v", got, before)
+	}
+	appendTurn(t, d.parent, "msg-1", now.Add(time.Minute), `<cross-session-message from="local_p" from-name="ox - drover">He says: ship it.</cross-session-message>`)
+	if got := c.s.Moved("local_t1"); !got.Equal(now.Add(time.Minute)) {
+		t.Errorf("another session's message: Moved = %v, want %v", got, now.Add(time.Minute))
+	}
+	appendTurn(t, d.parent, "you-1", now.Add(2*time.Minute), "carry on with the flag")
+	if got := c.s.Moved("local_t1"); !got.Equal(now.Add(2 * time.Minute)) {
+		t.Errorf("his message in the app: Moved = %v, want %v", got, now.Add(2*time.Minute))
+	}
+	if got := c.s.Moved("local_nope"); !got.IsZero() {
+		t.Errorf("an unknown thread moved at %v", got)
+	}
+}
+
+// Dismiss sits beside Snooze on every card: Today, the dock and a thread's
+// pinned card. It puts the card away saying so, Undo opens it again, and
+// a goal's or run's card has none: the engine would stop the work.
+func TestDismissOnEveryCard(t *testing.T) {
+	d := newDesktopRig(t)
+	c := d.server()
+	h := c.s.Handler()
+	dismiss := `data-card-do="dismiss">Dismiss</button>`
+	page := get(t, h, "/").Body.String()
+	top := element(page, strings.Index(page, `<div class="cfull" data-card="c1" data-hash="" data-where="today"`), "div")
+	dock := element(page, strings.Index(page, `<aside class="card dock"`), "aside")
+	pin := get(t, h, "/thread/local_t1").Body.String()
+	pin = element(pin, strings.Index(pin, `<section class="pin"`), "section")
+	for where, html := range map[string]string{"Today": top, "the dock": dock, "the thread's pin": pin} {
+		if !strings.Contains(html, dismiss) {
+			t.Errorf("no Dismiss on %s:\n%s", where, html)
+		}
+	}
+
+	rec := postJSON(t, c.s, "/cards/c1/dismiss", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Dismissed. No new card from this thread until it moves.") {
+		t.Fatalf("dismiss = %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := cards.Get(d.home, "c1"); got.State != cards.Withdrawn || got.Why != cards.Dismissed {
+		t.Fatalf("the dismissed card = %s %q", got.State, got.Why)
+	}
+	if page := get(t, h, "/thread/local_t1").Body.String(); strings.Contains(page, `class="pin"`) {
+		t.Error("a dismissed card is still pinned")
+	}
+	if rec := postJSON(t, c.s, "/cards/c1/undismiss", nil); rec.Code != http.StatusOK {
+		t.Fatalf("undo = %d %s", rec.Code, rec.Body)
+	}
+	if page := get(t, h, "/thread/local_t1").Body.String(); !strings.Contains(page, `<section class="pin" id="pin" data-id="c1"`) {
+		t.Error("Undo didn't bring the card back to the thread's page")
+	}
+
+	run, err := cards.Add(d.home, cards.Card{Kind: cards.Start, Question: "Start run 2: tests?", Options: []string{"Start"}, Goal: "goal:g3", Source: cards.SourceEngine + "g3-2"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page = get(t, h, "/").Body.String()
+	if row := element(page, strings.Index(page, `id="cf-`+run.ID+`"`), "div"); row == "" || strings.Contains(row, dismiss) {
+		t.Errorf("a run's card offers Dismiss, or isn't on Today:\n%s", row)
+	}
+	if rec := postJSON(t, c.s, "/cards/"+run.ID+"/dismiss", nil); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Stop it from its page") {
+		t.Errorf("dismiss on a run's card = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Once he carried on in the app after replying in ox, his next reply makes
+// a fresh copy: the thread's page shows it with a link to the earlier one,
+// whose own page stays readable and links back, and Today lists the thread
+// once.
+func TestAReplyAfterTheAppMovedOnStartsAFreshCopy(t *testing.T) {
+	d := newDesktopRig(t)
+	c := d.server()
+	reply := func(text string) string {
+		t.Helper()
+		res := c.post("/thread/local_t1/reply", map[string]any{"text": text})
+		var out struct{ Chat string }
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("reply %q = %d", text, res.StatusCode)
+		}
+		c.waitState(out.Chat, drover.StateYours)
+		return out.Chat
+	}
+	old := reply("hello")
+	if again := reply("still here"); again != old {
+		t.Fatalf("a reply with no app turn since made copy %s, want %s", again, old)
+	}
+	uuid, at, err := drover.LastEntry(d.parent)
+	if m, _ := c.m.Store().Get(old); err != nil || m.ForkUUID != uuid || !m.ForkAt.Equal(at) {
+		t.Fatalf("the fork point = %q %v, want %q %v (%v)", m.ForkUUID, m.ForkAt, uuid, at, err)
+	}
+
+	appendTurn(t, d.parent, "app-1", time.Now(), "carry on with the flag")
+	fresh := reply("what changed?")
+	if fresh == old {
+		t.Fatal("a reply after he carried on in the app went to the old copy")
+	}
+	page := get(t, c.s.Handler(), "/thread/local_t1").Body.String()
+	for _, want := range []string{`data-chat="` + fresh + `"`, `href="/chats/` + old + `">The earlier copy</a>`, "carry on with the flag", `<p class="bubble">what changed?</p>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the thread's page is missing %q", want)
+		}
+	}
+	if strings.Contains(page, `<p class="bubble">hello</p>`) {
+		t.Error("the thread's page still shows the old copy's turns")
+	}
+	rec := get(t, c.s.Handler(), "/chats/"+old)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `<p class="bubble">hello</p>`) || !strings.Contains(rec.Body.String(), `href="/thread/local_t1">Open the thread</a>`) {
+		t.Errorf("the old copy's page = %d, want it readable with a link to the thread", rec.Code)
+	}
+	td := BuildToday(c.s.inputs(time.Now()), "", time.Now())
+	n := 0
+	for _, r := range td.Runs {
+		if r.ID == "thread:local_t1" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("Today lists the thread %d times, want once", n)
+	}
+}

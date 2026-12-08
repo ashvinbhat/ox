@@ -34,8 +34,8 @@ func (s *Server) cardRoutes(mux *http.ServeMux) {
 	}
 }
 
-// cardAction answers a card, changes a Send's text, snoozes it or takes the
-// snooze back, records that he didn't need to be asked (that kind stops on
+// cardAction answers a card, changes a Send's text, snoozes or dismisses
+// it or takes that back, records that he didn't need to be asked (that kind stops on
 // its track), stops a countdown, undoes ox's own answer, keeps a card ox
 // closed, or changes a day card's list.
 func (s *Server) cardAction(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +82,12 @@ func (s *Server) cardAction(w http.ResponseWriter, r *http.Request) {
 	case "unsnooze":
 		c, err = cards.Snooze(s.OxHome, id, now, now)
 		said = "Back on Today."
+	case "dismiss":
+		c, err = cards.Dismiss(s.OxHome, id, cards.Dismissed, now)
+		said = dismissed(c)
+	case "undismiss":
+		c, err = cards.Undismiss(s.OxHome, id, cards.Dismissed, now)
+		said = "Back on Today."
 	case "unneeded":
 		c, err = cards.Unneeded(s.OxHome, id, in.On, now)
 		if err == nil {
@@ -121,11 +127,24 @@ func cardErr(w http.ResponseWriter, err error) {
 		http.Error(w, "ox never merges. Open the PR on GitHub and merge it there.", http.StatusBadRequest)
 	case errors.Is(err, cards.ErrTextChanged):
 		http.Error(w, "The text changed since you read it. Read it again, then answer.", http.StatusConflict)
+	case errors.Is(err, cards.ErrKeepsRunning):
+		http.Error(w, "This card is a goal's or a run's. Stop it from its page instead.", http.StatusBadRequest)
 	case errors.Is(err, cards.ErrBehind):
 		http.Error(w, "Another card on the same goal comes first. Answer that one.", http.StatusConflict)
 	default:
 		http.Error(w, sentence(err.Error()), http.StatusBadRequest)
 	}
+}
+
+// dismissed says what his Dismiss did: when the card can come back.
+func dismissed(c cards.Card) string {
+	switch {
+	case c.Thread != "":
+		return "Dismissed. No new card from this thread until it moves."
+	case strings.HasPrefix(c.Source, cards.SourceAsk):
+		return "Dismissed. It comes back if it changes."
+	}
+	return "Dismissed."
 }
 
 // sentTo says where an answer went.
@@ -264,9 +283,10 @@ func (s *Server) DeliverPending(now time.Time) {
 }
 
 // continueThread sends text to the chat that continues a desktop thread,
-// making it the first time. A thread in the middle of a turn is never
-// forked: with hold, the text waits until the turn ends; without, it's
-// refused.
+// making it the first time, and a fresh copy once the thread moved on in
+// the app since its chat forked it. A thread in the middle of a turn is
+// never forked: with hold, the text waits until the turn ends; without,
+// it's refused.
 func (s *Server) continueThread(id, text string, hold bool, now time.Time) (drover.Meta, bool, error) {
 	sess, ok := s.thread(id)
 	if !ok {
@@ -277,14 +297,15 @@ func (s *Server) continueThread(id, text string, hold bool, now time.Time) (drov
 	}
 	meta, forked := s.fork(id)
 	held := false
-	if !forked || !meta.Started {
-		td, _ := s.threadView(sess, false, now)
+	td, turns := s.threadView(sess, false, now)
+	fresh := forked && drover.MovedOn(meta, sess.CLISessionID, turns)
+	if !forked || !meta.Started || fresh {
 		if td.Busy && !hold {
 			return drover.Meta{}, false, errThreadBusy
 		}
 		held = td.Busy
 	}
-	ref := drover.ThreadRef{ID: id, Title: sess.Title, Session: sess.CLISessionID, Dir: sess.Cwd, Model: sess.Model, Effort: sess.Effort}
+	ref := drover.ThreadRef{ID: id, Title: sess.Title, Session: sess.CLISessionID, Dir: sess.Cwd, Model: sess.Model, Effort: sess.Effort, Fresh: fresh}
 	meta, err := s.Chats.Continue(ref, text, held)
 	return meta, held, err
 }

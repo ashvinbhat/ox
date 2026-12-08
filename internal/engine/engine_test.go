@@ -663,6 +663,54 @@ func TestAThreadWaitingWithoutACardGetsOne(t *testing.T) {
 	}
 }
 
+// A card a thread raised clears once he carries on in that thread in the
+// app: every open card from it, a Merge card aside, and only the cards
+// raised before his turn there.
+func TestCarryingOnInTheAppClearsTheThreadsCards(t *testing.T) {
+	moved := map[string]time.Time{}
+	r := newRig(t, nil, func(c *Config) {
+		c.Moved = func(thread string) time.Time { return moved[thread] }
+	})
+	at := time.Now().Add(-time.Hour)
+	add := func(c cards.Card) cards.Card {
+		t.Helper()
+		got, err := cards.Add(r.home, c, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	call := add(cards.Card{Kind: cards.Call, Question: "Ship it now?", Options: []string{"Ship it"}, Source: cards.SourceThread + "local_a", Thread: "local_a"})
+	send := add(cards.Card{Kind: cards.Send, Question: "Post the reply?", Text: "Done.", Source: cards.SourceThread + "local_a", Thread: "local_a"})
+	merge := add(cards.Card{Kind: cards.Merge, Question: "Merge ox#9?", Link: "https://github.com/ashvinbhat/ox/pull/9", Source: cards.SourceThread + "local_a", Thread: "local_a"})
+	quiet := add(cards.Card{Kind: cards.Call, Question: "Which name?", Options: []string{"ox"}, Source: cards.SourceThread + "local_b", Thread: "local_b"})
+
+	r.eng.Tick()
+	if got := r.card(call.ID); got.State != cards.Open {
+		t.Fatalf("a thread that hasn't moved lost its card: %s %q", got.State, got.Why)
+	}
+
+	moved["local_a"] = at.Add(-time.Minute) // a turn from before the card
+	r.eng.Tick()
+	if got := r.card(call.ID); got.State != cards.Open {
+		t.Fatalf("a turn before the card cleared it: %q", got.Why)
+	}
+
+	moved["local_a"] = at.Add(time.Minute)
+	r.eng.Tick()
+	for _, c := range []cards.Card{call, send} {
+		if got := r.card(c.ID); got.State != cards.Withdrawn || got.Why != cards.CarriedOn {
+			t.Errorf("%s after he carried on in the app: %s %q, want it withdrawn: %q", c.Question, got.State, got.Why, cards.CarriedOn)
+		}
+	}
+	if got := r.card(merge.ID); got.State != cards.Open {
+		t.Errorf("a Merge card closed on a turn: %q", got.Why)
+	}
+	if got := r.card(quiet.ID); got.State != cards.Open {
+		t.Errorf("another thread's card closed: %q", got.Why)
+	}
+}
+
 func TestATaskDoneWithdrawsItsCards(t *testing.T) {
 	r := newRig(t, nil)
 	now := time.Now()

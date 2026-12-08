@@ -227,7 +227,7 @@ var (
 // chat's page posts, and dockActions those the dock handles in Drover's
 // turns.
 var (
-	cardDoes = []string{"edit", "snooze", "unneeded", "needed", "ask", "brief", "plan", "stop"}
+	cardDoes = []string{"edit", "snooze", "dismiss", "unneeded", "needed", "ask", "brief", "plan", "stop"}
 	// cards.js changes a day card's list with these.
 	itemDoes = map[string][]string{"data-items-mode": {"reorder", "swap"}, "data-item-do": {"up", "out", "in"}}
 	// pages.js posts these to the engine.

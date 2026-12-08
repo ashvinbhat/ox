@@ -65,7 +65,7 @@ var asksDropCmd = &cobra.Command{
 			if asksReason != "" {
 				why += ": " + asksReason
 			}
-			_, err := cards.Withdraw(cfg.Home, id, why, now)
+			_, err := cards.Dismiss(cfg.Home, id, why, now)
 			return err
 		})
 		if err != nil {

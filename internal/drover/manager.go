@@ -60,6 +60,9 @@ type Config struct {
 	// lines of bookkeeping a command did.
 	Home string
 	Yoke Yoke
+	// Projects is Claude's transcripts folder (~/.claude/projects), where a
+	// fork's point is read; empty means a fork counts from its chat's start.
+	Projects string
 }
 
 // Manager runs each open chat's claude process and the permission cards
@@ -161,9 +164,11 @@ func (m *Manager) Open(ask Ask, draft string) (Meta, error) {
 }
 
 // ThreadRef is a desktop thread a chat continues: its id (local_…), title,
-// Claude session, folder, model and effort.
+// Claude session, folder, model and effort. Fresh says the thread moved on
+// in the app since its chat forked it (MovedOn): a new copy takes over.
 type ThreadRef struct {
 	ID, Title, Session, Dir, Model, Effort string
+	Fresh                                  bool
 }
 
 var (
@@ -173,8 +178,10 @@ var (
 )
 
 // Continue sends his message to the chat that continues a desktop thread,
-// making the chat on his first reply. queue holds the reply until
-// SendQueued, for a thread still in the middle of a turn.
+// making the chat on his first reply, and a fresh one when the thread moved
+// on in the app (t.Fresh): the old copy closes, and its gist goes with his
+// first message to the new one. queue holds the reply until SendQueued,
+// for a thread still in the middle of a turn.
 func (m *Manager) Continue(t ThreadRef, text string, queue bool) (Meta, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -185,12 +192,21 @@ func (m *Manager) Continue(t ThreadRef, text string, queue bool) (Meta, error) {
 	}
 	m.forkMu.Lock()
 	meta, ok := m.cfg.Store.ForThread(t.ID)
+	prev := ""
+	if ok && t.Fresh && meta.State != StateWorking && meta.State != StatePermit {
+		prev, ok = meta.ID, false
+	}
 	if !ok {
+		earlier := ""
+		if prev != "" {
+			evs, _ := m.cfg.Store.Events(prev)
+			earlier = CopyNote(evs)
+		}
 		var err error
 		meta, err = m.cfg.Store.Create(clipRunes(firstLine(t.Title), 70), nil, "", m.cfg.Now())
 		if err == nil {
 			meta, err = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) {
-				c.Thread, c.Fork, c.Dir = t.ID, t.Session, t.Dir
+				c.Thread, c.Fork, c.Dir, c.Prev, c.Earlier = t.ID, t.Session, t.Dir, prev, earlier
 				if modelName.MatchString(t.Model) {
 					c.Model = t.Model
 				}
@@ -198,6 +214,9 @@ func (m *Manager) Continue(t ThreadRef, text string, queue bool) (Meta, error) {
 					c.Effort = t.Effort
 				}
 			})
+		}
+		if err == nil && prev != "" {
+			err = m.retire(prev, meta.ID)
 		}
 		if err != nil {
 			m.forkMu.Unlock()
@@ -216,6 +235,17 @@ func (m *Manager) Continue(t ThreadRef, text string, queue bool) (Meta, error) {
 		return meta, err
 	}
 	return meta, m.Send(meta.ID, text)
+}
+
+// retire closes the copy a fresh one took over from: it stays in ox's
+// history, read-only, pointing at the copy after it.
+func (m *Manager) retire(old, next string) error {
+	if err := m.Close(old); err != nil {
+		return err
+	}
+	_, err := m.cfg.Store.Update(old, m.cfg.Now(), func(c *Meta) { c.Next = next })
+	m.changed(old)
+	return err
 }
 
 // SendQueued sends the reply a chat held for its thread's turn, or its
@@ -325,6 +355,8 @@ func (m *Manager) send(id, text, context string) error {
 		you.Context = strings.TrimSpace(FlyNote + "\n\n" + meta.Brief)
 	case meta.Brief != "" && !meta.Started:
 		you.Context = meta.Brief
+	case meta.Earlier != "" && !meta.Started:
+		you.Context = meta.Earlier
 	}
 	if note := undidNote(meta.Undid); note != "" {
 		you.Context = strings.TrimSpace(you.Context + "\n\n" + note)
@@ -459,6 +491,9 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 	}
 	if err := checkFork(meta, args); err != nil {
 		return nil, err
+	}
+	if slices.Contains(args, "--fork-session") {
+		m.recordFork(meta)
 	}
 	stderr, err := os.OpenFile(m.cfg.Store.Path(meta.ID, "stderr.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {

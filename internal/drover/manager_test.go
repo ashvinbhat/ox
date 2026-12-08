@@ -814,3 +814,84 @@ func TestWhyNeverAllows(t *testing.T) {
 		t.Errorf("an unknown decision = %v, want ErrGone", err)
 	}
 }
+
+// A fork records where it copied the thread. Once the thread moved on in
+// the app, his next reply makes a fresh copy from the thread's session as
+// it is now: its first message carries what the old copy did, and the old
+// copy is closed and kept, pointing at the new one.
+func TestAFreshCopyTakesOverWhenTheThreadMovedOn(t *testing.T) {
+	projects := t.TempDir()
+	ref := sampleThread(t)
+	path := filepath.Join(projects, "-Users-me-ox", ref.Session+".jsonl")
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	last := time.Date(2026, 12, 8, 9, 30, 0, 0, time.UTC)
+	lines := []string{
+		`{"type":"user","uuid":"u-1","timestamp":"2026-12-08T09:29:00Z","message":{"role":"user","content":"add a flag"}}`,
+		`{"type":"assistant","uuid":"u-2","timestamp":"2026-12-08T09:30:00Z","message":{"role":"assistant","content":[{"type":"text","text":"Added."}]}}`,
+		`{"type":"last-prompt","lastPrompt":"add a flag"}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := newRigWith(t, func(c *Config) { c.Projects = projects })
+	old, err := r.m.Continue(ref, "hello", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old = r.waitState(old.ID, StateYours)
+	if old.ForkUUID != "u-2" || !old.ForkAt.Equal(last) {
+		t.Fatalf("the fork point = %q at %v, want the transcript's last entry u-2 at %v", old.ForkUUID, old.ForkAt, last)
+	}
+	turns := []HistoryTurn{{From: FromYou, Start: last.Add(-time.Minute)}}
+	if MovedOn(old, ref.Session, turns) {
+		t.Fatal("a thread with no turn after the fork moved on")
+	}
+	if !MovedOn(old, ref.Session, append(turns, HistoryTurn{From: FromYou, Start: last.Add(time.Minute)})) || !MovedOn(old, "22222222-2222-4333-8444-555555555555", turns) {
+		t.Fatal("a turn after the fork, or a new session, isn't moving on")
+	}
+
+	fresh := ref
+	fresh.Fresh = true
+	meta, err := r.m.Continue(fresh, "and now?", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.ID == old.ID || meta.Prev != old.ID || meta.Fork != ref.Session || meta.Thread != ref.ID {
+		t.Fatalf("the fresh copy = %+v, want a new chat after %s", meta, old.ID)
+	}
+	r.waitState(meta.ID, StateYours)
+	gone, _ := r.store.Get(old.ID)
+	if gone.State != StateClosed || gone.Next != meta.ID {
+		t.Errorf("the old copy = %s, next %q; want it closed, pointing at %s", gone.State, gone.Next, meta.ID)
+	}
+	if now, _ := r.store.ForThread(ref.ID); now.ID != meta.ID {
+		t.Errorf("the thread's chat is %s, want the fresh copy %s", now.ID, meta.ID)
+	}
+	// Order doesn't decide it: a copy a fresh one took over from is never
+	// the thread's chat, even when it sorts first.
+	_, _ = r.store.Update(old.ID, gone.Updated, func(c *Meta) { c.Created = meta.Created.Add(time.Second) })
+	if now, _ := r.store.ForThread(ref.ID); now.ID != meta.ID {
+		t.Errorf("with the old copy sorted first, the thread's chat is %s, want %s", now.ID, meta.ID)
+	}
+	evs, _ := r.store.Events(meta.ID)
+	var first Event
+	for _, ev := range evs {
+		if ev.Kind == KindYou {
+			first = ev
+			break
+		}
+	}
+	if first.Text != "and now?" || !strings.Contains(first.Context, `He wrote: "hello"`) || !strings.Contains(first.Context, "It answered: ") {
+		t.Errorf("the fresh copy's first message = %q with %q, want what the old copy did", first.Text, first.Context)
+	}
+	spawns := r.spawns()
+	if a := spawns[len(spawns)-1]; flagValue(a, "--resume") != ref.Session || !slices.Contains(a, "--fork-session") {
+		t.Errorf("the fresh copy didn't fork the thread's session: %v", a)
+	}
+
+	// Without Fresh, replies go on in the copy that took over.
+	again, _ := r.m.Continue(ref, "more", false)
+	if again.ID != meta.ID {
+		t.Errorf("a later reply went to %s, want %s", again.ID, meta.ID)
+	}
+}

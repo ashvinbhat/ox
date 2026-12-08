@@ -178,8 +178,8 @@ func (f *file) sync(src Sources, now time.Time) bool {
 }
 
 // raisedFor says whether the thread behind a question raised it as a full
-// card itself: one still open, or answered since the thread last moved.
-// The full card stands for the question.
+// card itself: one still open, or answered or put away by him since the
+// thread last moved. The full card stands for the question.
 func raisedFor(all []Card, s Card) bool {
 	if !strings.HasPrefix(s.Source, SourceAsk+"question:") || s.Thread == "" {
 		return false
@@ -188,8 +188,13 @@ func raisedFor(all []Card, s Card) bool {
 		if c.Source != SourceThread+s.Thread {
 			continue
 		}
-		if c.State == Open || c.State == Answered && !c.AnsweredAt.Before(s.Created) {
+		switch {
+		case c.State == Open:
 			return true
+		case c.State == Answered && !c.AnsweredAt.Before(s.Created):
+			return true
+		case c.State == Withdrawn && !c.Auto && !c.Updated.Before(s.Created):
+			return true // he dismissed it: no card until the thread moves
 		}
 	}
 	return false

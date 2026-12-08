@@ -6,8 +6,8 @@ It sits here so threads that aren't about ox don't load it.
 ## Commands
 
 - `ox` / `ox now` — threads by state and track, yoke tasks, PRs without a thread
-- `ox setup` — install the `ox-brief` and `ox hook ask` hooks and check
-  each runs (rolling back `settings.json` if not), write `~/.ox/stops.md`
+- `ox setup` — install the `ox-brief`, `ox hook ask` and `ox hook prompt`
+  hooks and check each runs (rolling back `settings.json` if not), write `~/.ox/stops.md`
   once, install ox's skills, and retire what earlier versions installed
   (the `daily-archive` skill, the `ox-board` plugin and its
   `CLAUDE_CODE_PLUGIN_DIR_WATCH=1`), printing each removal; re-run after
@@ -30,7 +30,8 @@ It sits here so threads that aren't about ox don't load it.
   for a day, a drop until it changes (logged in `~/.ox/logs/asks.jsonl`).
   Every ask he can answer is a card (`syncCards` in `internal/cli/cards.go`);
   what `ox asks` and the brief list is the cards, a sourced card keeping its
-  ask's id; `drop`/`snooze` on a card id (`c12`) withdraw or snooze it
+  ask's id; `drop`/`snooze` on a card id (`c12`) dismiss (`cards.Dismiss`,
+  the same path as Dismiss in ox serve) or snooze it
 - `ox card add|list|show|answer|edit|withdraw|snooze` — cards, the one
   record of what needs him (`internal/cards`). A thread raises one with
   `ox card add --kind … --question …` (its pick, Go, undo, a Send's exact
@@ -44,6 +45,13 @@ It sits here so threads that aren't about ox don't load it.
   ("Send: …"), else it's sent back with the list and how to raise the stop
   as a card; each one is logged in `~/.ox/logs/stops.jsonl` and the brief
   counts today's
+- `ox hook prompt` — UserPromptSubmit (`hookprompt.go`): on his message in a
+  desktop thread (found by `CLAUDE_CODE_HOST_SESSION_ID`, else its session),
+  one block of context saying what he did for it in ox since it last heard:
+  cards of its he answered there or dismissed, what he wrote to ox's copy,
+  what that copy last said, the link. Told once (`~/.ox/heard/<thread>.json`);
+  the first time, what came before the thread's last reply is marked heard
+  unsaid. Silent with nothing to tell, in ox's own chats and crew runs
 - Roles: the brief finds its own thread (the hook's session id against
   `cliSessionId`, `lastAssistantCliSessionId`, `priorCliSessionIds`, else
   `CLAUDE_CODE_HOST_SESSION_ID`) and prints its role from `spawnedFrom`
@@ -149,7 +157,12 @@ It sits here so threads that aren't about ox don't load it.
   refuses a card that isn't open with `*Taken`, saying where it was
   answered), Go on a Send covers the hash of the text he read
   (`ErrTextChanged`; `Edit` after Go takes the Go back), a Merge card is
-  never answered (`ErrMerge`). `source.go` makes a card of each ask
+  never answered (`ErrMerge`). `dismiss.go`: `Dismiss` withdraws a card
+  ("you dismissed it", `ox asks drop` with its own words) and drops an
+  ask's card's ask; `Undismiss` is its Undo (`Restore`); a goal's or run's
+  engine card is refused (`ErrKeepsRunning`): the engine reads a dismiss
+  there as stop. A thread's card he put away stands for the thread's
+  question (`raisedFor`) until the thread moves. `source.go` makes a card of each ask
   (`FromAsk`) and `Sync`s the store with the queue: an ask gone, or its PR
   merged or thread archived, withdraws its card (`Auto`, so it comes back
   if the ask does), unless he kept it (`Keep`, `Kept`). `Active` is the
@@ -207,6 +220,14 @@ It sits here so threads that aren't about ox don't load it.
   stream carries Today's `version`, so the side list swaps in from `/side`
   without a second connection. One build (`shot`: Today, the side list,
   inputs, version) is cached for actions, the side list and ⌘K.
+  Dismiss sits beside Snooze on every card (`CardView.Dismiss`, `POST
+  /cards/{id}/dismiss|undismiss`), a ✓ toast and on a pinned card a line
+  with Undo. `Server.Moved` is when a thread last had a turn in the app his
+  words or another session's message opened (not a sub-thread's report),
+  from its transcript: the engine's `Config.Moved`. A reply or card answer
+  after the thread moved on since its chat forked it (`drover.MovedOn`)
+  goes to a fresh copy (`ThreadRef.Fresh`); the thread's page links the
+  earlier copy, whose own page stays readable (`Meta.Next`) and links back.
   `internal/cli/serve.go` fills `Inputs` from `~/.ox` and the desktop app
   (`todayInputs`, which syncs the cards first).
   `levels.go`: the Levels page (tracks' levels as a three-way switch, his
@@ -325,7 +346,13 @@ It sits here so threads that aren't about ox don't load it.
   sends a card's context with his message. `Continue` makes the one chat that continues a desktop
   thread (`Meta.Thread`, `Meta.Fork`): `--resume <thread session>
   --fork-session` on the first turn, `checkFork` refusing anything else,
-  then `--resume` of the fork. `HistoryLog` (`history.go`) reads a session's transcript under
+  then `--resume` of the fork. At each fork the chat keeps the fork point
+  (`Meta.ForkUUID`, `ForkAt`: the transcript's last entry, `LastEntry`,
+  read from `Config.Projects`); with `ThreadRef.Fresh` `Continue` makes a
+  new copy (`Prev`), closes the old one (`retire`, `Next`) and sends the old
+  copy's gist (`CopyNote`: his messages and its last words, clipped) with
+  the first message (`Meta.Earlier`); `ForThread` is the copy without
+  `Next`. `HistoryLog` (`history.go`) reads a session's transcript under
   `~/.claude/projects` incrementally into turns: opening (his words, a
   brief, sub-thread reports, another session's message), folded steps, last
   words; harness noise is dropped. Tests drive `testdata/fakeclaude`, a
@@ -379,7 +406,10 @@ It sits here so threads that aren't about ox don't load it.
   step with its brief at most `MaxRestarts` (2)
   times, then raises a card; every wait has a card (`ensureCard`, and
   `ThreadCards` for desktop threads waiting on him, asking the thread's own
-  question; never one whose question he set aside: `asks.Queue.Aside`); before a run closes a
+  question; never one whose question he set aside: `asks.Queue.Aside`;
+  `CarriedOn` withdraws every open card a thread raised, a Merge card aside,
+  once the thread had a turn in the app after it, `Config.Moved`: "you
+  carried on in the app"); before a run closes a
   fresh check runs on Codex when `Policy.CodexReady`, else a fresh Claude,
   from `CheckPrompt`, which gets only the run's steps and brief, the goal
   as background and the diff's base, never the builder's notes, and runs
@@ -438,6 +468,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── drover-mcp/      # each chat's MCP config with its token, where no read rule of Drover's reaches
 ├── drover/          # settings.json (his to edit), offered.json, acts.json: what Drover did, for Undo; allowed.json: what he always allows
 ├── levels/          # levels.json: his hours, rules, trust suggestions, the day's cards
+├── heard/           # <thread>.json: what ox hook prompt already told each thread
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees
 ```

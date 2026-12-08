@@ -180,6 +180,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			return c.Track, c.Track != ""
 		},
 		notify: notifier(cfg.Home, os.Getenv(NotifyEnv)),
+		moved:  srv.Moved,
 		sends:  drover.SendCheck{Home: cfg.Home, Dir: dir, GH: drover.RunGH},
 	})
 	if err != nil {
@@ -198,13 +199,14 @@ func runServe(cmd *cobra.Command, args []string) error {
 }
 
 // dayParts are what the engine's levels and day need from ox serve: its
-// clock, each card's track as Today files it, where pings go, and the send
-// check.
+// clock, each card's track as Today files it, where pings go, the send
+// check, and when a desktop thread last moved in the app.
 type dayParts struct {
 	now     func() time.Time
 	trackOf func(c cards.Card) (string, bool)
 	notify  notify.Notifier
 	sends   engine.SendChecker
+	moved   func(thread string) time.Time
 }
 
 // serveClock is ox serve's clock: the real one, moved by the duration in
@@ -261,6 +263,7 @@ func goalEngine(ctx context.Context, cfg *config.Config, chats *drover.Manager, 
 		Tasks:    engine.Yoke{},
 		Fly:      flyer{chats},
 		Threads:  threads,
+		Moved:    day.moved,
 		OnChange: changed,
 		Now:      day.now,
 		TrackOf:  day.trackOf,
@@ -303,6 +306,7 @@ func droverChats(oxHome, addr string, memoryAsk bool, changed func(), now func()
 		return nil, "", err
 	}
 	cfg.MemoryAsk, cfg.Now = memoryAsk, now
+	cfg.Projects = drover.ProjectsDir() // where a fork's point is read
 	m := drover.NewManager(cfg)
 	m.Recover()
 	return m, cfg.Dir, nil

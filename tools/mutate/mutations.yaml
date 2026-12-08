@@ -1454,3 +1454,98 @@
   file: internal/drover/view.go
   from: "if ev.Decision != Allow && ev.Decision != Always {"
   to: "if ev.Decision != Allow {"
+
+- why: carrying on in the app clears the thread's cards it raised before
+  file: internal/engine/waits.go
+  from: "if t.After(c.Created) {"
+  to: "if false && t.After(c.Created) {"
+
+- why: carrying on in the app leaves a Merge card standing
+  file: internal/engine/waits.go
+  from: "|| !c.Raised() || c.Kind == cards.Merge {"
+  to: "|| !c.Raised() {"
+
+- why: a thread moves on his turns, not on a sub-thread's report
+  file: internal/web/thread.go
+  from: "if turns[i].From == drover.FromYou || turns[i].From == drover.FromMessage {"
+  to: "if true {"
+
+- why: Dismiss is refused on a goal's or a run's card
+  file: internal/cards/dismiss.go
+  from: "!strings.HasPrefix(c.Source, SourceEngine+\"g\")"
+  to: "true"
+
+- why: dismissing an ask's card drops the ask, so the queue doesn't raise it again
+  file: internal/cards/dismiss.go
+  from: "asks.Act(oxHome, asks.DoDrop, []string{ask}, \"\", now)"
+  to: "error(nil)"
+
+- why: a dismissed thread card stands for the thread's question until the thread moves
+  file: internal/cards/source.go
+  from: "case c.State == Withdrawn && !c.Auto && !c.Updated.Before(s.Created):"
+  to: "case false:"
+
+- why: every card but a goal's or a run's offers Dismiss
+  file: internal/web/home.go
+  from: "Dismiss: c.Dismissable(), goal: c.Goal}"
+  to: "goal: c.Goal}"
+
+- why: a forked chat is moved on by a turn after its fork point
+  file: internal/drover/fresh.go
+  from: "if turns[i].Start.After(at) {"
+  to: "if false {"
+
+- why: a fork keeps where it copied the thread up to
+  file: internal/drover/manager.go
+  from: "m.recordFork(meta)"
+  to: "_ = meta"
+
+- why: a reply after the app moved on makes a fresh copy
+  file: internal/drover/manager.go
+  from: "if ok && t.Fresh && meta.State != StateWorking"
+  to: "if ok && false && meta.State != StateWorking"
+
+- why: a fresh copy hears what the old copy did
+  file: internal/drover/manager.go
+  from: "case meta.Earlier != \"\" && !meta.Started:"
+  to: "case false:"
+
+- why: a thread reply checks whether the app moved on since the fork
+  file: internal/web/cards.go
+  from: "fresh := forked && drover.MovedOn("
+  to: "fresh := false && drover.MovedOn("
+
+- why: a thread's chat is its newest copy, not one a fresh copy took over from
+  file: internal/drover/store.go
+  from: "if c.Thread == thread && c.Next == \"\" {"
+  to: "if c.Thread == thread {"
+
+- why: the prompt hook tells each thing once
+  file: internal/cli/hookprompt.go
+  from: "if _, ok := h.Cards[c.ID]; ok {"
+  to: "if false {"
+
+- why: the first time ox tells a thread anything, what came before its last reply is left out
+  file: internal/cli/hookprompt.go
+  from: "since, _ = drover.LastReply(transcript)"
+  to: "_ = transcript"
+
+- why: the prompt hook says nothing in ox's own chats
+  file: internal/cli/hookprompt.go
+  from: "if os.Getenv(drover.ChatEnv) != \"\" || os.Getenv(crew.RunEnv) != \"\" {"
+  to: "if os.Getenv(crew.RunEnv) != \"\" {"
+
+- why: his card answer, sent on to ox's copy, isn't told twice as his message
+  file: internal/cli/hookprompt.go
+  from: "if t != \"\" && !replies[t] && ev.Time.After(since) {"
+  to: "if t != \"\" && ev.Time.After(since) {"
+
+- why: setup installs the prompt hook
+  file: internal/hooks/hooks.go
+  from: "\"hooks\": []any{map[string]any{\"type\": \"command\", \"command\": PromptCommand, \"timeout\": promptTimeout}}})"
+  to: "\"hooks\": []any{map[string]any{\"type\": \"command\", \"command\": \"x\", \"timeout\": promptTimeout}}})"
+
+- why: a reply after the app moved on goes to a fresh copy, not the old one
+  file: internal/web/thread.go
+  from: "ok && meta.Started && !s.movedPast(id, meta) {"
+  to: "ok && meta.Started {"
