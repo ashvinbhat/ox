@@ -37,6 +37,8 @@ const (
 	ActStatus   ActKind = "status"   // a yoke task's status changed (yoke done)
 	ActNote     ActKind = "note"     // a note on a yoke task: no Undo, yoke keeps notes
 	ActLedger   ActKind = "ledger"   // ox's review ledger written (ox review record or ask)
+	ActAllow    ActKind = "allow"    // a part he always allows: Undo forgets it
+	ActReview   ActKind = "review"   // ox review start: a checkout and diff, no Undo
 )
 
 // ActState is where an act stands.
@@ -85,6 +87,9 @@ type Act struct {
 	Why    string `json:"why,omitempty"` // the withdraw's reason, so Undo restores only that
 	Task   int    `json:"task,omitempty"`
 	Was    string `json:"was,omitempty"` // a status change: the status before, for Undo
+	// Allowed is the part an Always allow remembered: gh run watch, or an
+	// MCP tool's full name.
+	Allowed string `json:"allowed,omitempty"`
 	// A decision: the day file and the exact block ox appended.
 	Journal string     `json:"journal,omitempty"`
 	Block   string     `json:"block,omitempty"`
@@ -109,6 +114,8 @@ func (a Act) Undoable() bool {
 	switch a.Kind {
 	case ActChange, ActMemory, ActSnooze, ActDrop, ActTask, ActDecision, ActLedger:
 		return true
+	case ActAllow:
+		return a.Allowed != ""
 	case ActStatus:
 		return a.Was != "" && a.Task > 0
 	}

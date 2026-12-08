@@ -114,6 +114,8 @@
 }
 .permit-head { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; font-size: 15px; }
 .permit-why { margin: 0; font-size: 14px; line-height: 21px; color: #3b4163; }
+.permit-learn { margin: 0; font-size: 12px; line-height: 18px; color: #6b7190; }
+.permit-learn code { font-size: 12px; }
 .permit-show, .permit-input pre {
   margin: 0; background: #ffffff; border-radius: 12px; padding: 10px 12px;
   font-family: var(--mono); font-size: 12.5px; line-height: 19px;

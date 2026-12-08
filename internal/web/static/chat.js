@@ -267,7 +267,7 @@
     b.disabled = true;
     showError(null);
     try {
-      if (action === 'allow' || action === 'deny' || action === 'why') {
+      if (action === 'allow' || action === 'always' || action === 'deny' || action === 'why') {
         await post('/chats/' + encodeURIComponent(chat) + '/permits/' + encodeURIComponent(b.dataset.card), { decision: action });
       } else {
         await post('/chats/' + encodeURIComponent(chat) + '/' + action);

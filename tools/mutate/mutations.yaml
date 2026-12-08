@@ -1277,5 +1277,180 @@
 
 - why: a card he wrote over tells Claude his words as the reason
   file: internal/drover/permit.go
-  from: "if decision == Wrote {\n\t\treturn refuse(wroteReason(said)), nil, nil"
-  to: "if decision == \"never\" {\n\t\treturn refuse(wroteReason(said)), nil, nil"
+  from: "return refuse(wroteReason(said)), nil, nil"
+  to: "return refuse(\"no\" + said[:0]), nil, nil"
+
+- why: Always allow answers only a card that offers it
+  file: internal/drover/permit.go
+  from: "|| (decision == Always && len(pm.learn) == 0)"
+  to: ""
+
+- why: Always allow remembers the card's parts
+  file: internal/drover/permit.go
+  from: "m.learn(chat, v.Learn)"
+  to: "_ = v.Learn"
+
+- why: a part he always allows runs with no card
+  file: internal/drover/allowed.go
+  from: "if slices.Contains(a.p.Learned, key) {"
+  to: "if false {"
+
+- why: Always allow never learns a program that runs other code
+  file: internal/drover/allowed.go
+  from: "if why, ok := neverLearn[name]; ok {"
+  to: "if why, ok := neverLearn[name]; ok && false {"
+
+- why: a send anywhere in the command takes Always allow off the card
+  file: internal/drover/shell.go
+  from: "if !a.stop && len(a.sends) == 0 {"
+  to: "if true {"
+
+- why: a part that sends, merges or deletes is a stop
+  file: internal/drover/allowed.go
+  from: "if isStop(key) {"
+  to: "if false {"
+
+- why: prod anywhere in the command takes Always allow off the card
+  file: internal/drover/shell.go
+  from: "if prodWord.MatchString(cmd) {"
+  to: "if false {"
+
+- why: a learned part never writes into settings, a dotfile or PATH
+  file: internal/drover/allowed.go
+  from: "if a.guarded(r) || a.guarded(followLinks(r)) {"
+  to: "if false {"
+
+- why: Undo of an Always allow forgets it
+  file: internal/drover/tools.go
+  from: "err = forget(home, a.Allowed)"
+  to: "err = nil"
+
+- why: a part is the program, not a file it's given
+  file: internal/drover/allowed.go
+  from: "&& !a.names(rest[0].s, e)"
+  to: ""
+
+- why: gh verbs that act on GitHub as him are stops
+  file: internal/drover/shellcmds.go
+  from: "case words[0] != \"search\" && !slices.Contains(ghLocal, words[1]):"
+  to: "case false:"
+
+- why: a git part that throws work away is a stop
+  file: internal/drover/shellcmds.go
+  from: "if w.known && slices.Contains(gitStopFlags, w.s) {"
+  to: "if false {"
+
+- why: an MCP tool is judged before its card
+  file: internal/drover/permit.go
+  from: "if _, _, ok := mcpName(in.ToolName); ok {"
+  to: "if _, _, ok := mcpName(in.ToolName); ok && false {"
+
+- why: an MCP tool he always allows runs with no card
+  file: internal/drover/allowed.go
+  from: "if slices.Contains(loadAllowed(m.Home()).Tools, tool) || connectorRead(tool, input) {"
+  to: "if connectorRead(tool, input) {"
+
+- why: a connector read with a URL in it asks
+  file: internal/drover/allowed.go
+  from: "return !strings.Contains(string(b), \"://\") && !prodWord.Match(b)"
+  to: "return !prodWord.Match(b)"
+
+- why: a connector read's app name must be its server's
+  file: internal/drover/allowed.go
+  from: "if len(words) < 2 || !strings.Contains(strings.ToLower(server), words[0]) {"
+  to: "if len(words) < 2 {"
+
+- why: only a checkout linked to ox's clone counts as ox's
+  file: internal/drover/shellcmds.go
+  from: "if strings.HasPrefix(filepath.Clean(gitdir), repos) && !hasDotDot(gitdir) {"
+  to: "if gitdir != \"\" || repos != \"\" {"
+
+- why: a checkout in ox's checkout runs as git checkout <rev> --
+  file: internal/drover/shellcmds.go
+  from: "a.insert(a.cur.Args[at+2+names[0]].End().Offset(), \" --\")"
+  to: "_ = names[0]"
+
+- why: git in ox's checkout runs with hooks off
+  file: internal/drover/shellcmds.go
+  from: "a.insert(a.cur.Args[0].End().Offset(), \" -c core.hooksPath=/dev/null\")"
+  to: "_ = at"
+
+- why: a change in ox's checkout shows as a ✓ line
+  file: internal/drover/permit.go
+  from: "for _, l := range v.Local {"
+  to: "for _, l := range v.Local[:0] {"
+
+- why: a cd into a folder that exists keeps what the command set after it
+  file: internal/drover/shellcmds.go
+  from: "if enterable(ne.cwds) {"
+  to: "if false {"
+
+- why: a cd that can't fail has its failure's variables left out
+  file: internal/drover/shell.go
+  from: "if !e.unlikely {"
+  to: "if true {"
+
+- why: a cd into a folder it can't enter can fail
+  file: internal/drover/shellcmds.go
+  from: "|| syscall.Access(d, 1) != nil"
+  to: "|| syscall.Access(d, 1) != nil && false"
+
+- why: grep takes a flag after a file name
+  file: internal/drover/shellcmds.go
+  from: "permutes: true}"
+  to: "permutes: false}"
+
+- why: grep's late words are checked as files too
+  file: internal/drover/shellcmds.go
+  from: "a.readPaths(p.late, e, readOpts{})"
+  to: "_ = p.late"
+
+- why: sed reads only with a line-range script
+  file: internal/drover/shellcmds.go
+  from: "!sedLines.MatchString(args[1].s)"
+  to: "false"
+
+- why: --help after a flag may be the flag's value
+  file: internal/drover/shellcmds.go
+  from: "if !subWord.MatchString(w) {"
+  to: "if w == \"\" {"
+
+- why: ox review start is bookkeeping
+  file: internal/drover/shellcmds.go
+  from: "a.book(\"ox review start\", args[2:], e)"
+  to: "a.ask(\"x\")"
+
+- why: ox review start shows as a ✓ line
+  file: internal/drover/books.go
+  from: "acts = append(acts, reviewActs(x)...)"
+  to: "_ = reviewActs"
+
+- why: a work chat is told how to read without asking
+  file: internal/drover/manager.go
+  from: "args = append(args, \"--append-system-prompt\", WorkRules)"
+  to: "_ = args"
+
+- why: a word that installs or runs code keeps Always allow off, wherever it is
+  file: internal/drover/allowed.go
+  from: "if (first && never) || runsCode.MatchString(w.s) {"
+  to: "if (first && never) || false {"
+
+- why: a program ox never learns, after a flag, keeps Always allow off
+  file: internal/drover/allowed.go
+  from: "if (first && never) || runsCode.MatchString(w.s) {"
+  to: "if (first && never && false) || runsCode.MatchString(w.s) {"
+
+- why: only the first plain word is checked against the never-learn list
+  file: internal/drover/allowed.go
+  from: "\t\tfirst = false\n"
+  to: "\t\tfirst = true\n"
+
+- why: a stop word after a flag makes the part a stop
+  file: internal/drover/allowed.go
+  from: "if isStop(w.s) {"
+  to: "if isStop(w.s) && false {"
+
+- why: a change in ox's checkout isn't folded in as a look
+  file: internal/drover/permit.go
+  from: "if len(v.Local) == 0 && (in.ToolName"
+  to: "if len(v.Local) >= 0 && (in.ToolName"

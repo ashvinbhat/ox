@@ -1722,6 +1722,8 @@ func (m *Manager) Undo(id string) (Act, error) {
 		}
 	case ActLedger:
 		err = undoLedger(home, a.Files)
+	case ActAllow:
+		err = forget(home, a.Allowed)
 	}
 	if err != nil {
 		return a, err

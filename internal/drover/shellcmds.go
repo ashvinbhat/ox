@@ -1,10 +1,13 @@
 package drover
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -21,12 +24,16 @@ type argSpec struct {
 	longVal  []string        // long flags that take a value: --x v or --x=v
 	longOpt  []string        // long flags whose value is optional: --x or --x=v
 	pathFlag map[string]bool // flags whose value is a file it reads ("-f", "--file")
+	// permutes: a flag after a file name is still a flag (grep's
+	// getopt_long), unless POSIXLY_CORRECT makes it a file name.
+	permutes bool
 }
 
 // cmdArgs is a command's arguments split into flags and the rest.
 type cmdArgs struct {
 	flags map[string][]val // "-n", "--lines": values ("" for a plain flag)
 	pos   []val
+	late  []val // words after a file name taken as flags: file names too under POSIXLY_CORRECT
 }
 
 func (p cmdArgs) has(names ...string) bool {
@@ -40,7 +47,8 @@ func (p cmdArgs) has(names ...string) bool {
 
 // parse splits args by spec. A flag not in the spec asks, and so does a
 // flag after the first other word: BSD tools read it as a file, GNU ones
-// as a flag, and ox can't tell which runs.
+// as a flag, and ox can't tell which runs. A tool that permutes takes it
+// as a flag, and keeps it in late to be checked as a file too.
 func (a *analysis) parse(cmd string, args []val, s argSpec) (cmdArgs, bool) {
 	out := cmdArgs{flags: map[string][]val{}}
 	add := func(k string, v val) {
@@ -61,19 +69,34 @@ func (a *analysis) parse(cmd string, args []val, s argSpec) (cmdArgs, bool) {
 		}
 		return args[*i], true
 	}
+	lateAt := -1
+	flush := func(end int) {
+		if lateAt >= 0 {
+			out.late = append(out.late, args[lateAt:end]...)
+			lateAt = -1
+		}
+	}
 	for i := 0; i < len(args); i++ {
+		flush(i)
 		w := args[i]
 		if !w.known {
 			a.ask("%s gets a word ox can't know before it runs", cmd)
 			return out, false
 		}
 		flag := strings.HasPrefix(w.s, "-") && len(w.s) > 1
-		if flag && len(out.pos) > 0 && w.s != "--" {
-			a.ask("%s gets %s after a file name", cmd, w.s)
-			return out, false
+		if flag && len(out.pos) > 0 {
+			if !s.permutes {
+				if w.s != "--" {
+					a.ask("%s gets %s after a file name", cmd, w.s)
+					return out, false
+				}
+			} else {
+				lateAt = i
+			}
 		}
 		switch {
 		case w.s == "--":
+			flush(i + 1)
 			out.pos = append(out.pos, args[i+1:]...)
 			return out, true
 		case strings.HasPrefix(w.s, "--"):
@@ -125,6 +148,7 @@ func (a *analysis) parse(cmd string, args []val, s argSpec) (cmdArgs, bool) {
 			out.pos = append(out.pos, w)
 		}
 	}
+	flush(len(args))
 	return out, true
 }
 
@@ -148,7 +172,8 @@ var (
 			"no-filename", "with-filename", "null", "quiet", "silent", "no-messages", "text", "byte-offset"},
 		longOpt:  []string{"color", "colour", "context"},
 		longVal:  []string{"regexp", "file", "max-count", "after-context", "before-context", "include", "exclude", "exclude-dir", "directories", "devices"},
-		pathFlag: map[string]bool{"-f": true, "--file": true}}
+		pathFlag: map[string]bool{"-f": true, "--file": true},
+		permutes: true}
 	shaSpec      = argSpec{short: "bt", shortVal: "a"}
 	statSpec     = argSpec{short: "FLlnqrsx", shortVal: "ft"}
 	jqSpec       = argSpec{short: "nrjcsSeaCMR", shortVal: "f", long: []string{"raw-output", "join-output", "compact-output", "slurp", "null-input", "exit-status", "sort-keys", "ascii-output", "raw-input", "color-output", "monochrome-output", "tab", "seq", "stream", "stream-errors", "unbuffered", "raw-output0"}, longVal: []string{"indent", "from-file"}, pathFlag: map[string]bool{"-f": true, "--from-file": true}}
@@ -265,6 +290,8 @@ func (a *analysis) run(name string, args []val, e *env) (ok, bad *env) {
 				}
 			}
 		}
+	case "sed":
+		a.sed(args, e)
 	case "grep", "egrep", "fgrep":
 		a.grep(name, args, e)
 	case "jq":
@@ -278,7 +305,7 @@ func (a *analysis) run(name string, args []val, e *env) (ok, bad *env) {
 	case "yoke":
 		a.yoke(args, e)
 	default:
-		a.ask("%s isn't on the list of reads", name)
+		a.unknownCmd(name, args, e)
 	}
 	return e, e
 }
@@ -390,7 +417,25 @@ func (a *analysis) cd(args []val, e *env) (ok, bad *env) {
 		a.ask("cd with two words replaces part of the path in zsh")
 		return e, e
 	}
+	if enterable(ne.cwds) {
+		bad := e.clone()
+		bad.unlikely = true
+		return ne, bad
+	}
 	return ne, e
+}
+
+// enterable says every folder a cd may land in exists and can be entered.
+func enterable(dirs []string) bool {
+	if len(dirs) == 0 {
+		return false
+	}
+	for _, d := range dirs {
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() || syscall.Access(d, 1) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // dotted says a relative path starts at the folder the shell is in.
@@ -432,10 +477,30 @@ func (a *analysis) grep(name string, args []val, e *env) {
 		files = files[1:]
 	}
 	a.readPaths(a.pathArgs, e, readOpts{})
+	a.readPaths(p.late, e, readOpts{})
 	if len(files) == 0 && o.recursive {
 		files = []val{{s: ".", known: true}}
 	}
 	a.readPaths(files, e, o)
+}
+
+// sedLines is the one sed script ox reads: print a line or a range,
+// sed -n '60,80p'. Any other script may write a file or run a command.
+var sedLines = regexp.MustCompile(`^([0-9]+|\$)(,([0-9]+|\$))?p$`)
+
+// sed reads with -n and a line range only.
+func (a *analysis) sed(args []val, e *env) {
+	if len(args) < 2 || !args[0].known || args[0].s != "-n" || !args[1].known || !sedLines.MatchString(args[1].s) {
+		a.ask("sed reads only as sed -n 'N,Mp'")
+		return
+	}
+	for _, w := range args[2:] {
+		if w.known && strings.HasPrefix(w.s, "-") && w.s != "-" {
+			a.ask("sed gets %s after its script", w.s)
+			return
+		}
+	}
+	a.readPaths(args[2:], e, readOpts{})
 }
 
 func (a *analysis) jq(args []val, e *env) {
@@ -582,7 +647,7 @@ func (a *analysis) git(args []val, e *env) {
 	sub := args[i].s
 	spec, ok := gitSpecs[sub]
 	if !ok {
-		a.ask("only git's reads: show, log, diff, status, rev-parse, ls-files, blame, cat-file, grep, merge-base, branch --list")
+		a.gitOther(sub, i, args[i+1:], &env{cwds: cwds, vars: e.vars})
 		return
 	}
 	if cwds == nil {
@@ -673,6 +738,136 @@ func (a *analysis) git(args []val, e *env) {
 	}
 }
 
+// gitOther is a git subcommand that isn't a read: a checkout, switch or
+// fetch in one of ox's own checkouts runs, a part he may always allow
+// asks with Always, and a send, merge or delete asks with none.
+func (a *analysis) gitOther(sub string, at int, rest []val, e *env) {
+	if a.oxCheckout(sub, at, rest, e) {
+		return
+	}
+	switch {
+	case slices.Contains(gitStop, sub):
+		a.stop = true
+		a.ask("git %s sends, merges or throws work away", sub)
+	case slices.Contains(gitLearn, sub):
+		for _, w := range rest {
+			if w.known && slices.Contains(gitStopFlags, w.s) {
+				a.stop = true
+				a.ask("git %s %s throws work away", sub, w.s)
+				return
+			}
+		}
+		a.learnable([]string{"git", sub}, rest, e)
+	default:
+		a.ask("git %s isn't a read, and ox never learns it", sub)
+	}
+}
+
+// oxCheckout runs git checkout, switch or fetch in a checkout ox made
+// (~/.ox/worktrees/<repo>/<name>, linked to ox's clone): it moves only
+// that checkout, never his work. A checkout takes one revision and runs
+// as git checkout <rev> --, so a name can't be a file it throws edits
+// away from; a fetch takes origin and plain names, no refspec. Hooks are
+// off.
+func (a *analysis) oxCheckout(sub string, at int, rest []val, e *env) bool {
+	if sub != "checkout" && sub != "switch" && sub != "fetch" {
+		return false
+	}
+	if len(e.cwds) == 0 || a.cur == nil {
+		return false
+	}
+	var dirs []string
+	for _, c := range e.cwds {
+		d, ok := a.oxWorktree(c)
+		if !ok {
+			return false
+		}
+		if !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	flags := map[string][]string{
+		"checkout": {"-q", "--quiet", "--detach"},
+		"switch":   {"-q", "--quiet", "-d", "--detach"},
+		"fetch":    {"-q", "--quiet", "--prune", "-p", "--tags", "--no-tags"},
+	}[sub]
+	var names []int
+	for j, w := range rest {
+		switch {
+		case !w.known || w.glob:
+			return false
+		case strings.HasPrefix(w.s, "-"):
+			if !slices.Contains(flags, w.s) {
+				return false
+			}
+		case !gitRef.MatchString(w.s) || strings.Contains(w.s, ".."):
+			return false
+		default:
+			names = append(names, j)
+		}
+	}
+	switch sub {
+	case "checkout", "switch":
+		if len(names) != 1 {
+			return false
+		}
+	case "fetch":
+		if len(names) > 0 && rest[names[0]].s != "origin" {
+			return false
+		}
+	}
+	a.insert(a.cur.Args[0].End().Offset(), " -c core.hooksPath=/dev/null")
+	if sub == "checkout" {
+		a.insert(a.cur.Args[at+2+names[0]].End().Offset(), " --")
+	}
+	words := []string{"git", sub}
+	for _, w := range rest {
+		words = append(words, w.s)
+	}
+	a.local = append(a.local, fmt.Sprintf("Ran %s in ox's checkout %s", strings.Join(words, " "), tilde(dirs[0])))
+	return true
+}
+
+// gitRef is a branch, tag, remote or commit name: no refspec, no option.
+var gitRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+// oxWorktree is the checkout ox made that a folder is in:
+// ~/.ox/worktrees/<repo>/<name>, whose .git file links it to ox's clone
+// in ~/.ox/repos.
+func (a *analysis) oxWorktree(dir string) (string, bool) {
+	if a.p.OxHome == "" {
+		return "", false
+	}
+	for _, ox := range []string{filepath.Clean(a.p.OxHome), followLinks(a.p.OxHome)} {
+		rest, ok := strings.CutPrefix(filepath.Clean(dir), filepath.Join(ox, "worktrees")+"/")
+		if !ok {
+			continue
+		}
+		parts := strings.Split(rest, "/")
+		if len(parts) < 2 || parts[0] == "" || parts[1] == "" || strings.HasPrefix(parts[0], ".") || strings.HasPrefix(parts[1], ".") {
+			return "", false
+		}
+		top := filepath.Join(ox, "worktrees", parts[0], parts[1])
+		fi, err := os.Lstat(filepath.Join(top, ".git"))
+		if err != nil || !fi.Mode().IsRegular() {
+			return "", false
+		}
+		b, err := os.ReadFile(filepath.Join(top, ".git"))
+		if err != nil {
+			return "", false
+		}
+		gitdir := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(b)), "gitdir:"))
+		for _, o := range []string{filepath.Clean(a.p.OxHome), followLinks(a.p.OxHome)} {
+			repos := filepath.Join(o, "repos") + "/"
+			if strings.HasPrefix(filepath.Clean(gitdir), repos) && !hasDotDot(gitdir) {
+				return top, true
+			}
+		}
+		return "", false
+	}
+	return "", false
+}
+
 // gitArg checks a revision, a rev:path, or a path git reads: none may
 // leave the repo or name a secret.
 func (a *analysis) gitArg(sub string, w val, cwds []string, afterDash bool) bool {
@@ -757,7 +952,15 @@ func (a *analysis) gh(args []val, e *env) {
 		return
 	}
 	if len(words) < 2 || !slices.Contains(ghReads[words[0]], words[1]) {
-		a.ask("only gh's reads: pr view|list|checks|diff, issue view|list, run view|list, api GET")
+		switch {
+		case len(words) < 2 || !subWord.MatchString(words[0]) || !subWord.MatchString(words[1]):
+			a.ask("gh %s isn't a read ox knows", words[0])
+		case words[0] != "search" && !slices.Contains(ghLocal, words[1]):
+			a.stop = true
+			a.ask("gh %s %s acts on GitHub as you", words[0], words[1])
+		default:
+			a.learnable([]string{"gh", words[0], words[1]}, args[2:], e)
+		}
 		return
 	}
 	for i := 2; i < len(words); i++ {
@@ -910,10 +1113,17 @@ func (a *analysis) ghAPI(words []string) {
 // and a review post are the rest it knows.
 func (a *analysis) ox(args []val, e *env) {
 	words, known := knownWords(args)
-	if known && matchesRules(append([]string{"ox"}, words...), readOnly) {
+	if known && (matchesRules(append([]string{"ox"}, words...), readOnly) || helpOnly(words)) {
 		return
 	}
 	switch {
+	case len(args) == 2 && known && words[0] == "review" && words[1] == "start",
+		len(args) >= 3 && len(args) <= 4 && known && words[0] == "review" && words[1] == "start" && prURL.MatchString(words[2]) && (len(words) == 3 || words[3] == "--json"):
+		if len(args) == 2 {
+			a.ask("ox review start needs a PR")
+			return
+		}
+		a.book("ox review start", args[2:], e)
 	case len(args) >= 2 && known && words[0] == "journal" && words[1] == "add":
 		a.book("ox journal add", args[2:], e)
 	case len(args) >= 2 && known && words[0] == "review" && (words[1] == "record" || words[1] == "ask"):
@@ -931,6 +1141,9 @@ var yokeReads = []string{"ready", "show", "list", "context", "log", "notes", "se
 func (a *analysis) yoke(args []val, e *env) {
 	if len(args) == 0 || !args[0].known {
 		a.ask("yoke with a subcommand ox can't know")
+		return
+	}
+	if words, known := knownWords(args); known && helpOnly(words) {
 		return
 	}
 	sub := args[0].s
@@ -1027,6 +1240,28 @@ func (a *analysis) send(name string, args []val, e *env, fileFlags []string) {
 		line = append(line, w)
 	}
 	a.sends = append(a.sends, sendCall{Words: append([]string{name}, words...), Key: strings.Join(key, "\x00"), Line: strings.Join(line, " ")})
+}
+
+// helpOnly says a cobra command only prints its help: plain words, then
+// --help or -h last, so no flag can take it as its value. Neither ox nor
+// yoke turns off cobra's flag parsing anywhere.
+func helpOnly(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	if words[0] == "help" {
+		words = slices.Concat(words[1:], []string{"--help"})
+	}
+	last := words[len(words)-1]
+	if last != "--help" && last != "-h" {
+		return false
+	}
+	for _, w := range words[:len(words)-1] {
+		if !subWord.MatchString(w) {
+			return false
+		}
+	}
+	return true
 }
 
 func knownWords(args []val) ([]string, bool) {

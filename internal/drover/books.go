@@ -1,6 +1,7 @@
 package drover
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -50,6 +51,7 @@ type expected struct {
 	journal string
 	before  *string
 	ledgers []FileOp
+	reviews []FileOp // ox review start: the context it saves, before
 }
 
 // expect notes a bookkeeping command before it runs.
@@ -68,6 +70,11 @@ func (m *Manager) expect(chat, toolUseID string, books []bookCall) {
 			if path, ok := ledgerPath(home, b.Args); ok && !slices.ContainsFunc(x.ledgers, func(o FileOp) bool { return o.Path == path }) {
 				before, _ := readOp(path)
 				x.ledgers = append(x.ledgers, FileOp{Path: path, Before: before})
+			}
+		case "ox review start":
+			if path, ok := prepPath(home, b.Args); ok && !slices.ContainsFunc(x.reviews, func(o FileOp) bool { return o.Path == path }) {
+				before, _ := readOp(path)
+				x.reviews = append(x.reviews, FileOp{Path: path, Before: before})
 			}
 		}
 	}
@@ -91,6 +98,42 @@ func ledgerPath(oxHome string, args []val) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// prepPath is the context ox review start saves for the PR a command's
+// URL names.
+func prepPath(oxHome string, args []val) (string, bool) {
+	for _, a := range args {
+		if g := prURL.FindStringSubmatch(a.s); g != nil && a.known {
+			n, _ := strconv.Atoi(g[3])
+			return filepath.Join(ghreview.WorkDir(oxHome, g[1]+"/"+g[2], n), "context.json"), true
+		}
+	}
+	return "", false
+}
+
+// reviewActs is each review ox review start prepared: a checkout and its
+// diff. No Undo: ox removes the checkout once the PR merges.
+func reviewActs(x *expected) []Act {
+	var out []Act
+	for _, op := range x.reviews {
+		after, _ := readOp(op.Path)
+		if after == nil || same(after, op.Before) {
+			continue
+		}
+		var p ghreview.Prep
+		_ = json.Unmarshal([]byte(*after), &p)
+		what := filepath.Base(filepath.Dir(op.Path))
+		if p.PR != nil && p.PR.OwnerRepo != "" {
+			what = fmt.Sprintf("%s#%d", p.PR.OwnerRepo, p.PR.Number)
+		}
+		line := "Started a review of " + what
+		if p.Worktree != "" {
+			line += ": its checkout is " + tilde(p.Worktree)
+		}
+		out = append(out, Act{Kind: ActReview, Line: line + ". No Undo: ox removes the checkout once the PR merges"})
+	}
+	return out
 }
 
 // landed records what the bookkeeping commands whose results came back
@@ -122,6 +165,7 @@ func (m *Manager) record(x *expected) {
 	acts = append(acts, m.yokeActs(x, now)...)
 	acts = append(acts, journalActs(x)...)
 	acts = append(acts, ledgerActs(x)...)
+	acts = append(acts, reviewActs(x)...)
 	for _, a := range acts {
 		a.Chat, a.State, a.Done = x.chat, ActDone, now.UTC()
 		a, err := addAct(home, a, now)

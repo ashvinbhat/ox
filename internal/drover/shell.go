@@ -48,6 +48,11 @@ type shellVerdict struct {
 	Books []bookCall // the bookkeeping commands, in order
 	Send  *sendCall  // the one send
 	Run   string     // the command to run when ox allows it: rewritten past aliases
+	// Learn are the parts an ask's Always allow would remember: set only
+	// when they're all it asks about and nothing in it is a stop.
+	Learn []string
+	// Local are the changes it makes in ox's own checkouts, as ✓ lines.
+	Local []string
 }
 
 // shellPolicy is what a command is checked against.
@@ -58,6 +63,8 @@ type shellPolicy struct {
 	Roots  []string // the folders reads may touch; a path elsewhere asks
 	// Walk bounds a recursive read's look for secrets: past it, it asks.
 	WalkMax int
+	// Learned are the parts he always allows ("gh run watch").
+	Learned []string
 }
 
 // bookCall is one bookkeeping command: its words after the verb.
@@ -107,12 +114,21 @@ func classifyBash(cmd string, p shellPolicy) shellVerdict {
 		if i == 0 {
 			edits = a.edits
 		}
-		if i == 0 || v.Kind > out.Kind {
+		switch {
+		case i == 0, v.Kind > out.Kind:
 			out = v
+		case v.Kind == kindAsk && len(v.Learn) == 0:
+			out = v // a plain ask wins over one Always allow could answer
 		}
-		if out.Kind >= kindAsk {
+		if out.Kind >= kindAsk && len(out.Learn) == 0 {
 			return out
 		}
+	}
+	if out.Kind >= kindAsk {
+		if prodWord.MatchString(cmd) {
+			out.Learn = nil
+		}
+		return out
 	}
 	out.Run = applyEdits(cmd, edits)
 	return out
@@ -131,7 +147,7 @@ const (
 var (
 	builtinNames = []string{"cd", "echo", "test", "[", "read", "pwd", "true", "false", ":"}
 	commandNames = []string{"cat", "head", "tail", "wc", "cut", "sort", "uniq", "tr", "grep", "egrep", "fgrep", "jq", "shasum",
-		"stat", "ls", "date", "basename", "dirname", "realpath", "printf", "git", "gh", "ox", "yoke"}
+		"stat", "ls", "date", "basename", "dirname", "realpath", "printf", "sed", "git", "gh", "ox", "yoke"}
 )
 
 // insert notes text to put in the command at a byte offset.
@@ -176,6 +192,13 @@ type analysis struct {
 	// seen are the paths already checked; walked counts the files looked at.
 	seen   map[string]bool
 	walked int
+	// units are the parts ox doesn't know that he may always allow, with
+	// the first one's reason; stop is a send, merge, delete or prod in it.
+	units   []string
+	softWhy string
+	stop    bool
+	// local are the changes it makes in ox's own checkouts.
+	local []string
 }
 
 func (a *analysis) verdict() shellVerdict {
@@ -184,12 +207,18 @@ func (a *analysis) verdict() shellVerdict {
 	case k >= kindAsk:
 	case len(a.sends) > 1, len(a.sends) == 1 && len(a.books) > 0:
 		k, a.why = kindAsk, "it sends more than one thing"
+	case len(a.units) > 0:
+		v := shellVerdict{Kind: kindAsk, Why: a.softWhy}
+		if !a.stop && len(a.sends) == 0 {
+			v.Learn = a.units
+		}
+		return v
 	case len(a.sends) == 1:
 		k = kindSend
 	case len(a.books) > 0:
 		k = kindBook
 	}
-	v := shellVerdict{Kind: k, Why: a.why}
+	v := shellVerdict{Kind: k, Why: a.why, Local: a.local}
 	if k == kindBook {
 		v.Books = a.books
 	}
@@ -220,6 +249,10 @@ func (a *analysis) stopped() bool { return a.kind >= kindAsk }
 type env struct {
 	cwds []string // nil: ox doesn't know
 	vars map[string]val
+	// unlikely is the state after a cd into a folder that exists and can
+	// be entered failed: its folders still count, its variables don't, so
+	// cd x && v=…; … $v keeps v.
+	unlikely bool
 }
 
 func newEnv(p shellPolicy) *env {
@@ -231,7 +264,7 @@ func newEnv(p shellPolicy) *env {
 }
 
 func (e *env) clone() *env {
-	c := &env{cwds: slices.Clone(e.cwds), vars: make(map[string]val, len(e.vars))}
+	c := &env{cwds: slices.Clone(e.cwds), vars: make(map[string]val, len(e.vars)), unlikely: e.unlikely}
 	for k, v := range e.vars {
 		c.vars[k] = v
 	}
@@ -257,6 +290,17 @@ func union(es ...*env) *env {
 	if unknown || len(out.cwds) > 8 {
 		out.cwds = nil
 	}
+	var likely []*env
+	for _, e := range es {
+		if !e.unlikely {
+			likely = append(likely, e)
+		}
+	}
+	if len(likely) == 0 {
+		out.unlikely = true
+		likely = es
+	}
+	es = likely
 	names := map[string]bool{}
 	for _, e := range es {
 		for k := range e.vars {
@@ -484,7 +528,7 @@ func (a *analysis) loop(e *env, pass func(*env) *env) *env {
 
 // sameEnv says two states hold the same folders and variables.
 func sameEnv(x, y *env) bool {
-	if (x.cwds == nil) != (y.cwds == nil) || len(x.cwds) != len(y.cwds) || len(x.vars) != len(y.vars) {
+	if (x.cwds == nil) != (y.cwds == nil) || len(x.cwds) != len(y.cwds) || len(x.vars) != len(y.vars) || x.unlikely != y.unlikely {
 		return false
 	}
 	for _, c := range x.cwds {

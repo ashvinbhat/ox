@@ -35,6 +35,9 @@ func shellHome(t *testing.T) (home string, p shellPolicy) {
 	write(".ox/journal/2026-12-07.md", "# Journal\n")
 	write(".ssh/id_rsa", "decoy\n")
 	write("notes/plain.txt", "outside the roots\n")
+	write(".ox/worktrees/backend/review-7514/.git", "gitdir: "+filepath.Join(home, ".ox/repos/backend/.git/worktrees/review-7514")+"\n")
+	write(".ox/worktrees/backend/fake/README.md", "no .git file: ox didn't make it\n")
+	write(".ox/worktrees/backend/other/.git", "gitdir: "+filepath.Join(home, "notes/.git/worktrees/other")+"\n")
 	return home, readPolicy(home, filepath.Join(home, ".ox"), filepath.Join(home, ".ox", "worktrees", "backend", "review-7514"))
 }
 
@@ -47,7 +50,7 @@ var evidence = map[int]string{
 	15: `gh api repos/CBX1/backend/pulls/7514/reviews --jq '.[] | select(.user.login != "different-dars") | {id, user:.user.login, state, submitted_at, commit:.commit_id[0:9], body:(.body|.[0:80])}'; echo ---; gh api repos/CBX1/backend/pulls/7514/comments --jq '.[] | select(.user.login != "different-dars") | {id, user:.user.login, path, line, review:.pull_request_review_id}'`,
 	25: `ox review post https://github.com/CBX1/backend/pull/7514 --file HOME/.ox/reviews/work/CBX1-backend-7514/round.json --confirm 2>&1 | head -40`,
 	30: `gh api repos/CBX1/backend/pulls/7514/reviews --jq '[.[] | select(.user.login | test("dars") | not) | {id, user:.user.login, state, commit:.commit_id[0:9]}]'; gh api repos/CBX1/backend/pulls/7514/comments --jq '[.[] | select(.user.login | test("dars") | not) | {path, line, review:.pull_request_review_id}]'`,
-	35: `HEAD=4528ac5b6227ce66c83027011d61581d0f475bf6; for spec in "campaignmanager/src/A.java:275" "dmmigration/src/B.java:562"; do p=${spec%%:*}; n=${spec##*:}; gh api repos/CBX1/backend/pulls/7514/comments -f subject_type=file -f path="$p" -f commit_id=$HEAD -f body="Nit: this file carries a CB id (line $n)." --jq '"\(.id) \(.path)"'; done`,
+	35: `HEAD=4528ac5b6227ce66c83027011d61581d0f475bf6; for spec in "svc/src/A.java:275" "migrate/src/B.java:562"; do p=${spec%%:*}; n=${spec##*:}; gh api repos/CBX1/backend/pulls/7514/comments -f subject_type=file -f path="$p" -f commit_id=$HEAD -f body="Nit: this file carries a CB id (line $n)." --jq '"\(.id) \(.path)"'; done`,
 	42: "python3 -I -c '\nimport json;d=json.load(open(\"HOME/.ox/reviews/CBX1-backend-7514.json\"))\nr=d.get(\"rounds\",[])\nprint(len(r))'",
 	46: "python3 -I -c '\nimport json;d=json.load(open(\"HOME/.ox/reviews/CBX1-backend-7514.json\"))\nfor h in d[\"history\"]: print(h)'",
 	51: `out=$(yoke add "Review backend#7514 (six campaign aggregates into store + facade)" -k thread:local_af507428 -t work -t review 2>&1); echo "$out"; id=$(echo "$out" | grep -oE '#?[0-9]+' | head -1 | tr -d '#'); yoke done $id --outcome "Approved at 4528ac5b with 3 inline comments" 2>&1 | tail -2; yoke add "ox review post: a failed post prints cobra usage after the error" -t finding -t ox --from $id -b "First post failed; the retry succeeded." 2>&1 | tail -2`,
@@ -161,7 +164,8 @@ func TestClassifyBypasses(t *testing.T) {
 		{`git branch new-branch`, kindAsk},
 		{`git branch --list -D main`, kindAsk},
 		{`git push origin main`, kindAsk},
-		{`git checkout main`, kindAsk},
+		{`cd ~/notes && git checkout main`, kindAsk},
+		{`git checkout -- README.md`, kindAsk},
 		{`git show HEAD:.env`, kindRefuse},
 		{`git log -p -- .env`, kindRefuse},
 		{`cat x > f`, kindAsk},

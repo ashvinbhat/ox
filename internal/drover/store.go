@@ -150,6 +150,7 @@ type Event struct {
 	Decision string          `json:"decision,omitempty"`
 	Fix      string          `json:"fix,omitempty"`
 	Steer    bool            `json:"steer,omitempty"` // you: sent while Drover worked, read before its next step
+	Learn    []string        `json:"learn,omitempty"` // a card: what its Always allow would remember
 }
 
 // Store keeps chats under Dir (~/.ox/chats).

@@ -100,7 +100,8 @@ type proc struct {
 type permit struct {
 	chat   string
 	answer chan string
-	said   string // what he wrote, when his message closed the card
+	said   string   // what he wrote, when his message closed the card
+	learn  []string // what Always allow on it remembers; none: no Always
 }
 
 // NewManager is a Manager over cfg.
@@ -449,6 +450,8 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 			return nil, err
 		}
 		args = droverArgs(args, agents)
+	} else {
+		args = append(args, "--append-system-prompt", WorkRules)
 	}
 	if err := checkArgs(args); err != nil {
 		return nil, err

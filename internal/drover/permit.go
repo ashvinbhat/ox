@@ -82,9 +82,13 @@ func (m *Manager) addPermit(srv *mcp.Server) {
 			return answer(Allow, in.Input), nil, nil
 		}
 		input, _ := json.Marshal(in.Input)
-		decision, said := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input)
+		decision, said := m.ask(ctx, chat, in.ToolName, in.ToolUseID, input, v.Learn)
 		if decision == Wrote {
 			return refuse(wroteReason(said)), nil, nil
+		}
+		if decision == Always {
+			m.learn(chat, v.Learn)
+			decision = Allow
 		}
 		if decision == Allow && v.Kind == kindSend {
 			// His Allow covers this send again within the hour, with its
@@ -127,6 +131,9 @@ func (m *Manager) prove(meta Meta, in permitIn) (shellVerdict, bool) {
 		path, _ := in.Input["file_path"].(string)
 		return classifyRead(path, m.policy(meta)), true
 	}
+	if _, _, ok := mcpName(in.ToolName); ok {
+		return m.toolVerdict(in.ToolName, in.Input), true
+	}
 	return shellVerdict{Kind: kindAsk}, false
 }
 
@@ -144,8 +151,11 @@ func (m *Manager) before(meta Meta, in permitIn) (*mcp.CallToolResult, shellVerd
 	case kindRefuse:
 		return refuse(secretRefusal + v.Why + "."), v
 	case kindRead:
-		if in.ToolName == "Bash" {
+		if len(v.Local) == 0 && (in.ToolName == "Bash" || strings.HasPrefix(in.ToolName, "mcp__")) {
 			m.log(meta.ID, Event{Kind: KindLooked, Text: in.ToolUseID})
+		}
+		for _, l := range v.Local {
+			m.log(meta.ID, Event{Kind: KindAct, Text: l})
 		}
 		return answer(Allow, rewritten(in.Input, v)), v
 	case kindBook:
@@ -188,7 +198,9 @@ func (m *Manager) policy(meta Meta) shellPolicy {
 	if home == "" {
 		home, _ = livepath.Home()
 	}
-	return readPolicy(home, m.Home(), dir)
+	p := readPolicy(home, m.Home(), dir)
+	p.Learned = m.allowedFor()
+	return p
 }
 
 // goCovers says he allowed the same send in this chat within the hour.
@@ -270,9 +282,9 @@ func wroteReason(said string) string {
 // ask puts a card in the chat and waits for his answer, the turn ending,
 // or Claude giving up on the call. said is his message when he wrote in
 // the chat instead.
-func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input json.RawMessage) (decision, said string) {
+func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input json.RawMessage, learn []string) (decision, said string) {
 	card := randHex(8)
-	pm := &permit{chat: chat, answer: make(chan string, 1)}
+	pm := &permit{chat: chat, answer: make(chan string, 1), learn: learn}
 	m.mu.Lock()
 	if m.closing {
 		m.mu.Unlock()
@@ -280,7 +292,7 @@ func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input j
 	}
 	m.permits[card] = pm
 	m.mu.Unlock()
-	m.log(chat, Event{Kind: KindPermit, ID: card, Tool: tool, Input: input, Text: toolUseID})
+	m.log(chat, Event{Kind: KindPermit, ID: card, Tool: tool, Input: input, Text: toolUseID, Learn: learn})
 	m.settle(chat)
 
 	select {
@@ -309,16 +321,17 @@ func (m *Manager) ask(ctx context.Context, chat, tool, toolUseID string, input j
 	return decision, said
 }
 
-// Decide answers a card: Allow once, Deny, or Ask Drover why. Why doesn't
-// run the call: Claude can't speak while its call waits on the card, so
-// the card closes with his question, and Drover answers and asks again.
+// Decide answers a card: Allow once, Always allow (only on a card that
+// offers it), Deny, or Ask Drover why. Why doesn't run the call: Claude
+// can't speak while its call waits on the card, so the card closes with
+// his question, and Drover answers and asks again.
 func (m *Manager) Decide(chat, card, decision string) error {
-	if decision != Allow && decision != Deny && decision != Why {
+	if decision != Allow && decision != Always && decision != Deny && decision != Why {
 		return ErrGone
 	}
 	m.mu.Lock()
 	pm := m.permits[card]
-	if pm == nil || pm.chat != chat {
+	if pm == nil || pm.chat != chat || (decision == Always && len(pm.learn) == 0) {
 		m.mu.Unlock()
 		return ErrGone
 	}

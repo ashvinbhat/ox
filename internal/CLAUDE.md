@@ -224,9 +224,11 @@ It sits here so threads that aren't about ox don't load it.
   chat page, a line for home). Two roles (`roleOf`): Drover itself (no
   thread, no run) and work chats (a desktop thread's fork, a You-fly run).
   - Work chats keep the permit tool (`PermitHandler`, an MCP server at
-    `/drover/mcp`): each permission prompt is a card, Allow once, Deny or
-    Ask Drover why; an answered card folds into its call's tool line, "3
-    you allowed". They load his user, project and local settings.
+    `/drover/mcp`): each permission prompt is a card, Allow once, Always
+    allow (when offered), Deny or Ask Drover why; an answered card folds
+    into its call's tool line, "3 you allowed". They load his user,
+    project and local settings, and get `WorkRules` as an appended system
+    prompt.
   - Before any card or gate, `before` (`permit.go`) judges Bash and Read
     calls from what they do: `classifyBash` (`shell.go`) parses the command
     with mvdan.cc/sh as bash and as zsh and walks it with the folders it may
@@ -242,8 +244,28 @@ It sits here so threads that aren't about ox don't load it.
     ledger file (`ActStatus`, `ActNote`, `ActLedger`). A send (`gh
     pr|issue comment`, `ox review post`) is keyed on what it sends, each
     `--file` with its hash; a thread chat's Allow covers that key for
-    `goFor` (`goCovers`). Anything else asks. `Config.Home` is $HOME
-    (tests set it).
+    `goFor` (`goCovers`). What runs is the command rewritten past his
+    aliases (`shellVerdict.Run`: `command x`, `builtin cd ./x`, git's
+    `-c safe.bareRepository=explicit`). In a checkout ox made
+    (`oxWorktree`: `~/.ox/worktrees/<repo>/<name>` whose `.git` links to
+    `~/.ox/repos`), `git checkout|switch|fetch` run (`oxCheckout`, hooks
+    off, `checkout <rev> --`) as ✓ lines (`shellVerdict.Local`). `ox
+    review start` is bookkeeping (`ActReview`, no Undo). An MCP tool
+    named for a read on its app's server runs (`connectorRead`). Anything
+    else asks. `Config.Home` is $HOME (tests set it).
+  - Always allow (`allowed.go`): an ask whose only unknowns are parts ox
+    may learn (`unknownCmd`, `learnable`: a program and its subcommand
+    words, gh's and git's non-reads by name) carries `shellVerdict.Learn`;
+    a stop anywhere (`a.stop`: a send, merge or delete, `prodWord`) or a
+    part in `neverLearn` (interpreters, shells, build tools, system
+    changes, deletes) leaves it empty, as does a `runsCode` word
+    (install, run, exec…) anywhere in the call or a `neverLearn` name as
+    its first plain word (`brew -v sh`). The card shows the button only then
+    (`Event.Learn`, `permit.learn`; `Decide` refuses `Always` otherwise).
+    His Always writes each part to `~/.ox/drover/allowed.json` (`learn`,
+    an `ActAllow` with Undo, `forget`) and `shellPolicy.Learned` makes it a
+    read in every chat, each word still checked (`guarded`: never ox's
+    home but its checkouts, a dotfile, ~/Library, PATH; secrets refused).
   - Drover gets ox's typed tools on the same MCP server (`tools.go`,
     `look.go`; `ToolNames`), and its permit tool refuses every call its
     rules don't allow (`gate`) except the one call a Send or Delete card's
@@ -255,7 +277,7 @@ It sits here so threads that aren't about ox don't load it.
     (`callDetail`), Drover's words marked as its. Its floor denies Edit,
     Write, MultiEdit, NotebookEdit, `ox card add`, `Skill` and the built-in
     subagents (`otherAgents`), allows the tools and `Agent(explorer)`; `droverArgs`
-    adds `--replay-user-messages`, its rules (`DroverRules`), the
+    adds its rules (`DroverRules`), the
     read-only explorer (`--agents`, `ExplorerTools`) and `--setting-sources
     user`. Each tool takes its chat from the bearer token, checks its input,
     and writes its card from what it does (`askChange`, `describe`,
@@ -282,9 +304,12 @@ It sits here so threads that aren't about ox don't load it.
     one stopped. `look` runs a read (`ox now`, `gh pr diff|checks`, a run's
     log, the journal), keeps long output in `chats/<id>/out/` and returns
     the tail and the path.
-  - Steer (`steer.go`): `Tell` writes his message to a working Drover's
-    stdin, logged as a steer; Claude's replay of it marks it read.
+  - Steer (`steer.go`): `Tell` writes his message to any working chat's
+    stdin (Drover's or a work chat's), logged as a steer; Claude's replay
+    of it (`--replay-user-messages`, every chat) marks it read.
     `HowAfter` holds it in `Meta.Queued` until the turn ends (`sendAfter`).
+    While a work chat's card waits, `Tell` closes it instead (`wrote`):
+    the call is denied with his words (`Wrote`, `wroteReason`).
   `Args` and `checkArgs` keep the permit tool on, Drover's `--settings`
   passed and every skip-permissions flag off. `settings.go` is Drover's own
   Claude settings, `~/.ox/drover/settings.json`: what runs without a card,
@@ -411,7 +436,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── runs/            # Crew runs: brief, events, report, worktree/ per run
 ├── chats/           # Drover chats: meta.json, events.jsonl, settings.json per chat
 ├── drover-mcp/      # each chat's MCP config with its token, where no read rule of Drover's reaches
-├── drover/          # settings.json (his to edit), offered.json, acts.json: what Drover did, for Undo
+├── drover/          # settings.json (his to edit), offered.json, acts.json: what Drover did, for Undo; allowed.json: what he always allows
 ├── levels/          # levels.json: his hours, rules, trust suggestions, the day's cards
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees
