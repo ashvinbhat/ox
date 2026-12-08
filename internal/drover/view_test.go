@@ -205,7 +205,7 @@ func bashCall(seq int, call, card, command, answer string) []Event {
 	}
 	if answer != "" {
 		evs = append(evs, ev(seq+2, KindDecided, id(card), decision(answer)))
-		if answer == Allow {
+		if answer == Allow || answer == Always {
 			evs = append(evs, ev(seq+3, KindResult, id(call), text("ok")))
 		}
 	}
@@ -238,6 +238,18 @@ func TestAnsweredCardsFoldIntoTheToolLine(t *testing.T) {
 	}
 	if s := Summarize(Meta{State: StateYours}, evs); s.Cards != 0 || s.Status != "Four groups." {
 		t.Errorf("summary = %+v", s)
+	}
+}
+
+// A call he always allows ran: it folds in as run and allowed, never as
+// "didn't run".
+func TestAlwaysAllowedCallRan(t *testing.T) {
+	evs := []Event{ev(1, KindYou, text("which jq?"))}
+	evs = append(evs, bashCall(10, "a", "k1", "brew list --versions jq", Always)...)
+	evs = append(evs, ev(20, KindDrover, text("None.")), ev(21, KindEnd, text("done")))
+	g := Blocks(evs, StateYours)[1].Turn.Parts[0].Tools
+	if g.Calls[0].Denied || g.Line() != "Ran brew list --versions jq · 1 you allowed" {
+		t.Errorf("line = %q, denied %v", g.Line(), g.Calls[0].Denied)
 	}
 }
 

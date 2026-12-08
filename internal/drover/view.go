@@ -225,7 +225,7 @@ func View(evs []Event, state State, draft string) []Block {
 				continue
 			}
 			c.Waiting, c.Answer = false, ev.Decision
-			if ev.Decision != Allow {
+			if ev.Decision != Allow && ev.Decision != Always {
 				c.Denied = true
 			} else if c.standIn {
 				c.Done = true // allowed; its result has no call to land on

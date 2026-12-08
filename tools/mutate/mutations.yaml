@@ -1454,3 +1454,8 @@
   file: internal/drover/permit.go
   from: "if len(v.Local) == 0 && (in.ToolName"
   to: "if len(v.Local) >= 0 && (in.ToolName"
+
+- why: a call he always allows folds in as run, not "didn't run"
+  file: internal/drover/view.go
+  from: "if ev.Decision != Allow && ev.Decision != Always {"
+  to: "if ev.Decision != Allow {"
