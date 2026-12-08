@@ -390,7 +390,9 @@ func TestTheCheckerNeverGetsTheBuildersNotes(t *testing.T) {
 func TestAQuietRunRestartsTwiceThenRaisesACard(t *testing.T) {
 	r := newRig(t, []turn{{stream: stepsDone, sleep: 30}, {stream: stepsDone, sleep: 30}, {stream: stepsDone, sleep: 30},
 		{stream: stepsDone, edit: "README.md"}, {stream: checkPass}},
-		func(c *Config) { c.Quiet = 300 * time.Millisecond })
+		// Long enough for a loaded machine to start the fake agent and
+		// record its stdin before ox calls the turn quiet.
+		func(c *Config) { c.Quiet = time.Second })
 	g := r.goal()
 	r.answer(g.Card, "Start")
 	f := r.until("a card after two restarts", r.waiting(g.ID+"-1"))
@@ -935,5 +937,25 @@ func TestDroversNoteIsNeverHisAnswer(t *testing.T) {
 		if c.ID == run.Card && c.State != cards.Open {
 			t.Errorf("Drover's note took his card: %s", c.State)
 		}
+	}
+}
+
+// Moving a goal moves its open cards with it, and says where it was.
+func TestMoveGoalTakesItsCards(t *testing.T) {
+	r := newRig(t, nil)
+	g := r.goal()
+	from, err := r.eng.MoveGoal(g.ID, "bugs")
+	if err != nil || from != "ox" {
+		t.Fatalf("move = %q, %v", from, err)
+	}
+	f, _ := goals.Load(r.home)
+	if f.Goal(g.ID).Track != "bugs" || r.card(g.Card).Track != "bugs" {
+		t.Errorf("goal on %s, card on %s", f.Goal(g.ID).Track, r.card(g.Card).Track)
+	}
+	if _, err := r.eng.MoveGoal(g.ID, "bugs"); err == nil {
+		t.Error("moved to the track it's on")
+	}
+	if _, err := r.eng.MoveGoal("g99", "bugs"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no goal = %v", err)
 	}
 }

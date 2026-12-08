@@ -214,3 +214,25 @@ func mustGet(t *testing.T, home, id string) Card {
 	}
 	return c
 }
+
+// Retrack moves a goal's open cards to another track, and each waits for
+// his answer there: no countdown, stopped, whatever that track's level.
+func TestRetrackedCardsWaitForHim(t *testing.T) {
+	home := t.TempDir()
+	c := mustAdd(t, home, Card{Kind: Start, Question: "Start the login fix?", Goal: "goal:g3", Track: "reviews", Options: []string{"Go"}}, now)
+	if _, err := GoAhead(home, c.ID, now.Add(15*time.Minute), now); err != nil {
+		t.Fatal(err)
+	}
+	other := mustAdd(t, home, Card{Kind: Fact, Question: "Which deck?", Goal: "goal:g4", Track: "reviews"}, now)
+	ids, err := Retrack(home, "goal:g3", "delight", now.Add(time.Minute))
+	if err != nil || len(ids) != 1 || ids[0] != c.ID {
+		t.Fatalf("moved %v, %v", ids, err)
+	}
+	got := mustGet(t, home, c.ID)
+	if got.Track != "delight" || got.Stopped.IsZero() || !got.GoesAt.IsZero() {
+		t.Errorf("moved card = %+v", got)
+	}
+	if o := mustGet(t, home, other.ID); o.Track != "reviews" || !o.Stopped.IsZero() {
+		t.Errorf("another goal's card moved: %+v", o)
+	}
+}

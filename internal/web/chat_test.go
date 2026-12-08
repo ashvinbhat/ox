@@ -49,6 +49,13 @@ func newChatServer(t *testing.T, in Inputs, setup ...func(*Server)) *chatServer 
 		Env:       append(os.Environ(), "FAKE_OUT="+t.TempDir(), "FAKE_HELLO="+hello),
 		PermitURL: url + "/drover/mcp",
 		OnChange:  s.Changed,
+		Tracks: func() []drover.TrackInfo {
+			var out []drover.TrackInfo
+			for _, t := range in.Tracks {
+				out = append(out, drover.TrackInfo{Label: t.Label, Name: t.Name, Goal: t.Goal})
+			}
+			return out
+		},
 	})
 	for _, f := range setup {
 		f(s)
@@ -534,4 +541,97 @@ func TestUndoOnATickLine(t *testing.T) {
 			t.Errorf("%s = %d, want %d", path, res.StatusCode, want)
 		}
 	}
+}
+
+// A past session only reads: its ✓ lines have no Undo, the cards it
+// raised show as lines with no buttons, and no script answers anything.
+func TestAPastSessionOnlyReads(t *testing.T) {
+	c, past := trackServer(t)
+	res, err := http.Get(c.url + past)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	page := string(b)
+	if res.StatusCode != http.StatusOK || !strings.Contains(page, "Kept the track note: who&#39;s on call") || !strings.Contains(page, "Page the backend owner?") {
+		t.Fatalf("past = %d %s", res.StatusCode, page)
+	}
+	for _, act := range []string{"data-undo", "data-answer", "cards.js", "data-action"} {
+		if strings.Contains(page, act) {
+			t.Errorf("the past session has %s", act)
+		}
+	}
+	if !strings.Contains(page, "open on Today") {
+		t.Error("the raised card doesn't say where it waits")
+	}
+}
+
+// The dock's fragment, which the page swaps in when a turn ends, carries
+// what the track's chat keeps, so a note it just kept shows.
+func TestTheDockFragmentCarriesTheNote(t *testing.T) {
+	c, _ := trackServer(t)
+	res, err := http.Get(c.url + "/dock?track=onboarding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if !strings.Contains(string(b), "Track note · ") || !strings.Contains(string(b), "Repos: backend.") {
+		t.Errorf("the dock's fragment = %s", b)
+	}
+}
+
+// trackServer is a server with Drover's chat, the Onboarding chat and
+// the On-call chat after New chat (trackChats), on its own ox home.
+func trackServer(t *testing.T) (*chatServer, string) {
+	t.Helper()
+	home := t.TempDir()
+	c := newChatServer(t, fixture(), func(s *Server) { s.OxHome = home; s.Load = fromStore(home, fixture()) })
+	main := c.post("/drover/say", map[string]string{"text": "hello"})
+	main.Body.Close()
+	if m, ok := c.m.Main(); ok {
+		c.waitState(m.ID, drover.StateYours)
+	}
+	_, _, past := trackChats(t, c)
+	return c, past
+}
+
+// New chat on a track's chat: the page's stream drops the session before
+// and sends the new one, which opens with where the old one went.
+func TestNewChatResetsTheStream(t *testing.T) {
+	c := newChatServer(t, fixture())
+	res := c.post("/drover/say", map[string]string{"text": "hello", "track": "onboarding"})
+	var out struct{ Chat string }
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	res.Body.Close()
+	id := out.Chat
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if m, _ := c.m.Store().Get(id); m.Started && m.State == drover.StateYours {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the Onboarding chat never answered")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	events := c.stream(ctx, id)
+	reset := false
+	for e := range events {
+		switch {
+		case e.event == "version" && !reset:
+			if res := c.post("/chats/"+id+"/fresh", nil); res.StatusCode >= 300 {
+				t.Fatalf("New chat = %d", res.StatusCode)
+			}
+		case e.event == "reset":
+			reset = true
+		case e.event == "block" && reset && strings.Contains(e.data, "Started fresh from the track note"):
+			if !strings.Contains(e.data, "/chats/"+id+"/past/") {
+				t.Errorf("the fresh line has no way to the session before: %s", e.data)
+			}
+			return
+		}
+	}
+	t.Fatalf("no reset, or no fresh line after it (reset %v)", reset)
 }

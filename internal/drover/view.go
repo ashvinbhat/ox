@@ -3,6 +3,7 @@ package drover
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -14,9 +15,17 @@ import (
 // Block is one piece of the chat page: his message, or Drover's turn after
 // it. Its ID stays the same as the turn grows, so the page swaps it in place.
 type Block struct {
-	ID   string
-	You  *You
-	Turn *Turn
+	ID    string
+	You   *You
+	Turn  *Turn
+	Fresh *Fresh
+}
+
+// Fresh is the line a chat's new session opens with: when and why it
+// started fresh, and the session before, in Archive.
+type Fresh struct {
+	Text string
+	URL  string
 }
 
 // You is his message. Ask is the ask the message carried, if any.
@@ -27,7 +36,24 @@ type You struct {
 	// Drover took it in before its next step.
 	Steer bool
 	Read  bool
+	// Drover marks Drover's words in a track's chat: "handed" when it
+	// handed his ask over, "asked" when it asked a question.
+	Drover string
 }
+
+// Hand is Drover handing an ask to a track's chat, or asking it a
+// question, and what came back.
+type Hand struct {
+	Ask    bool
+	Name   string // the track's name
+	Track  string // its label
+	Text   string // what Drover sent
+	Line   string // what came back; "" while that chat works
+	Answer string // its answer, to a question
+}
+
+// URL is the track's page, where its chat is.
+func (h *Hand) URL() string { return "/?track=" + url.QueryEscape(h.Track) }
 
 // Turn is Drover's reply to one message: text, folded tool lines and cards
 // in the order they came. Working is set while it runs and nothing waits
@@ -52,6 +78,8 @@ type Part struct {
 	// card as it stands now, answerable in the chat.
 	CardID string
 	Raised any
+	// Hand is a hand-over to a track's chat, or a question to one.
+	Hand *Hand
 }
 
 // ActLine is a ✓ line: what a tool did, and its Undo.
@@ -136,6 +164,7 @@ func View(evs []Event, state State, draft string) []Block {
 	}
 	acts := map[string]*ActLine{}
 	yous := map[string]*You{}
+	hands := map[string][]*Hand{}
 	lastYou := 0
 	open := func() *Turn {
 		if turn == nil {
@@ -150,11 +179,38 @@ func View(evs []Event, state State, draft string) []Block {
 			turn = nil
 			lastYou = ev.Seq
 			y := &You{Text: ev.Text, Steer: ev.Steer}
-			if ev.Context != "" {
+			switch {
+			case ev.From == FromDrover && ev.Tool == HandTool(true):
+				y.Drover = "asked"
+			case ev.From == FromDrover:
+				y.Drover = "handed"
+			case ev.Context != "":
 				y.Ask = askLine(ev.Context)
 			}
 			yous[fmt.Sprint(ev.Seq)] = y
 			out = append(out, Block{ID: fmt.Sprintf("y%d", ev.Seq), You: y})
+		case KindFresh:
+			turn = nil
+			out = append(out, Block{ID: fmt.Sprintf("f%d", ev.Seq), Fresh: &Fresh{Text: ev.Text, URL: ev.Context}})
+		case KindHand:
+			h := &Hand{Ask: ev.Tool == HandTool(true), Name: ev.Text, Track: ev.Track, Text: ev.Context}
+			hands[ev.ID] = append(hands[ev.ID], h)
+			t := open()
+			t.Parts = append(t.Parts, Part{Hand: h})
+		case KindHeard:
+			var h *Hand
+			for _, x := range hands[ev.ID] {
+				if x.Line == "" {
+					h = x
+					break
+				}
+			}
+			if h == nil {
+				h = &Hand{Ask: ev.Tool == HandTool(true), Name: ev.Track, Track: ev.Track}
+				t := open()
+				t.Parts = append(t.Parts, Part{Hand: h})
+			}
+			h.Line, h.Answer = ev.Text, ev.Context
 		case KindRead:
 			if y := yous[ev.ID]; y != nil {
 				y.Read = true
@@ -610,6 +666,10 @@ func Summarize(m Meta, evs []Event) Summary {
 	for i := len(blocks) - 1; i >= 0 && s.Status == ""; i-- {
 		t := blocks[i].Turn
 		if t == nil {
+			if blocks[i].Fresh != nil {
+				s.Status = blocks[i].Fresh.Text
+				continue
+			}
 			if blocks[i].You != nil && m.State == StateYours {
 				s.Status = "Not answered yet"
 			}
@@ -633,6 +693,12 @@ func Summarize(m Meta, evs []Event) Summary {
 				s.Status = "✓ " + p.Act.Line
 			case p.CardID != "":
 				s.Status = "Raised a card for you"
+			case p.Hand != nil && p.Hand.Line != "":
+				s.Status = p.Hand.Line
+			case p.Hand != nil && p.Hand.Ask:
+				s.Status = "Asked the " + p.Hand.Name + " chat"
+			case p.Hand != nil:
+				s.Status = "Handed it to the " + p.Hand.Name + " chat"
 			case p.Text != "":
 				s.Status = plainLine(p.Text)
 			}

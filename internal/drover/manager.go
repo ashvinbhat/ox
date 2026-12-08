@@ -60,6 +60,12 @@ type Config struct {
 	// lines of bookkeeping a command did.
 	Home string
 	Yoke Yoke
+	// Tracks are the tracks a chat can belong to (tracks.yaml), read
+	// when needed. DayStart is the start of his hours on a day: Drover's
+	// chat and each track's start fresh with the first message after it.
+	// Nil means no fresh start each morning.
+	Tracks   func() []TrackInfo
+	DayStart func(now time.Time) time.Time
 }
 
 // Manager runs each open chat's claude process and the permission cards
@@ -74,9 +80,10 @@ type Manager struct {
 	subs    map[string]map[chan struct{}]struct{}
 	closing bool
 	engine  Engine
-	readers sync.WaitGroup       // each process's reader, to its last write
-	expects map[string]*expected // tool_use id → bookkeeping waiting on its result
-	gos     []sendGo             // sends he allowed in a thread's chat
+	readers sync.WaitGroup        // each process's reader, to its last write
+	expects map[string]*expected  // tool_use id → bookkeeping waiting on its result
+	gos     []sendGo              // sends he allowed in a thread's chat
+	heard   map[string]chan heard // a hand-over's id → its wait
 
 	sendMu sync.Mutex // one message at a time: the busy check and the send
 	forkMu sync.Mutex // one chat per desktop thread
@@ -303,22 +310,36 @@ func (m *Manager) mainChat() (Meta, error) {
 }
 
 func (m *Manager) send(id, text, context string) error {
+	_, err := m.sendAs(id, Event{Text: text, Context: context}, nil)
+	return err
+}
+
+// sendAs sends a message: his, or Drover's words in a track's chat (From).
+// A chat due to start fresh does so first. logged runs once the message is
+// in the log, before Claude has it.
+func (m *Manager) sendAs(id string, you Event, logged func(Event) error) (Event, error) {
 	m.sendMu.Lock()
 	defer m.sendMu.Unlock()
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return errors.New("the message is empty")
+	you.Text = strings.TrimSpace(you.Text)
+	if you.Text == "" {
+		return Event{}, errors.New("the message is empty")
 	}
 	meta, err := m.cfg.Store.Get(id)
 	if err != nil {
-		return err
+		return Event{}, err
 	}
 	if meta.State == StateWorking || meta.State == StatePermit {
-		return ErrBusy
+		return Event{}, ErrBusy
 	}
-	you := Event{Time: m.cfg.Now(), Kind: KindYou, Text: text, Context: strings.TrimSpace(context)}
+	if m.dueFresh(meta, m.cfg.Now()) {
+		if meta, err = m.startFresh(meta, FreshMorning); err != nil {
+			return Event{}, err
+		}
+	}
+	you.Time, you.Kind, you.Context = m.cfg.Now(), KindYou, strings.TrimSpace(you.Context)
+	first := !m.sent(id)
 	switch {
-	case m.sent(id):
+	case !first:
 	case meta.Ask != nil && !meta.Started:
 		you.Context = AskContext(*meta.Ask)
 	case meta.Run != "":
@@ -326,18 +347,28 @@ func (m *Manager) send(id, text, context string) error {
 	case meta.Brief != "" && !meta.Started:
 		you.Context = meta.Brief
 	}
+	if first && meta.Seed != "" && !meta.Started {
+		you.Context = strings.TrimSpace(you.Context + "\n\n" + meta.Seed)
+	}
 	if note := undidNote(meta.Undid); note != "" {
 		you.Context = strings.TrimSpace(you.Context + "\n\n" + note)
 	}
-	if _, err := m.cfg.Store.Append(id, you); err != nil {
-		return err
+	evs, err := m.cfg.Store.Append(id, you)
+	if err != nil {
+		return Event{}, err
 	}
+	you = evs[0]
 	if len(meta.Undid) > 0 {
 		if _, err := m.cfg.Store.Update(id, m.cfg.Now(), func(c *Meta) { c.Undid = c.Undid[min(len(meta.Undid), len(c.Undid)):] }); err != nil {
-			return err
+			return Event{}, err
 		}
 	}
-	return m.deliver(id, content(you))
+	if logged != nil {
+		if err := logged(you); err != nil {
+			return Event{}, err
+		}
+	}
+	return you, m.deliver(id, content(you))
 }
 
 // Retry sends his last message again, after a turn that failed.
@@ -364,8 +395,12 @@ func (m *Manager) Retry(id string) error {
 }
 
 // content is what a message of his sends Claude: his words, then the ask
-// it carries.
+// it carries. Drover's words in a track's chat come after what says they're
+// Drover's.
 func content(you Event) string {
+	if you.From == FromDrover {
+		return strings.TrimSpace(you.Context + "\n\nDrover's words:\n" + you.Text)
+	}
 	if you.Context == "" {
 		return you.Text
 	}
@@ -450,7 +485,7 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 		if err := os.WriteFile(agents, explorerJSON(), 0o600); err != nil {
 			return nil, err
 		}
-		args = droverArgs(args, agents)
+		args = droverArgs(args, agents, m.rulesFor(meta))
 	} else {
 		args = append(args, "--append-system-prompt", WorkRules)
 	}
@@ -592,6 +627,7 @@ func (m *Manager) take(p *proc, got parsed) {
 	p.busy, p.stopping, p.last = false, false, now
 	m.endPermitsLocked(p.chat)
 	m.mu.Unlock()
+	m.turnEnded(p.chat) // its line is kept before it reads as idle
 	m.settle(p.chat)
 	go m.sendAfter(p.chat)
 }
@@ -638,6 +674,9 @@ func (m *Manager) exited(p *proc) {
 		m.log(p.chat, Event{Time: now, Kind: KindError, Text: text, Fix: fix})
 	case !quitting:
 		// It closed between turns on its own; the next message reopens it.
+	}
+	if busy {
+		m.turnEnded(p.chat)
 	}
 	m.settle(p.chat)
 }

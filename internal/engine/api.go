@@ -240,6 +240,35 @@ func (e *Engine) endGoal(goalID string, to goals.State, why string) error {
 	return err
 }
 
+// MoveGoal moves a goal, and its open cards, to another track. It
+// returns the track it was on, so the move can be undone.
+func (e *Engine) MoveGoal(goalID, track string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.cfg.Now()
+	var from string
+	err := goals.Change(e.cfg.Home, func(f *goals.File) error {
+		g := f.Goal(goalID)
+		if g == nil {
+			return ErrNotFound
+		}
+		if g.Track == track {
+			return fmt.Errorf("%s is already on that track", goalID)
+		}
+		from = g.Track
+		g.Track, g.Updated = track, now.UTC()
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if _, err := cards.Retrack(e.cfg.Home, goals.Key(goalID), track, now); err != nil {
+		return from, fmt.Errorf("moved the goal, but not its cards: %w", err)
+	}
+	e.changed()
+	return from, nil
+}
+
 // Park parks a goal: its runs pause at their next step and nothing new
 // starts in it. Its cards stay.
 func (e *Engine) Park(goalID string) error {

@@ -125,11 +125,14 @@ func (m *Manager) wrote(meta Meta, cards []string, text, context string) error {
 	return nil
 }
 
-// SayIn is Say from the track he's on ("" for none), with a working
-// Drover's choice: read before its next step, or after the turn. The
-// track stays on the chat, so the plan or goal his words start goes under
-// it.
+// SayIn is his message from a page: on a track's page it goes to that
+// track's chat, made the first time; with no track, to Drover's own. A
+// working chat reads it before its next step, or, with HowAfter, once its
+// turn ends.
 func (m *Manager) SayIn(track, text, context string, how How) (Meta, error) {
+	if track != "" {
+		return m.SayTrack(track, text, context, how)
+	}
 	if strings.TrimSpace(text) == "" {
 		return Meta{}, errors.New("the message is empty")
 	}
@@ -137,15 +140,7 @@ func (m *Manager) SayIn(track, text, context string, how How) (Meta, error) {
 	if err != nil {
 		return Meta{}, err
 	}
-	was := meta.Track
-	if meta, err = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) { c.Track = track }); err != nil {
-		return Meta{}, err
-	}
-	if err := m.Tell(meta.ID, text, context, how); err != nil {
-		_, _ = m.cfg.Store.Update(meta.ID, m.cfg.Now(), func(c *Meta) { c.Track = was })
-		return Meta{}, err
-	}
-	return meta, nil
+	return meta, m.Tell(meta.ID, text, context, how)
 }
 
 // markRead notes that Drover read a message he sent mid-turn: the latest

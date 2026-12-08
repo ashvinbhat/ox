@@ -247,6 +247,18 @@ func TestAnAnswerGoesToTheDroverChatThatAsked(t *testing.T) {
 	}
 }
 
+// His answer to a track chat's card says it went to that chat.
+func TestAnAnswerNamesTheTrackChatThatAsked(t *testing.T) {
+	c := cards.Card{Kind: cards.Call, Source: cards.SourceDrover + "chat-a", Track: "onboarding", Where: "the Onboarding chat"}
+	if got := sentTo(c); got != "It went to the Onboarding chat." {
+		t.Errorf("a track chat's card: %q", got)
+	}
+	c.Track = ""
+	if got := sentTo(c); got != "It went to the Drover chat that asked." {
+		t.Errorf("Drover's card: %q", got)
+	}
+}
+
 func lastYou(t *testing.T, c *chatServer, id string) string {
 	t.Helper()
 	return lastYouEvent(t, c, id).Text
@@ -344,9 +356,9 @@ func TestNewTrackKeepsTheFile(t *testing.T) {
 	}
 }
 
-// Today's Start box hands new work to Drover on the track filtered, or
-// the one he picks; the dock says which track he's looking at. Without
-// Drover there's no box.
+// The Start box and the dock go through one route: on a track's page to
+// that track's chat, on Today to Drover, with the track he picked for
+// Drover to hand it to. Without Drover there's no box.
 func TestTheStartBoxHandsNewWorkToDrover(t *testing.T) {
 	c := newChatServer(t, fixture())
 	box := func(path string) string {
@@ -367,39 +379,60 @@ func TestTheStartBoxHandsNewWorkToDrover(t *testing.T) {
 		t.Error("a Start box with no Drover to hand it to")
 	}
 
-	said := func(body map[string]any) (drover.Meta, drover.Event) {
+	said := func(body map[string]any) (drover.Meta, drover.Event, string) {
 		t.Helper()
 		res := c.post("/drover/say", body)
+		var out struct{ Chat, To string }
+		_ = json.NewDecoder(res.Body).Decode(&out)
 		res.Body.Close()
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("POST /drover/say %v = %d", body, res.StatusCode)
 		}
-		main, _ := c.m.Main()
-		c.waitState(main.ID, drover.StateYours)
-		main, _ = c.m.Main()
-		evs, _ := c.m.Store().Events(main.ID)
 		var you drover.Event
-		for _, ev := range evs {
-			if ev.Kind == drover.KindYou {
-				you = ev
+		for deadline := time.Now().Add(10 * time.Second); you.Kind == ""; {
+			evs, _ := c.m.Store().Events(out.Chat)
+			for _, ev := range evs {
+				if ev.Kind == drover.KindYou {
+					you = ev
+				}
 			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no message in %s", out.Chat)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		return main, you
+		c.waitState(out.Chat, drover.StateYours)
+		meta, _ := c.m.Store().Get(out.Chat)
+		return meta, you, out.To
 	}
-	meta, you := said(map[string]any{"text": "hello", "track": "onboarding", "start": true})
-	if meta.Track != "onboarding" || !strings.Contains(you.Context, "Today's Start box, on the Onboarding track (short name onboarding)") || !strings.Contains(you.Context, "Nothing runs before his Go") {
-		t.Errorf("from the Onboarding box: track %q, context %q", meta.Track, you.Context)
+	meta, you, to := said(map[string]any{"text": "hello", "track": "onboarding", "start": true})
+	if meta.Main || meta.OnTrack() != "onboarding" || to != "the Onboarding chat" || !strings.Contains(you.Context, "Start box on this track's page") || !strings.Contains(you.Context, "Nothing runs before his Go") {
+		t.Errorf("from the Onboarding box: %s on %q, to %q, context %q", meta.ID, meta.OnTrack(), to, you.Context)
 	}
-	meta, you = said(map[string]any{"text": "hello", "track": "oncall"})
-	if meta.Track != "oncall" || !strings.Contains(you.Context, "He's looking at the On-call track (short name oncall)") {
-		t.Errorf("from the dock on On-call: track %q, context %q", meta.Track, you.Context)
+	ob := meta.ID
+	meta, you, _ = said(map[string]any{"text": "hello", "track": "onboarding"})
+	if meta.ID != ob || you.Context != "" {
+		t.Errorf("the dock on Onboarding reached %s, context %q", meta.ID, you.Context)
 	}
-	meta, you = said(map[string]any{"text": "hello"})
-	if meta.Track != "" || you.Context != "" {
-		t.Errorf("from all of Today: track %q, context %q", meta.Track, you.Context)
+	meta, you, to = said(map[string]any{"text": "hello", "pick": "oncall", "start": true})
+	if !meta.Main || to != "Drover" || !strings.Contains(you.Context, "picked the On-call track (short name oncall)") || !strings.Contains(you.Context, "hand_to_track") {
+		t.Errorf("from Today's box with On-call picked: main %v, to %q, context %q", meta.Main, to, you.Context)
 	}
-	if res := c.post("/drover/say", map[string]any{"text": "hello", "track": "nope", "start": true}); res.StatusCode != http.StatusBadRequest {
-		t.Errorf("a track that isn't one = %d, want 400", res.StatusCode)
+	meta, you, _ = said(map[string]any{"text": "hello", "start": true})
+	if !meta.Main || !strings.Contains(you.Context, "on no track") {
+		t.Errorf("from Today's box: main %v, context %q", meta.Main, you.Context)
+	}
+	meta, you, _ = said(map[string]any{"text": "hello"})
+	if !meta.Main || you.Context != "" || meta.OnTrack() != "" {
+		t.Errorf("from the dock on Today: main %v, context %q", meta.Main, you.Context)
+	}
+	if _, ok := c.m.Store().ForTrack("oncall"); ok {
+		t.Error("Drover's words reached the On-call chat before Drover handed them over")
+	}
+	for _, body := range []map[string]any{{"text": "hello", "track": "nope", "start": true}, {"text": "hello", "pick": "nope", "start": true}} {
+		if res := c.post("/drover/say", body); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("a track that isn't one %v = %d, want 400", body, res.StatusCode)
+		}
 	}
 }
 
@@ -411,7 +444,7 @@ func TestTheDockTalksToTheOneDroverChat(t *testing.T) {
 	c.s.Tick()
 	page := get(t, c.s.Handler(), "/").Body.String()
 	dock := element(page, strings.Index(page, `<aside class="card dock"`), "aside")
-	for _, want := range []string{"one chat, every track", `<span class="dcard-q">Each page or the highest?</span>`, `data-where="drover"`, `id="dock-box"`} {
+	for _, want := range []string{"across every track", `<span class="dcard-q">Each page or the highest?</span>`, `data-where="drover"`, `id="dock-box"`} {
 		if !strings.Contains(dock, want) {
 			t.Errorf("the dock is missing %q:\n%s", want, dock)
 		}

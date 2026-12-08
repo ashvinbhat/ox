@@ -241,7 +241,7 @@ func TestTodayPageInOrder(t *testing.T) {
 	c := newChatServer(t, fixture())
 	withDock := get(t, c.s.Handler(), "/").Body.String()
 	at = strings.Index(withDock, "RUNS · ")
-	for _, want := range []string{`<aside class="card dock" id="dock" aria-label="Drover"`, "one chat, every track", `id="dock-box"`} {
+	for _, want := range []string{`<aside class="card dock" id="dock" aria-label="Drover"`, "across every track", `id="dock-box"`} {
 		i := strings.Index(withDock[max(at, 0):], want)
 		if at < 0 || i < 0 {
 			t.Fatalf("with chats running, Today is missing %q after the runs", want)

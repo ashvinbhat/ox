@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -240,7 +242,7 @@ var (
 		regexp.MustCompile(`^/cards/c[0-9]+/(undo|keep)$`),
 		regexp.MustCompile(`^/drover/acts/[a-z0-9]+/undo$`),
 	}
-	chatActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue"}
+	chatActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue", "fresh"}
 	dockActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings"}
 )
 
@@ -260,8 +262,9 @@ func TestNoDeadEnds(t *testing.T) {
 	main := c.post("/drover/say", map[string]string{"text": "hello"})
 	main.Body.Close()
 	droverTools(t, c)
-	paths := []string{"/", "/?track=onboarding", "/?track=oncall", "/?track=delight", "/archive", "/archive?track=onboarding", "/levels", "/connections",
-		"/runs/r1", "/runs/r2", "/chats/new", "/chats/" + id, "/chats/" + mainID(c), "/thread/local_t1", "/thread/local_sub1", "/thread/local_t1?all=1",
+	ob, oc, past := trackChats(t, c)
+	paths := []string{"/", "/?track=onboarding", "/?track=oncall", "/?track=delight", "/archive", "/archive?track=onboarding", "/archive?track=oncall", "/levels", "/connections",
+		"/runs/r1", "/runs/r2", "/chats/new", "/chats/" + id, "/chats/" + mainID(c), "/chats/" + ob, "/chats/" + oc, past, "/thread/local_t1", "/thread/local_sub1", "/thread/local_t1?all=1",
 		"/goals/g1", "/goals/g2", "/runs/g1-1", "/runs/g1-2", "/runs/g1-3",
 		// then with the off switch on, a run flown and a goal stopped
 		"off", "/", "/goals/g1", "/runs/g1-1", "/runs/g1-2", "/goals/g2"}
@@ -292,13 +295,32 @@ func TestNoDeadEnds(t *testing.T) {
 		dead := func(format string, args ...any) { t.Errorf(path+": "+format, args...) }
 		deadEnds(t, c.s, path, page)
 		onToday := path == "/" || strings.HasPrefix(path, "/?")
-		if onToday && !strings.Contains(page, `data-undo=`) {
+		docked := path == "/" || path == "/?track=onboarding"
+		if docked && !strings.Contains(page, `data-undo=`) {
 			dead("the dock's ✓ line has no Undo")
+		}
+		for p, wants := range map[string][]string{
+			"/":                     {"across every track", "→ Handed to <a href=\"/?track=onboarding\">the Onboarding chat</a>", "Asked <a href=\"/?track=onboarding\">the Onboarding chat</a>"},
+			"/?track=onboarding":    {`aria-label="The Onboarding chat"`, "WHAT THIS CHAT KEEPS", `id="dock-new" title=`, "Drover handed this over"},
+			"/?track=oncall":        {"Started fresh", "the chat before is in Archive", `id="dock-new" hidden`},
+			"/chats/" + ob:          {"This track's chat", `data-action="fresh" title=`},
+			"/chats/" + oc:          {"Started fresh", `data-action="fresh" hidden`},
+			past:                    {"Read-only", "Back to the chat", ">hello<"},
+			"/archive?track=oncall": {"The On-call chat, ", past},
+		} {
+			if p != path {
+				continue
+			}
+			for _, want := range wants {
+				if !strings.Contains(page, want) {
+					dead("missing %s", want)
+				}
+			}
 		}
 		if onToday && !strings.Contains(page, `<form class="start"`) {
 			dead("Today has no Start box")
 		}
-		if (onToday || path == "/chats/"+mainID(c)) && (!strings.Contains(page, `data-card-do="plan"`) || !strings.Contains(page, `class="planpin"`)) {
+		if (docked || path == "/chats/"+mainID(c) || path == "/chats/"+ob) && (!strings.Contains(page, `data-card-do="plan"`) || !strings.Contains(page, `class="planpin"`)) {
 			dead("the plan isn't there to Go or change")
 		}
 	}
@@ -395,7 +417,7 @@ func deadEnds(t *testing.T, s *Server, path, page string) {
 		if typ, _ := attr("type"); typ == "submit" {
 			found = true
 		}
-		if v, _ := attr("id"); v == "dock-stop" || v == "dock-about-x" || v == "dock-unqueue" || v == "dock-after" {
+		if v, _ := attr("id"); v == "dock-stop" || v == "dock-about-x" || v == "dock-unqueue" || v == "dock-after" || v == "dock-new" {
 			found = true
 		}
 		if v, _ := attr("class"); v == "toast-undo" {
@@ -503,6 +525,84 @@ func droverTools(t *testing.T, c *chatServer) {
 	if !ok {
 		t.Fatal("no docked chat")
 	}
+	droverToolsIn(t, c, main)
+}
+
+// trackChats are the Onboarding chat, with a ✓ line, a plan and a message
+// Drover handed it, Drover's hand-over and question in its own chat, and
+// the On-call chat after New chat, its first session in Archive.
+func trackChats(t *testing.T, c *chatServer) (ob, oc, past string) {
+	t.Helper()
+	say := func(track string) drover.Meta {
+		t.Helper()
+		res := c.post("/drover/say", map[string]string{"text": "hello", "track": track})
+		var out struct{ Chat, To string }
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		meta, err := c.m.Store().Get(out.Chat)
+		if err != nil || meta.OnTrack() != track {
+			t.Fatalf("his words on %s reached %+v (%v)", track, meta, err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; {
+			evs, _ := c.m.Store().Events(meta.ID)
+			if slices.ContainsFunc(evs, func(ev drover.Event) bool { return ev.Kind == drover.KindEnd }) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the %s chat never answered", track)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		c.waitState(meta.ID, drover.StateYours)
+		return meta
+	}
+	o := say("onboarding")
+	droverToolsIn(t, c, o)
+	main, _ := c.m.Main()
+	now := time.Now()
+	if _, err := c.m.Store().Append(main.ID,
+		drover.Event{Time: now, Kind: drover.KindHand, ID: o.ID, Track: "onboarding", Text: "Onboarding", Tool: drover.HandTool(false), Context: "Fix the hello flow"},
+		drover.Event{Time: now, Kind: drover.KindHeard, ID: o.ID, Track: "onboarding", Text: "The Onboarding chat put up a Start card: Fix the hello flow. It's on Today.", Tool: drover.HandTool(false)},
+		drover.Event{Time: now, Kind: drover.KindHand, ID: o.ID, Track: "onboarding", Text: "Onboarding", Tool: drover.HandTool(true), Context: "What's moving?"},
+		drover.Event{Time: now, Kind: drover.KindHeard, ID: o.ID, Track: "onboarding", Text: "The Onboarding chat answered.", Context: "The **hello** flow.", Tool: drover.HandTool(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.m.Store().Append(o.ID, drover.Event{Time: now, Kind: drover.KindYou, From: drover.FromDrover, Tool: drover.HandTool(false), Text: "Fix the hello flow", Context: "(Drover handed this over.)"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(drover.NotePath(c.m.Home(), "onboarding")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(drover.NotePath(c.m.Home(), "onboarding"), []byte("Repos: backend.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	on := say("oncall")
+	asked, err := cards.Add(c.s.OxHome, cards.Card{Kind: cards.Call, Track: "oncall", Where: "the On-call chat", Source: cards.SourceDrover + on.ID, Question: "Page the backend owner?", Options: []string{"Page them", "Wait"}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.m.Store().Append(on.ID, drover.Event{Time: now, Kind: drover.KindAct, ID: "a9", Text: "Kept the track note: who's on call"},
+		drover.Event{Time: now, Kind: drover.KindCard, ID: asked.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if res := c.post("/chats/"+on.ID+"/fresh", nil); res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
+		t.Fatalf("New chat = %d", res.StatusCode)
+	}
+	pasts := c.m.Store().Pasts(on.ID)
+	if len(pasts) != 1 {
+		t.Fatalf("On-call's archive = %+v", pasts)
+	}
+	c.s.Changed()
+	c.s.refreshNow(time.Now())
+	return o.ID, on.ID, pasts[0].URL()
+}
+
+// droverToolsIn is droverTools in any Drover-class chat: Drover's own, or
+// a track's.
+func droverToolsIn(t *testing.T, c *chatServer, main drover.Meta) {
+	t.Helper()
 	c.waitState(main.ID, drover.StateYours)
 	plan, err := cards.Add(c.s.OxHome, cards.Card{Kind: cards.Start, Label: drover.PlanLabel, Source: cards.SourceDrover + main.ID, Question: "Plan: tidy the memory",
 		Steps: []cards.Step{{Text: "Read the audit", Tag: "just reads"}, {Text: "Move 3 memories", Tag: "asks you once"}}, Options: []string{"Go"}}, time.Now())
