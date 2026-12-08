@@ -327,7 +327,8 @@ It sits here so threads that aren't about ox don't load it.
     (`callDetail`), Drover's words marked as its. Its floor denies Edit,
     Write, MultiEdit, NotebookEdit, `ox card add`, `Skill` and the built-in
     subagents (`otherAgents`), allows the tools and `Agent(explorer)`; `droverArgs`
-    adds its rules (`DroverRules`), the
+    adds its rules (`rulesFor`: `DroverRules`, plus `aboveRules` or a
+    track's `trackRules`), the
     read-only explorer (`--agents`, `ExplorerTools`) and `--setting-sources
     user`. Each tool takes its chat from the bearer token, checks its input,
     and writes its card from what it does (`askChange`, `describe`,
