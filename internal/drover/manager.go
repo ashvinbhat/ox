@@ -627,8 +627,8 @@ func (m *Manager) take(p *proc, got parsed) {
 	p.busy, p.stopping, p.last = false, false, now
 	m.endPermitsLocked(p.chat)
 	m.mu.Unlock()
+	m.turnEnded(p.chat) // its line is kept before it reads as idle
 	m.settle(p.chat)
-	m.turnEnded(p.chat)
 	go m.sendAfter(p.chat)
 }
 
@@ -675,10 +675,10 @@ func (m *Manager) exited(p *proc) {
 	case !quitting:
 		// It closed between turns on its own; the next message reopens it.
 	}
-	m.settle(p.chat)
 	if busy {
 		m.turnEnded(p.chat)
 	}
+	m.settle(p.chat)
 }
 
 // settle sets the chat's state from its process: working while a turn runs,
