@@ -15,11 +15,12 @@ import (
 
 var setupCmd = &cobra.Command{
 	Use:   "setup",
-	Short: "Install ox into Claude Code: the start and ask hooks and ox's skills",
+	Short: "Install ox into Claude Code: the start, ask and prompt hooks and ox's skills",
 	Long: `Installs what every Claude Code thread picks up from ox:
-  - the ox-brief SessionStart hook, ` + "`ox hook session-start`" + `, and the ask hook,
-    ` + "`ox hook ask`" + `, then runs each once the way a thread would; if either
-    fails, settings.json goes back as it was
+  - the ox-brief SessionStart hook, ` + "`ox hook session-start`" + `, the ask hook,
+    ` + "`ox hook ask`" + `, and the prompt hook, ` + "`ox hook prompt`" + ` (a thread hears
+    what you did for it in ox), then runs each once the way a thread would;
+    if one fails, settings.json goes back as it was
   - the stop list, ~/.ox/stops.md: what a thread stops and asks you for
     (written once; your edits stay)
   - ox's skills in ~/.claude/skills: /review-pr, /review-asks, /tidy, …

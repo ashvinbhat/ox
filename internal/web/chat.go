@@ -43,6 +43,11 @@ type chatData struct {
 	Steer  bool
 	Queued string
 	Plan   planPin
+	// Copies link a thread's ox copies: Earlier is the copy a fresh one
+	// took over from, shown on the thread's page; Later the thread's page,
+	// shown on that earlier copy's own page.
+	Earlier string
+	Later   string
 	// Fresh: the chat starts fresh each morning and on New chat (Drover's
 	// own and each track's); CanFresh, it has something to start from.
 	// Track is the track whose chat this is.
@@ -145,7 +150,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "There's no such chat. Today lists the open ones: /", http.StatusNotFound)
 		return
 	}
-	if meta.Thread != "" && s.Desktop != nil {
+	if meta.Thread != "" && meta.Next == "" && s.Desktop != nil {
 		// A thread's chat shows on the thread's page, under its history.
 		http.Redirect(w, r, threadURL(meta.Thread), http.StatusSeeOther)
 		return
@@ -155,6 +160,9 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		Steer: true, Plan: pinOf("plan", meta.Plan), Fresh: drover.Rolls(meta), Track: meta.OnTrack(), TrackName: s.trackName(meta.OnTrack())}
 	for _, ev := range evs {
 		d.CanFresh = d.CanFresh || ev.Kind == drover.KindYou
+	}
+	if meta.Next != "" {
+		d.Later = threadURL(meta.Thread)
 	}
 	if d.Steer {
 		d.Queued = meta.Queued

@@ -41,6 +41,12 @@
 <span class="chip {{$.AskTone}}">{{.Kind}}</span><span class="about-text">{{.Text}}</span>{{with .Where}}<span class="where">{{.}}</span>{{end}}
 </section>
 {{- end}}
+{{- with .Later}}
+<section class="about" aria-label="An earlier copy"><span class="chip grey">Earlier copy</span><span class="about-text">You carried on in the app after this copy, so ox continues the thread in a fresh one. This copy is closed and kept.</span><a class="btn soft sm" href="{{href .}}">Open the thread</a></section>
+{{- end}}
+{{- with .Earlier}}
+<section class="about" aria-label="The earlier copy"><span class="chip grey">Fresh copy</span><span class="about-text">You carried on in the app, so ox made a fresh copy of this thread. It heard what the earlier copy did.</span><a class="btn soft sm" href="{{href .}}">The earlier copy</a></section>
+{{- end}}
 {{- with .Thread}}{{with .Pin}}
 <section class="pin" id="pin" data-id="{{.ID}}" aria-label="Waiting on you">
 <div class="pin-head"><span class="chip {{.Tone}}">{{.Chip}}</span><b class="pin-text">{{.Question}}</b></div>

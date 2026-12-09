@@ -178,6 +178,7 @@
 {{- with $v.BriefGoal}}<button type="button" class="btn soft sm" data-card-do="brief" data-goal="{{.}}">Change the brief</button>{{end}}
 {{- with $v.PlanChat}}<button type="button" class="btn soft sm" data-card-do="plan" data-chat="{{.}}">Change the plan</button>{{end}}
 {{- with $v.Snooze}}<button type="button" class="btn soft sm" data-card-do="snooze">{{.}}</button>{{end}}
+{{- if $v.Dismiss}}<button type="button" class="btn soft sm" data-card-do="dismiss">Dismiss</button>{{end}}
 </div>
 </div>
 {{- end}}
@@ -222,6 +223,7 @@
 <div class="menu" data-card="{{.V.ID}}">
 {{- if .V.Unneeded}}<button type="button" data-card-do="needed">I did need to be asked</button>{{else if not .V.Always}}<button type="button" data-card-do="unneeded">Didn't need to ask me</button>{{end}}
 <button type="button" data-card-do="snooze">Snooze for a day</button>
+{{- if .V.Dismiss}}<button type="button" data-card-do="dismiss">Dismiss</button>{{end}}
 {{- if .Dock}}<button type="button" data-card-do="ask" data-question="{{.V.Question}}">Ask Drover</button>{{end}}
 </div>
 </details>

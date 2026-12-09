@@ -1,7 +1,8 @@
 // Cards, wherever they show: Today, the Drover dock, a thread's page. A
 // button answers the card (the first answer wins; one given elsewhere
 // first says where), Edit changes a Send's exact text, Not now snoozes it,
-// and ⋯ holds "Didn't need to ask me", Snooze and Ask Drover. Undo on a
+// Dismiss puts it away until its source moves (✓ with Undo), and ⋯
+// holds "Didn't need to ask me", Snooze, Dismiss and Ask Drover. Undo on a
 // Drover ✓ line puts back what it did; Change the plan goes to the chat's
 // box. A card counting down shows the minutes left, with Stop. The
 // morning card's top goals reorder (Reorder: Move up) or swap with one
@@ -53,12 +54,20 @@
 
   // done says what happened on a card that stays on screen until the page
   // redraws: a thread's pinned card, which no redraw replaces.
-  function done(el, text) {
+  function done(el, text, undo) {
     const pin = el.closest('#pin');
     if (!pin) return;
     const note = document.createElement('p');
     note.className = 'pin-hint';
     note.textContent = text;
+    if (undo) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn soft sm';
+      b.textContent = 'Undo';
+      b.onclick = () => { b.disabled = true; undo(); };
+      note.append(' ', b);
+    }
     const f = pin.querySelector('.cfull');
     if (f) f.replaceWith(note);
   }
@@ -98,6 +107,21 @@
           });
           done(el, r.said);
           break;
+        case 'dismiss': {
+          // A ✓ line with Undo: the card opens again where it was.
+          const inPin = !!el.closest('#pin');
+          r = await post(url(id, 'dismiss'));
+          const back = async () => {
+            try {
+              changed((await post(url(id, 'undismiss'))).ver);
+              say('Back on Today.');
+              if (inPin) location.reload(); // no redraw puts a pinned card back
+            } catch (e) { say("Couldn't undo: " + e.message); }
+          };
+          say('✓ ' + r.said, back);
+          done(el, '✓ ' + r.said, back);
+          break;
+        }
         case 'unneeded':
         case 'needed':
           r = await post(url(id, 'unneeded'), { on: what === 'unneeded' });

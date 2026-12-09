@@ -10,6 +10,18 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- ox and the desktop app stay in step. Carry on in a thread in the app and
+  the cards it raised before clear on their own ("you carried on in the
+  app"); Merge cards stay. Every card but a goal's or a run's has Dismiss
+  next to Snooze, on Today, in the dock and on a thread's pinned card,
+  with Undo; no new card comes from that thread until it moves, and
+  `ox asks drop` does the same. A reply in ox after the thread moved on
+  in the app starts a fresh copy from the thread as it is now, told what
+  the old copy did; the old one is closed and kept, linked both ways. And
+  your next message in the app thread hears once what you did for it in
+  ox (answers, dismissals, what you wrote to ox's copy and its last
+  words), through a new UserPromptSubmit hook, `ox hook prompt`, that
+  `ox setup` installs.
 - A chat per track. On a track's view the dock is that track's own chat:
   its name, New chat, and "What this chat keeps" (the track note) folded
   at the top. It's Drover-class, with Drover's rules and tools, plus its

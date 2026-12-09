@@ -121,6 +121,28 @@ func (s *Server) historyLog(session string, sub bool) *drover.HistoryLog {
 	return l
 }
 
+// Moved is when a desktop thread last had a turn in the app opened by his
+// words or by another session writing to it for him (a parent passing
+// his answer on), from its transcript; zero when ox can't read it. A
+// sub-thread's report waking its parent isn't him, so it doesn't count.
+func (s *Server) Moved(id string) time.Time {
+	sess, ok := s.thread(id)
+	if !ok || sess.CLISessionID == "" {
+		return time.Time{}
+	}
+	l := s.historyLog(sess.CLISessionID, sess.Parent() != "")
+	if l == nil {
+		return time.Time{}
+	}
+	turns, _, _ := l.Read()
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].From == drover.FromYou || turns[i].From == drover.FromMessage {
+			return turns[i].Start
+		}
+	}
+	return time.Time{}
+}
+
 // busy says whether a thread is in the middle of a turn: the app says it's
 // working, or it went quiet mid-turn but its transcript moved lately.
 func busy(sess desktop.Session, modified, now time.Time) bool {
@@ -237,6 +259,9 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 		evs, _ := s.Chats.Store().Events(meta.ID)
 		d.ID, d.State, d.Draft, td.Queued = meta.ID, meta.State, meta.Draft, meta.Queued
 		d.Blocks = drover.Blocks(evs, meta.State)
+		if meta.Prev != "" {
+			d.Earlier = "/chats/" + meta.Prev
+		}
 	} else {
 		td.Pin = s.pin(id, now)
 	}
@@ -393,7 +418,7 @@ func (s *Server) threadReply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if meta, ok := s.fork(id); ok && meta.Started {
+	if meta, ok := s.fork(id); ok && meta.Started && !s.movedPast(id, meta) {
 		// The chat that continues it takes his words as any chat does:
 		// while it works, before its next step or after; while a card
 		// waits, as his answer to it.
@@ -429,6 +454,25 @@ func (s *Server) threadReply(w http.ResponseWriter, r *http.Request) {
 	s.replied(id, s.Now())
 	s.Changed()
 	writeJSON(w, map[string]any{"chat": meta.ID, "queued": held})
+}
+
+// movedPast says whether the thread moved on in the app past ox's idle
+// copy of it: his reply then goes to a fresh copy (continueThread), not
+// to the old one. A copy at work takes his words as they come.
+func (s *Server) movedPast(id string, meta drover.Meta) bool {
+	if meta.State == drover.StateWorking || meta.State == drover.StatePermit {
+		return false
+	}
+	sess, ok := s.thread(id)
+	if !ok {
+		return false
+	}
+	l := s.historyLog(sess.CLISessionID, sess.Parent() != "")
+	if l == nil {
+		return false
+	}
+	turns, _, _ := l.Read()
+	return drover.MovedOn(meta, sess.CLISessionID, turns)
 }
 
 // replied withdraws the cards a thread raised once he replies to it in ox:

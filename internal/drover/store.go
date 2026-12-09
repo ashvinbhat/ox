@@ -73,6 +73,17 @@ type Meta struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	Queued string `json:"queued,omitempty"`
+	// ForkUUID and ForkAt are where the fork copied the thread: the
+	// desktop transcript's last entry when --fork-session ran. A thread
+	// with turns after it has moved on in the app, and his next reply
+	// makes a fresh copy (Prev, the copy before; Next, the one after,
+	// set once this one is closed; Earlier, what the copy before did,
+	// sent with the fresh copy's first message).
+	ForkUUID string    `json:"forkUuid,omitempty"`
+	ForkAt   time.Time `json:"forkAt,omitzero"`
+	Prev     string    `json:"prev,omitempty"`
+	Next     string    `json:"next,omitempty"`
+	Earlier  string    `json:"earlier,omitempty"`
 	// Main marks the one Drover chat docked beside Today: every track's,
 	// and where cards Drover raises and the answers to them go.
 	Main bool `json:"main,omitempty"`
@@ -217,14 +228,15 @@ func (s *Store) Create(title string, ask *Ask, draft string, now time.Time) (Met
 	return m, s.writeMeta(m)
 }
 
-// ForThread is the chat that continues a desktop thread, if there is one.
+// ForThread is the chat that continues a desktop thread now, if there is
+// one: the newest copy, not one a fresh copy took over from.
 func (s *Store) ForThread(thread string) (Meta, bool) {
 	if thread == "" {
 		return Meta{}, false
 	}
 	chats, _ := s.List()
 	for _, c := range chats {
-		if c.Thread == thread {
+		if c.Thread == thread && c.Next == "" {
 			return c, true
 		}
 	}

@@ -69,7 +69,11 @@ type Config struct {
 	Fly     Flyer     // his chat with a run; nil means You fly isn't offered
 	// Threads are the desktop threads waiting on him now, from ox serve's
 	// last read of the app; nil means none.
-	Threads  func() []ThreadWait
+	Threads func() []ThreadWait
+	// Moved is when a desktop thread last had a turn in the app that he,
+	// or another session for him, opened; zero when ox can't read it. Nil
+	// means cards never clear that way.
+	Moved    func(thread string) time.Time
 	Quiet    time.Duration
 	Every    time.Duration
 	OnChange func() // goals or runs moved

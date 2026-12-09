@@ -14,8 +14,35 @@ import (
 )
 
 // Every wait has a card: a desktop thread waiting on him with no card open
-// gets one from the engine, and loses it once the thread moves on. The
-// slow checks follow PRs to their merge and yoke tasks to done.
+// gets one from the engine, and loses it once the thread moves on. A card
+// a thread raised clears once he carries on in the app. The slow checks
+// follow PRs to their merge and yoke tasks to done.
+
+// CarriedOn says which open cards to withdraw because their desktop thread
+// had a new turn in the app after the card was raised: he carried on
+// there, so what he said is the answer the card waited on. A Merge card
+// stays: a turn never merges.
+func CarriedOn(all []cards.Card, moved func(thread string) time.Time) []string {
+	if moved == nil {
+		return nil
+	}
+	at := map[string]time.Time{}
+	var out []string
+	for _, c := range all {
+		if c.State != cards.Open || c.Thread == "" || !c.Raised() || c.Kind == cards.Merge {
+			continue
+		}
+		t, ok := at[c.Thread]
+		if !ok {
+			t = moved(c.Thread)
+			at[c.Thread] = t
+		}
+		if t.After(c.Created) {
+			out = append(out, c.ID)
+		}
+	}
+	return out
+}
 
 // ThreadCards says which cards the engine raises for threads waiting on
 // him with none, each asking the thread's own question, and which of its
@@ -68,10 +95,22 @@ func hasCard(w ThreadWait, all []cards.Card) bool {
 	return false
 }
 
-// threadCards raises and withdraws the engine's thread cards.
+// threadCards withdraws the cards of threads he carried on in, then
+// raises and withdraws the engine's own thread cards.
 func (e *Engine) threadCards(all []cards.Card, now time.Time) bool {
+	gone := 0
+	for _, id := range CarriedOn(all, e.cfg.Moved) {
+		if _, err := cards.Withdraw(e.cfg.Home, id, cards.CarriedOn, now); err == nil {
+			gone++
+		}
+	}
 	if e.cfg.Threads == nil {
-		return false
+		return gone > 0
+	}
+	if gone > 0 {
+		if fresh, err := cards.Load(e.cfg.Home); err == nil {
+			all = fresh
+		}
 	}
 	raise, withdraw := ThreadCards(e.cfg.Threads(), all)
 	for _, id := range withdraw {
@@ -82,7 +121,7 @@ func (e *Engine) threadCards(all []cards.Card, now time.Time) bool {
 			log.Printf("ox engine: a card for thread %s: %v", c.Thread, err)
 		}
 	}
-	return len(raise)+len(withdraw) > 0
+	return gone+len(raise)+len(withdraw) > 0
 }
 
 // slowChecks follows each run's PR (merged: the run is done; closed: it

@@ -151,11 +151,12 @@ type CardView struct {
 	Text      string   `json:"text,omitempty"`
 	Hash      string   `json:"hash,omitempty"`
 	Options   []string `json:"options,omitempty"`
-	Free      bool     `json:"free,omitempty"`   // answered in his words
-	Snooze    string   `json:"snooze,omitempty"` // "Not now", "Not yet", or "" for none
-	Edit      bool     `json:"edit,omitempty"`   // a Send's text can be changed
-	Link      string   `json:"link,omitempty"`   // its PR on GitHub
-	Open      string   `json:"open,omitempty"`   // its thread's or chat's page here
+	Free      bool     `json:"free,omitempty"`    // answered in his words
+	Snooze    string   `json:"snooze,omitempty"`  // "Not now", "Not yet", or "" for none
+	Dismiss   bool     `json:"dismiss,omitempty"` // Dismiss puts it away until its source moves
+	Edit      bool     `json:"edit,omitempty"`    // a Send's text can be changed
+	Link      string   `json:"link,omitempty"`    // its PR on GitHub
+	Open      string   `json:"open,omitempty"`    // its thread's or chat's page here
 	Behind    int      `json:"behind,omitempty"`
 	TakenBack string   `json:"takenBack,omitempty"`
 	Unneeded  bool     `json:"unneeded,omitempty"`
@@ -353,7 +354,7 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 		Options: c.Options, Free: c.Free(), Link: web(c.Link), Open: orDefault(threadURL(c.Thread), engineURL(c.Source)), Behind: cards.WaitingBehind(all, c),
 		TakenBack: c.TakenBack, Unneeded: !c.Unneeded.IsZero(), Waited: waited(now.Sub(c.Created)), Since: c.Created, Thread: c.Thread,
 		Label: c.Label, Detail: c.Detail, Steps: c.Steps, Items: c.Items, Folded: c.Folded, FoldLine: c.FoldLine,
-		Always: cards.AlwaysAsks(c), Reminded: !c.Reminded.IsZero(), goal: c.Goal}
+		Always: cards.AlwaysAsks(c), Reminded: !c.Reminded.IsZero(), Dismiss: c.Dismissable(), goal: c.Goal}
 	if !c.GoesAt.IsZero() && c.State == cards.Open && len(c.Options) > 0 {
 		v.GoesIn, v.Goes = max(c.GoesAt.Sub(now).Milliseconds(), 1), c.Options[0]
 	}
@@ -477,7 +478,7 @@ func chatView(c drover.Summary, track string, names map[string]string, now time.
 func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finished []Run) {
 	chats := map[string]drover.Summary{}
 	for _, c := range in.Chats {
-		if c.Thread != "" {
+		if _, newer := chats[c.Thread]; c.Thread != "" && c.Next == "" && !newer {
 			chats[c.Thread] = c
 		}
 	}
@@ -668,10 +669,11 @@ const chatPrefix = "chat:"
 // chatPath is a Drover chat's page on this server.
 var chatPath = regexp.MustCompile(`^/chats/[a-z0-9-]{1,64}(/past/[0-9]{8}-[0-9]{6})?$`)
 
-// openChat opens a chat's page, or the thread's page for a chat that
-// continues one.
+// openChat opens a chat's page, or the thread's page for the chat that
+// continues one now. An earlier copy a fresh one took over from opens on
+// its own page.
 func openChat(m drover.Meta) Action {
-	if u := threadURL(m.Thread); u != "" {
+	if u := threadURL(m.Thread); u != "" && m.Next == "" {
 		return Action{Label: labelOpen, URL: u}
 	}
 	return Action{Label: labelOpen, URL: "/chats/" + m.ID}

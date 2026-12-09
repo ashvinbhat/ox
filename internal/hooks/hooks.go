@@ -29,6 +29,14 @@ const Command = `/bin/sh -c 'exec "$(command -v ox || echo "$HOME/go/bin/ox")" h
 // sends the question back unless it's a stop in ~/.ox/stops.md.
 const AskCommand = `/bin/sh -c 'exec "$(command -v ox || echo "$HOME/go/bin/ox")" hook ask'`
 
+// PromptCommand runs when Ashvin sends a message in a thread: it tells the
+// thread what he did for it in ox since it last heard.
+const PromptCommand = `/bin/sh -c 'exec "$(command -v ox || echo "$HOME/go/bin/ox")" hook prompt'`
+
+// promptTimeout is short: the prompt hook reads a few small files, and his
+// message waits on it.
+const promptTimeout = 5
+
 // AskMatcher names the calls that ask Ashvin: the question dialog and the
 // next-step box.
 const AskMatcher = "AskUserQuestion|mcp__ccd_turn__wrap_up"
@@ -183,8 +191,9 @@ func (m *Manager) Setup(settingsPath string) error {
 	return m.Init()
 }
 
-// Install writes ox's SessionStart entry into settings.json, replacing any
-// earlier ox entry and keeping every other hook and setting.
+// Install writes ox's SessionStart, PreToolUse and UserPromptSubmit
+// entries into settings.json, replacing any earlier ox entry and keeping
+// every other hook and setting.
 func (m *Manager) Install(settingsPath string) error {
 	settings := map[string]any{}
 	if data, err := os.ReadFile(settingsPath); err == nil {
@@ -208,6 +217,8 @@ func (m *Manager) Install(settingsPath string) error {
 	events["SessionStart"] = append(kept, map[string]any{"matcher": "", "hooks": ours})
 	events["PreToolUse"] = append(m.withoutOurs(events["PreToolUse"]), map[string]any{"matcher": AskMatcher,
 		"hooks": []any{map[string]any{"type": "command", "command": AskCommand, "timeout": askTimeout}}})
+	events["UserPromptSubmit"] = append(m.withoutOurs(events["UserPromptSubmit"]), map[string]any{
+		"hooks": []any{map[string]any{"type": "command", "command": PromptCommand, "timeout": promptTimeout}}})
 	settings["hooks"] = events
 	// ox set WatchEnv to "1" for the board. Any other value is Ashvin's.
 	if env, ok := settings["env"].(map[string]any); ok && env[WatchEnv] == "1" {
@@ -283,7 +294,7 @@ func (m *Manager) InstallToClaudeCode() error {
 // owns reports a hook command ox registered: the built-in, a script in the
 // hooks dir, or a pre-1.0 script under another OX_HOME.
 func (m *Manager) owns(command string) bool {
-	return command == Command || command == AskCommand ||
+	return command == Command || command == AskCommand || command == PromptCommand ||
 		strings.HasPrefix(command, m.hooksDir+string(filepath.Separator)) ||
 		strings.Contains(command, "/.ox/hooks/")
 }
@@ -323,7 +334,35 @@ func Check() error {
 	if got.Out.Event != "SessionStart" || !strings.Contains(got.Out.Context, "ox now") {
 		return fmt.Errorf("it printed no brief: %s", firstLine(string(out)))
 	}
-	return checkAsk(home)
+	if err := checkAsk(home); err != nil {
+		return err
+	}
+	return checkPrompt(home)
+}
+
+// checkPrompt runs the prompt hook for a session no thread has and wants
+// it quiet: nothing on stdout, exit 0.
+func checkPrompt(home string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*promptTimeout*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", PromptCommand)
+	cmd.Env = []string{"PATH=" + checkPath, "HOME=" + home, CheckEnv + "=1"}
+	if v := os.Getenv("OX_HOME"); v != "" {
+		cmd.Env = append(cmd.Env, "OX_HOME="+v)
+	}
+	cmd.Stdin = strings.NewReader(`{"session_id":"ox-setup-check","hook_event_name":"UserPromptSubmit","prompt":"hello"}`)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("the prompt hook ran past %ds", 2*promptTimeout)
+	case err != nil:
+		return fmt.Errorf("the prompt hook failed (%v): %s", err, firstLine(stderr.String()))
+	case len(bytes.TrimSpace(out)) > 0:
+		return fmt.Errorf("the prompt hook spoke for a session no thread has: %s", firstLine(string(out)))
+	}
+	return nil
 }
 
 // checkAsk runs the ask hook on a question that isn't a stop and wants it

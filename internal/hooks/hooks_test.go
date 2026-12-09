@@ -42,6 +42,7 @@ const theirs = `{
   "model": "opus",
   "hooks": {
     "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard.sh"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "their-prompt.sh"}]}],
     "SessionStart": [
       {"matcher": "", "hooks": [
         {"type": "command", "command": "/Users/me/bin/their-own.sh"},
@@ -122,6 +123,13 @@ func TestInstallReplacesOnlyOxsEntry(t *testing.T) {
 	}
 	if len(pre) == 2 && (pre[1].Matcher != AskMatcher || len(pre[1].Hooks) != 1 || pre[1].Hooks[0].Command != AskCommand) {
 		t.Errorf("ox's ask hook = %+v, want %s on %s", pre[1], AskCommand, AskMatcher)
+	}
+	prompt := got.Hooks["UserPromptSubmit"]
+	if len(prompt) != 2 || len(prompt[0].Hooks) != 1 || prompt[0].Hooks[0].Command != "their-prompt.sh" {
+		t.Errorf("their prompt hook lost: %+v", prompt)
+	}
+	if len(prompt) == 2 && (len(prompt[1].Hooks) != 1 || prompt[1].Hooks[0].Command != PromptCommand || prompt[1].Hooks[0].Timeout != promptTimeout) {
+		t.Errorf("ox's prompt hook = %+v, want %s", prompt[1], PromptCommand)
 	}
 	start := got.Hooks["SessionStart"]
 	if len(start) != 2 {

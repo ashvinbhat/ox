@@ -41,7 +41,7 @@ func newChatServer(t *testing.T, in Inputs, setup ...func(*Server)) *chatServer 
 	url := "http://" + ln.Addr().String()
 	s, _ := newServer(in)
 	s.Now = time.Now
-	s.Chats = drover.NewManager(drover.Config{
+	cfg := drover.Config{
 		Store:     drover.NewStore(t.TempDir()),
 		Bin:       bin,
 		Dir:       t.TempDir(),
@@ -56,9 +56,16 @@ func newChatServer(t *testing.T, in Inputs, setup ...func(*Server)) *chatServer 
 			}
 			return out
 		},
-	})
+	}
+	s.Chats = drover.NewManager(cfg)
 	for _, f := range setup {
 		f(s)
+	}
+	if s.Desktop != nil {
+		// As ox serve does: a fork's point is read where the threads'
+		// transcripts are.
+		cfg.Projects = s.Desktop.Projects
+		s.Chats = drover.NewManager(cfg)
 	}
 	srv := httptest.NewUnstartedServer(s.Handler())
 	srv.Listener.Close()
