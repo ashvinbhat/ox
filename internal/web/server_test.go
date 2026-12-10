@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -38,6 +39,7 @@ func newServer(in Inputs) (*Server, *fake) {
 	f := &fake{in: in}
 	s := New(f.load)
 	s.Now = func() time.Time { return now }
+	s.Home = os.TempDir()
 	return s, f
 }
 

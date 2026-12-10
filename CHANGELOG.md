@@ -10,6 +10,15 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- Open any step. On a chat, a desktop thread or a run, each tool call is a
+  fold: open it for the exact input, the output, the diff of an edit and
+  why it was allowed (your click on its card, ox's read check, the
+  permission mode or allow rule), then a Raw fold with the JSON lines and
+  Copy. A step loads when you open it, from Claude's transcript where there
+  is one (whole output, up to 256 KB) and ox's log or the run's stream
+  where there isn't. A run's page lists what it did, a step a line. A step
+  that touches a file the secret rules deny shows only "Hidden"; anything
+  shaped like a token is masked on every fold and line.
 - ox and the desktop app stay in step. Carry on in a thread in the app and
   the cards it raised before clear on their own ("you carried on in the
   app"); Merge cards stay. Every card but a goal's or a run's has Dismiss
