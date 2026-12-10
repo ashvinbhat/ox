@@ -49,6 +49,7 @@ type threadData struct {
 	Pin     *CardView // the card waiting on him
 	Busy    bool      // the thread is in the middle of a turn
 	Queued  string    // his reply, held until the turn ends
+	thread  string    // the thread's id, where its steps open
 }
 
 // histBlock is one turn of a thread's history as the page draws it.
@@ -60,7 +61,7 @@ type histBlock struct {
 	Images  int
 	Reports []reportView
 	Fold    string
-	Steps   []drover.Step
+	Steps   []histStep
 	Final   string
 	Working bool
 	Stopped bool
@@ -173,7 +174,7 @@ func (s *Server) threadRead(sess desktop.Session, all bool, now time.Time) (thre
 		modified = l.Modified()
 	}
 	d.Busy = busy(sess, modified, now)
-	d.All = all
+	d.All, d.thread = all, sess.ID
 	return d, turns, modified
 }
 
@@ -186,7 +187,7 @@ func (s *Server) blocks(d *threadData, turns []drover.HistoryTurn) {
 	}
 	d.History = nil
 	for i, t := range turns {
-		b := histBlock{ID: "h-" + t.ID, From: t.From, Who: t.Who, Text: t.Text, Images: t.Images, Fold: t.Fold(), Steps: t.Steps, Final: t.Final, Stopped: t.Stopped}
+		b := histBlock{ID: "h-" + t.ID, From: t.From, Who: t.Who, Text: t.Text, Images: t.Images, Fold: t.Fold(), Steps: threadSteps(d.thread, t.Steps), Final: t.Final, Stopped: t.Stopped}
 		if t.ID == "" {
 			b.ID = fmt.Sprintf("h-%d", d.Earlier+i)
 		}
@@ -259,6 +260,7 @@ func (s *Server) threadPage(w http.ResponseWriter, r *http.Request) {
 		evs, _ := s.Chats.Store().Events(meta.ID)
 		d.ID, d.State, d.Draft, td.Queued = meta.ID, meta.State, meta.Draft, meta.Queued
 		d.Blocks = drover.Blocks(evs, meta.State)
+		stepLinks(d.Blocks, "/chats/"+meta.ID)
 		if meta.Prev != "" {
 			d.Earlier = "/chats/" + meta.Prev
 		}
@@ -343,7 +345,9 @@ func (s *Server) threadEvents(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
-			for _, b := range drover.View(evs, meta.State, s.Chats.Draft(meta.ID)) {
+			blocks := drover.View(evs, meta.State, s.Chats.Draft(meta.ID))
+			stepLinks(blocks, "/chats/"+meta.ID)
+			for _, b := range blocks {
 				if err := block(b.ID, "block", b); err != nil {
 					return err
 				}

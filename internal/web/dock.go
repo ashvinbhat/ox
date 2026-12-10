@@ -74,6 +74,7 @@ func (s *Server) dock(sh shot, now time.Time, track string) *dockData {
 			blocks = blocks[len(blocks)-dockTurns:]
 		}
 		s.fillRaised(blocks)
+		stepLinks(blocks, "/chats/"+meta.ID)
 		d.Blocks = blocks
 	}
 	// A card raised in the dock's own chat shows there, not twice.
