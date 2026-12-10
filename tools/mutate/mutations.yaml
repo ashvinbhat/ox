@@ -1840,6 +1840,116 @@
   from: "if KindOf(k+\": x\", list) != \"\" {"
   to: "if KindOf(k+\": x\", list) == \"x\" {"
 
+- why: a step that touches a secret file shows only that it's hidden
+  file: internal/drover/stepguard.go
+  from: "if why := g.touches(d.tool, d.input); why != \"\" {"
+  to: "if why := g.touches(d.tool, d.input); false && why != \"\" {"
+
+- why: a step's secret check follows the command as ox's shell checks do (grep -r over a folder with a .env)
+  file: internal/drover/stepguard.go
+  from: "if v := classifyBash(cmd, g.pol); v.Kind == kindRefuse || strings.Contains(v.Why, \"secret deny list\") {"
+  to: "if v := classifyBash(cmd, g.pol); false && (v.Kind == kindRefuse || strings.Contains(v.Why, \"secret deny list\")) {"
+
+- why: any word of a command naming a secret file hides the step, whatever the program
+  file: internal/drover/stepguard.go
+  from: "if p := g.secretPath(strings.TrimLeft(w, \"@\")); p != \"\" {"
+  to: "if p := g.secretPath(strings.TrimLeft(w, \"@\")); false && p != \"\" {"
+
+- why: ~ in a step's path is his home
+  file: internal/drover/stepguard.go
+  from: "case s == \"~\" || strings.HasPrefix(s, \"~/\"):"
+  to: "case false:"
+
+- why: $HOME in a step's command is his home
+  file: internal/drover/stepguard.go
+  from: "case strings.HasPrefix(s, \"$HOME\"):"
+  to: "case false:"
+
+- why: text shaped like a secret is masked in an opened step
+  file: internal/drover/stepguard.go
+  from: "s = re.ReplaceAllString(s, secretMask)"
+  to: "_ = re"
+
+- why: a secret right after an escaped newline in a raw line is masked
+  file: internal/drover/stepguard.go
+  from: "d.Raw[i] = maskedJSON(d.Raw[i])"
+  to: "d.Raw[i] = masked(d.Raw[i])"
+
+- why: a call's folded line masks a secret's shape
+  file: internal/drover/view.go
+  from: "return clipRunes(masked(strings.Join(strings.Fields(s), \" \")), 200)"
+  to: "return clipRunes(strings.Join(strings.Fields(s), \" \"), 200)"
+
+- why: an edit's diff is Claude Code's own patch when it has one
+  file: internal/drover/step.go
+  from: "if diff := patchOf(structured); len(diff) > 0 {"
+  to: "if diff := patchOf(structured); false && len(diff) > 0 {"
+
+- why: a step's output is cut at stepMax and says by how much
+  file: internal/drover/step.go
+  from: "if len(out) > stepMax {"
+  to: "if false {"
+
+- why: a step is the call with its own id, not one whose id starts the same
+  file: internal/drover/step.go
+  from: "use = use || b.ID == id"
+  to: "use = use || strings.HasPrefix(b.ID, id)"
+
+- why: a chat's step shows the whole output from Claude's transcript, not ox's clipped copy
+  file: internal/drover/stepchat.go
+  from: "if t.Done {"
+  to: "if false {"
+
+- why: a chat's step says what ox decided about the call
+  file: internal/drover/stepchat.go
+  from: "if why := oxVerdict(looked, answer, d); why != \"\" {"
+  to: "if why := oxVerdict(looked, answer, d); false && why != \"\" {"
+
+- why: ox's own bookkeeping tools don't open as steps
+  file: internal/drover/stepchat.go
+  from: "if !found || skipTool(tool) && tool != \"mcp__ox__\"+toolLook {"
+  to: "if !found || skipTool(\"x\") && tool != \"mcp__ox__\"+toolLook {"
+
+- why: a chat's step is kept free of secrets
+  file: internal/drover/stepchat.go
+  from: "m.guard(meta).Keep(&d)"
+  to: "_ = m.guard(meta)"
+
+- why: a run's Claude call opens from the session's transcript first
+  file: internal/web/steps.go
+  from: "if d, ok := drover.TranscriptStep(path, id, g); ok {"
+  to: "if d, ok := drover.TranscriptStep(path, id, g); false && ok {"
+
+- why: a run's call the transcript lacks opens from the run's stream
+  file: internal/web/steps.go
+  from: "_, result, _ = drover.FindCallIn(filepath.Join(e.Dir, \"stream.jsonl\"), id)"
+  to: "_ = filepath.Join(e.Dir)"
+
+- why: a run's step from its own lines is kept free of secrets
+  file: internal/web/steps.go
+  from: "d.RawFrom = drover.FromRunStream\n\t\t\tg.Keep(&d)"
+  to: "d.RawFrom = drover.FromRunStream"
+
+- why: a thread's steps open (TestNoDeadEnds opens every step on every page)
+  file: internal/web/steps.go
+  from: "mux.HandleFunc(\"GET /thread/{id}/steps/{call}\", s.threadStep)"
+  to: "_ = s.threadStep"
+
+- why: a chat's calls carry where they open
+  file: internal/web/steps.go
+  from: "c.Step = base + \"/steps/\" + c.Key()"
+  to: "c.Step = \"\""
+
+- why: only a user line carries a call's result; a transcript blob never does
+  file: internal/drover/step.go
+  from: "case l.Type == \"user\" && b.Type == \"tool_result\":"
+  to: "case b.Type == \"tool_result\":"
+
+- why: a step's raw line holding other calls is cut to its own block
+  file: internal/drover/step.go
+  from: "if len(keep) == len(blocks) {"
+  to: "if true {"
+
 - why: a PR step is found where a line orders one or says one is up
   file: internal/goals/goals.go
   from: "func AsksForPR(s string) bool { return prAsk.MatchString(s) }"

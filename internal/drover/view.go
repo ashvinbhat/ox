@@ -122,6 +122,9 @@ type Call struct {
 	card    bool   // a card was raised for it
 	standIn bool   // made from a card that matched no call
 	looked  bool   // ox proved it only reads, so it ran with no card
+	// Step is where the call opens: its input, output, diff and raw
+	// lines. The page fills it in; "" leaves the call a plain line.
+	Step string
 }
 
 // Card is a permission card.
@@ -462,7 +465,7 @@ func detail(raw json.RawMessage) string {
 	_ = json.Unmarshal(raw, &in)
 	for _, k := range detailKeys {
 		if s, ok := in[k].(string); ok && strings.TrimSpace(s) != "" {
-			return clipRunes(strings.Join(strings.Fields(s), " "), 200)
+			return clipRunes(masked(strings.Join(strings.Fields(s), " ")), 200)
 		}
 	}
 	return ""
@@ -760,3 +763,7 @@ func SortRecent(s []Summary) {
 
 // Key names the call, for the page to keep its fold open across updates.
 func (c *Call) Key() string { return c.id }
+
+// Opens says the call can open as a step: a call Claude made, not a
+// card that stands in for one.
+func (c *Call) Opens() bool { return !c.standIn && c.id != "" }

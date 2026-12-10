@@ -17,6 +17,7 @@
 <script src="/static/rail.js" defer></script>
 <script src="/static/cards.js" defer></script>
 <script src="/static/pages.js" defer></script>
+<script src="/static/steps.js" defer></script>
 {{- if eq .Page "today"}}
 <script src="/static/app.js" defer></script>
 {{- if .Dock}}
@@ -361,8 +362,18 @@
 {{- with $r.DoneWhen}}<dt>Done when</dt><dd><ul class="plain">{{range .}}<li>{{.}}</li>{{end}}</ul></dd>{{end}}
 {{- with $r.Summary}}<dt>Report</dt><dd>{{.}}</dd>{{end}}
 </dl>
-<p class="sub">Its events and report are in ~/.ox/runs/{{$r.ID}}: <code>ox crew show {{$r.ID}}</code>.</p>
+{{template "rsteps" (rstepsIn "run-steps" $r.StepsLine $r.Steps)}}
 </section>
+{{- end}}
+
+{{define "rsteps" -}}
+<details class="fold" id="{{.ID}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>{{.Line}}</span></summary><div class="fold-body">
+{{- with .Rows}}<ol class="rsteps">
+{{- range .}}
+<li class="rstep">{{if .URL}}<details class="opens" id="{{$.ID}}-{{.N}}" data-step="{{.URL}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="sub rs-when">{{.When}}</span><b>{{.What}}</b><span class="rs-text">{{.Text}}</span></summary><div class="step-body"></div></details>{{else}}<span class="rs-line"><span class="sub rs-when">{{.When}}</span><b>{{.What}}</b><span class="rs-text">{{.Text}}</span></span>{{end}}</li>
+{{- end}}
+</ol>{{else}}<span class="sub">Nothing yet.</span>{{end}}
+</div></details>
 {{- end}}
 
 {{define "toast" -}}
@@ -507,6 +518,7 @@
 <div class="actions"><a class="btn soft sm" href="{{href $d.GoalURL}}">Back to its goal</a></div>
 {{- end}}
 <details class="fold" id="run-log"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>{{$d.LogLine}}</span></summary><div class="fold-body">{{range $d.Log}}<span>{{.}}</span>{{else}}<span class="sub">Nothing yet.</span>{{end}}</div></details>
+{{template "rsteps" (rstepsIn "run-did" $d.DidLine $d.Did)}}
 <details class="fold" id="run-touched"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>{{$d.Touched.Line}}</span></summary><div class="fold-body">
 {{- with $d.Touched.Outside}}<b class="outside">Outside its worktree</b>{{range .}}<span class="mono">{{.}}</span>{{end}}{{end}}
 {{- with $d.Touched.Files}}<b>Files</b>{{range .}}<span class="mono">{{.}}</span>{{end}}{{end}}

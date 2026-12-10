@@ -30,7 +30,7 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{"href": href, "md": markdown, "sideLine": sideLine, "short": short, "cardIn": cardIn,
-	"offIn": offIn, "sideGoalsIn": sideGoalsIn, "zoneWords": func(h levels.Hours) string { return h.ZoneWords() }}).ParseFS(templateFS, "templates/*.html"))
+	"offIn": offIn, "rstepsIn": rstepsIn, "sideGoalsIn": sideGoalsIn, "zoneWords": func(h levels.Hours) string { return h.ZoneWords() }}).ParseFS(templateFS, "templates/*.html"))
 
 // href lets a link through to the page only when home makes links like it:
 // https pages, chats' and threads' pages on this server; anything else
@@ -73,6 +73,9 @@ type Server struct {
 	OpenFile    func(path string) error // opens a file in his editor; nil means open -t
 	OpenApp     func(name string) error // opens a Mac app for a Do card; nil means open -a
 	Desktop     *ThreadSource
+	// Home is his home folder, for ~ in an opened step's paths; empty
+	// means the real one.
+	Home string
 	// Engine, when set, runs goals: the buttons on goals' and runs' pages,
 	// the off switch, and his answers to the engine's cards.
 	Engine *engine.Engine
@@ -114,6 +117,7 @@ func (s *Server) routes() *http.ServeMux {
 	s.levelRoutes(mux)
 	s.goalRoutes(mux)
 	s.cardRoutes(mux)
+	s.stepRoutes(mux)
 	if s.Chats != nil {
 		s.chatRoutes(mux)
 		s.droverRoutes(mux)

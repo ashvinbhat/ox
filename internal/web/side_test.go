@@ -190,7 +190,7 @@ func TestTheSideListsOtherPages(t *testing.T) {
 		"/archive?track=oncall":     {"Nothing here yet."},
 		"/levels":                   {"<h1>How much ox asks you</h1>", `data-post="/levels/tracks/onboarding" data-level="ahead">Goes ahead unless you stop it</button>`, `<span class="chip grey big">8:30</span><span class="sub">to</span><span class="chip grey big">22:30</span>`, "Always asks, at every level:", "CARDS YOU DIDN'T NEED · 0 THIS WEEK"},
 		"/connections":              {"<b>GitHub</b>", `<span class="chip mint">working</span>`, `<span class="fix">Check yoke&#39;s Notion token.</span>`, `<span class="chip rose">broken</span>`},
-		"/runs/r1":                  {"<h1>Persona rename 500</h1>", `<span class="chip sky">claude run</span><span class="chip grey">On-call</span>`, "<code>ox crew show r1</code>"},
+		"/runs/r1":                  {"<h1>Persona rename 500</h1>", `<span class="chip sky">claude run</span><span class="chip grey">On-call</span>`, `<details class="fold" id="run-steps">`, "What it did · nothing yet"},
 		"/runs/r2":                  {"<dt>Report</dt><dd>Swept 14.</dd>"},
 	} {
 		rec := get(t, h, path)
@@ -216,6 +216,7 @@ var (
 	// formsHandled is each form's class and the script that sends it.
 	formsHandled = map[string]string{"say": "chat.js", "cfree": "cards.js", "dock-say": "dock.js", "pform": "pages.js", "newtrack-form": "rail.js", "start": "dock.js"}
 	hrefOf       = regexp.MustCompile(`\shref="([^"]*)"`)
+	stepOf       = regexp.MustCompile(`\sdata-step="([^"]*)"`)
 	attrOf       = func(tag, name string) (string, bool) {
 		m := regexp.MustCompile(`\s` + name + `(?:="([^"]*)")?[\s>]`).FindStringSubmatch(tag)
 		if m == nil {
@@ -257,6 +258,7 @@ func TestNoDeadEnds(t *testing.T) {
 	in.Threads = append(in.Threads, d.inputs().Threads...)
 	in.Connections = []Connection{{Name: "GitHub", State: "broken", Fix: "Check `gh auth status`."}}
 	c := d.serverWith(in, func(s *Server) { s.Engine = seedGoals(t, s.OxHome) })
+	seedRun(t, c.s.OxHome, d.src.Projects, c.s.Home)
 	id := c.startWork("permit please")
 	c.waitState(id, drover.StatePermit)
 	c.s.Tick()
@@ -410,7 +412,7 @@ func deadEnds(t *testing.T, s *Server, path, page string) {
 			continue
 		}
 		found := false
-		for _, name := range []string{"data-answer", "data-jump", "data-rail", "data-newtrack", "data-undo", "data-after"} {
+		for _, name := range []string{"data-answer", "data-jump", "data-rail", "data-newtrack", "data-undo", "data-after", "data-copy"} {
 			if _, ok := attr(name); ok {
 				found = true
 			}
@@ -439,6 +441,20 @@ func deadEnds(t *testing.T, s *Server, path, page string) {
 				dead("a form posts to %q, which ox doesn't serve: %s", post, f)
 			}
 		}
+	}
+	// Every step opens: steps.js is on the page, and its URL answers with
+	// the step, whose own buttons and links lead somewhere too.
+	for _, m := range stepOf.FindAllStringSubmatch(page, -1) {
+		url := strings.ReplaceAll(m[1], "&amp;", "&")
+		if !strings.Contains(page, `src="/static/steps.js"`) {
+			dead("a step no script on the page opens: %s", url)
+		}
+		rec := get(t, s.Handler(), url)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `<div class="step-open"`) {
+			dead("a step opens to %d: %s", rec.Code, url)
+			continue
+		}
+		deadEnds(t, s, url, rec.Body.String())
 	}
 	for i := strings.Index(page, `<div class="cfull"`); i >= 0; {
 		card := element(page, i, "div")

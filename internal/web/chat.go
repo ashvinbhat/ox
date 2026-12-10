@@ -168,6 +168,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 		d.Queued = meta.Queued
 	}
 	s.fillRaised(d.Blocks)
+	stepLinks(d.Blocks, "/chats/"+meta.ID)
 	if meta.Ask != nil {
 		d.AskTone = tones[meta.Ask.Kind]
 		if d.AskTone == "" {
@@ -243,6 +244,7 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		blocks := drover.View(evs, meta.State, s.Chats.Draft(id))
 		s.fillRaised(blocks)
+		stepLinks(blocks, "/chats/"+id)
 		for _, b := range blocks {
 			var buf bytes.Buffer
 			if err := pages.ExecuteTemplate(&buf, "block", b); err != nil {
@@ -474,6 +476,7 @@ func (s *Server) pastPage(w http.ResponseWriter, r *http.Request) {
 	evs, _ := s.Chats.Store().PastEvents(id, stamp)
 	blocks := drover.Blocks(evs, drover.StateYours)
 	s.fillRaised(blocks)
+	stepLinks(blocks, "/chats/"+id+"/past/"+stamp)
 	// A past session only reads: its ✓ lines lose Undo and the cards it
 	// raised show as lines. What still waits is on Today and in the chat.
 	for i := range blocks {

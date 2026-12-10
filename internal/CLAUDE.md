@@ -205,7 +205,8 @@ It sits here so threads that aren't about ox don't load it.
   `static/cards.js` answers and acts on a card anywhere (Change the brief on
   a goal's Start card), `pages.js` the goal, run and off-switch buttons and
   their pages' redraws, `app.js` Today's rows and redraws, `dock.js`
-  the dock, `rail.js` the side list, `jump.js` ⌘K). The loopback and Host
+  the dock, `rail.js` the side list, `jump.js` ⌘K, `steps.js` a step's
+  fold, fetched when opened). The loopback and Host
   guards, `mutating` in `guard.go` (every POST: per-start token from the
   page's `<meta name="ox-token">` in `X-Ox-Token`, same-origin loopback
   Origin, JSON). `cards.go`: `POST /cards/{id}/answer|edit|snooze|unsnooze|
@@ -219,7 +220,14 @@ It sits here so threads that aren't about ox don't load it.
   it from `DeliverPending` on a later tick, for a day; an engine card's
   answer goes to `Engine.Answered`. `pages.go`: archive (finished threads
   and every chat's past sessions, `buildArchive`), levels, connections,
-  `/runs/<id>`. `goals.go`: a goal's page `/goals/<id>` and a
+  `/runs/<id>`, which lists what the run did. `steps.go`: a step opens
+  from its fold (`data-step`) at `GET /runs/{id}/steps/{n}`,
+  `/chats/{id}/steps/{call}`, `/chats/{id}/past/{stamp}/steps/{call}` and
+  `/thread/{id}/steps/{call}`, as the "step" fragment: input, output, diff,
+  why it ran, Raw. A run's step reads Claude's transcript (by the start
+  event's session), then the event's raw line, then `stream.jsonl`;
+  `stepLinks` gives each call in a chat's blocks its URL.
+  `goals.go`: a goal's page `/goals/<id>` and a
   goal run's (`/runs/<g1-2>`), with `POST /goals/{id}/brief|runs|park|
   unpark|stop`, `POST /runs/{id}/message|stop|fly|autopilot` and `POST
   /engine/stop|on` (registered only when `Server.Engine` is set); "stop
@@ -239,7 +247,8 @@ It sits here so threads that aren't about ox don't load it.
   a tool raised shown in its chat (`fillRaised`) and the plan pin
   (`pinOf`). `POST /chats/{id}/send` with `after` and `/unqueue` steer a
   working Drover. Every link goes through `isLink`
-  (`pagePath`, `threadURL`, `chatPath`, https); `TestNoDeadEnds` walks every
+  (`pagePath`, `threadURL`, `chatPath`, https); `TestNoDeadEnds` opens
+  every step's fold and walks every
   page's links, buttons, forms and cards. A desktop thread opens in ox at
   `/thread/<local_id>` (`thread.go`; never `claude://`): its turns from the
   transcript, its card pinned, live over SSE. The first reply forks it into
@@ -431,7 +440,17 @@ It sits here so threads that aren't about ox don't load it.
   `Next`. `HistoryLog` (`history.go`) reads a session's transcript under
   `~/.claude/projects` incrementally into turns: opening (his words, a
   brief, sub-thread reports, another session's message), folded steps, last
-  words; harness noise is dropped. Tests drive `testdata/fakeclaude`, a
+  words; harness noise is dropped. A step (`Step.ID`, its tool_use id)
+  opens to a `Detail` (`step.go`): the call and its result from the
+  transcript (`TranscriptStep`, output to 256 KB, `structuredPatch` or the
+  edit's input as the diff, `permissionDecision` as why it ran; only
+  assistant and user lines are a call's, never `api-request-blob`, and
+  `ownLine` cuts a line to the call's block), else
+  ox's log (`Manager.Step`, `stepchat.go`, ox's own verdict first). Every
+  Detail goes through `Guard.Keep` (`stepguard.go`): a step whose input,
+  command or command words name a path the `secrets` rules deny shows
+  only Hidden; everything else is masked by `secretShapes`, as the fold's
+  line is (`detail`). Tests drive `testdata/fakeclaude`, a
   shell fake that replays a scrubbed live turn, forks on `--fork-session`,
   calls the permit tool with curl, and takes a steer mid-turn; tools tests
   call ox's tools over HTTP with the chat's token (`tools_test.go`).

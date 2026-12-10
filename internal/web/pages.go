@@ -195,6 +195,11 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 		if !c.Ended.IsZero() {
 			d.Run.Ended = waited(now.Sub(c.Ended))
 		}
+		if e, ok := s.crewRun(c.ID); ok {
+			evs, _ := e.Events()
+			d.Run.Steps, d.Run.left = runSteps(evs, c.ID, now.Location())
+		}
+		d.Run.StepsLine = stepsLine(d.Run.Steps, d.Run.left)
 		s.render(w, "page", d)
 		return
 	}
@@ -207,6 +212,9 @@ type runData struct {
 	TrackName string
 	Began     string
 	Ended     string
+	Steps     []runStepRow
+	StepsLine string
+	left      int
 }
 
 // addTrack appends a track to tracks.yaml, keeping the file as it was.

@@ -58,6 +58,7 @@ func newChatServer(t *testing.T, in Inputs, setup ...func(*Server)) *chatServer 
 		},
 	}
 	s.Chats = drover.NewManager(cfg)
+	s.Home = cfg.Home
 	for _, f := range setup {
 		f(s)
 	}

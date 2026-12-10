@@ -17,6 +17,7 @@
 <script src="/static/rail.js" defer></script>
 <script src="/static/cards.js" defer></script>
 <script src="/static/chat.js" defer></script>
+<script src="/static/steps.js" defer></script>
 </head>
 <body class="chat-page" data-chat="{{.ID}}" data-state="{{.State}}" data-steer="{{if .Steer}}1{{end}}"{{with .Thread}} data-thread="{{$.ThreadID}}" data-busy="{{if .Busy}}1{{end}}" data-all="{{if .All}}1{{end}}"{{end}}>
 <div class="shell">
@@ -120,6 +121,7 @@
 <script src="/static/railpref.js"></script>
 <script src="/static/jump.js" defer></script>
 <script src="/static/rail.js" defer></script>
+<script src="/static/steps.js" defer></script>
 </head>
 <body class="chat-page past-page">
 <div class="shell">
@@ -174,7 +176,7 @@
 <details class="tools" data-key="{{(index .Tools.Calls 0).Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Tools.Summary}}{{with .Tools.Yours}} · <b class="yours">{{.}}</b>{{end}}</span>{{if .Tools.Running}}<span class="spin" aria-label="running"></span>{{end}}</summary>
 <ul class="calls">
 {{- range .Tools.Calls}}
-<li class="call{{if .IsError}} bad{{end}}"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if eq .Answer "why"}} <span class="call-state">not run: you asked why</span>{{else if eq .Answer "wrote"}} <span class="call-state">not run: you wrote instead</span>{{else if eq .Answer "deny"}} <span class="call-state">you denied it</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .Refused}} <span class="call-state">refused: on the deny list</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}{{if eq .Answer "allow"}} <span class="call-yours">you allowed it</span>{{else if eq .Answer "always"}} <span class="call-yours">you always allow it</span>{{end}}</div>{{with .Output}}<pre class="out">{{.}}</pre>{{end}}</li>
+<li class="call{{if .IsError}} bad{{end}}">{{if .Step}}<details class="opens" data-step="{{.Step}}" data-key="step-{{.Key}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>{{template "callhead" .}}</summary><div class="step-body"></div></details>{{else}}{{template "callhead" .}}{{end}}</li>
 {{- end}}
 </ul>
 </details>
@@ -188,6 +190,39 @@
 {{- else if eq .End "restarted"}}<p class="end">ox restarted before Drover finished.{{if .Latest}} <button type="button" class="btn soft sm when-yours" data-action="continue">Continue</button>{{end}}</p>
 {{- else}}<div class="md">{{md .Text}}</div>
 {{- end}}
+{{- end}}
+
+{{define "callhead" -}}
+<span class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}{{if .Waiting}} <span class="call-state">waiting on you</span>{{else if eq .Answer "why"}} <span class="call-state">not run: you asked why</span>{{else if eq .Answer "wrote"}} <span class="call-state">not run: you wrote instead</span>{{else if eq .Answer "deny"}} <span class="call-state">you denied it</span>{{else if .Denied}} <span class="call-state">not run</span>{{else if .Refused}} <span class="call-state">refused: on the deny list</span>{{else if .IsError}} <span class="call-state">failed</span>{{else if not .Done}} <span class="call-state">running</span>{{end}}{{if eq .Answer "allow"}} <span class="call-yours">you allowed it</span>{{else if eq .Answer "always"}} <span class="call-yours">you always allow it</span>{{end}}</span>
+{{- end}}
+
+{{define "step" -}}
+<div class="step-open"{{if .Done}} data-final="1"{{end}}>
+{{- if .Hidden}}
+<p class="step-hidden"><span class="chip rose">Hidden</span> ox doesn't show this step: {{.Hidden}}.</p>
+{{- else}}
+{{- with .Why}}<p class="step-why"><span class="step-label">Why it ran</span> {{.}}</p>{{end}}
+{{- if .Command}}
+<div class="step-sec"><span class="step-label">Command</span><pre class="step-pre">{{.Command}}</pre></div>
+{{- else if and .Input (not .Diff)}}
+<div class="step-sec"><span class="step-label">Input</span><pre class="step-pre">{{.Input}}</pre></div>
+{{- end}}
+{{- if .Diff}}
+<div class="step-sec"><span class="step-label">Diff{{with .File}} · <span class="mono">{{.}}</span>{{end}}</span><pre class="step-pre diff">{{range .Diff}}<span class="d-{{.Op}}">{{if eq .Op "add"}}+{{else if eq .Op "del"}}-{{else if eq .Op "ctx"}} {{end}}{{.Text}}</span>{{end}}</pre></div>
+{{- with .Input}}
+<details class="step-fold"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>Exact input</summary><pre class="step-pre">{{.}}</pre></details>
+{{- end}}
+{{- end}}
+{{- if .Done}}
+<div class="step-sec"><span class="step-label">{{if .IsError}}Output · failed{{else}}Output{{end}}</span>{{if .Output}}<pre class="step-pre{{if .IsError}} bad{{end}}">{{.Output}}</pre>{{else}}<p class="sub">It returned nothing.</p>{{end}}{{if .Cut}}<p class="sub">Cut here: {{.Cut}} more bytes are in the raw lines' source, {{.RawFrom}}.</p>{{end}}</div>
+{{- else}}
+<p class="sub">No result yet: it's still running, or it never ran.</p>
+{{- end}}
+{{- with .Raw}}
+<details class="step-fold step-raw"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>Raw · {{len .}} {{if eq (len .) 1}}line{{else}}lines{{end}} from {{$.RawFrom}}</summary>{{range .}}<pre class="step-pre raw">{{.}}</pre>{{end}}<div class="actions"><button type="button" class="btn soft sm" data-copy>Copy</button></div></details>
+{{- end}}
+{{- end}}
+</div>
 {{- end}}
 
 {{define "card" -}}
@@ -238,7 +273,8 @@
 <details class="tools" data-key="{{.ID}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="tools-sum">{{.Fold}}</span>{{if .Working}}<span class="spin" aria-label="running"></span>{{end}}</summary>
 <ul class="calls">
 {{- range .Steps}}
-{{- if .Tool}}<li class="call"><div class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}</div></li>
+{{- if and .Tool .URL}}<li class="call"><details class="opens" data-step="{{.URL}}" data-key="step-{{.ID}}"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}</span></summary><div class="step-body"></div></details></li>
+{{- else if .Tool}}<li class="call"><span class="call-head"><b>{{.Tool}}</b>{{with .Detail}} <code>{{.}}</code>{{end}}</span></li>
 {{- else}}<li class="step-text">{{.Text}}</li>{{end}}
 {{- end}}
 </ul>

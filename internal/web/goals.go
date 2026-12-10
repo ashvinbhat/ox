@@ -397,6 +397,8 @@ type runPageData struct {
 	Log       []string
 	LogLine   string
 	Touched   touched
+	Did       []runStepRow // what its agent did, each step opening
+	DidLine   string
 	ChatURL   string
 	Fly       bool // You fly is offered here
 	Off       *offView
@@ -441,7 +443,13 @@ func (s *Server) goalRunPage(w http.ResponseWriter, r *http.Request, sh shot, g 
 				changed = e.Report.Changed
 			}
 			rd.Touched = touchedBy(evs, e.Worktree, changed)
+			var left int
+			rd.Did, left = runSteps(evs, run.ID, now.Location())
+			rd.DidLine = stepsLine(rd.Did, left)
 		}
+	}
+	if rd.DidLine == "" {
+		rd.DidLine = stepsLine(nil, 0)
 	}
 	d := s.pageData(sh, clip(run.Title, 60), runURL(run.ID))
 	d.Page, d.GoalRun = "goalrun", rd

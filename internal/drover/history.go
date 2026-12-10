@@ -51,6 +51,7 @@ type Step struct {
 	Text   string
 	Tool   string
 	Detail string
+	ID     string // the call's tool_use id, to open it
 }
 
 // HistoryTurn is one turn of a desktop thread.
@@ -207,6 +208,7 @@ type hev struct {
 	reports []Report
 	tool    string
 	detail  string
+	call    string // the tool_use id
 }
 
 // entry is the part of a transcript line History reads.
@@ -306,7 +308,7 @@ func (l *HistoryLog) take(line []byte) {
 				}
 			case "tool_use":
 				if name, ok := historyTool(b.Name); ok {
-					l.evs = append(l.evs, hev{kind: "tool", uuid: e.UUID, at: e.Timestamp, tool: name, detail: detail(b.Input)})
+					l.evs = append(l.evs, hev{kind: "tool", uuid: e.UUID, at: e.Timestamp, tool: name, detail: detail(b.Input), call: b.ID})
 				}
 			}
 		}
@@ -417,7 +419,7 @@ func buildTurns(evs []hev) []HistoryTurn {
 		case "text":
 			cur.Steps = append(cur.Steps, Step{Text: ev.text})
 		case "tool":
-			cur.Steps = append(cur.Steps, Step{Tool: ev.tool, Detail: ev.detail})
+			cur.Steps = append(cur.Steps, Step{Tool: ev.tool, Detail: ev.detail, ID: ev.call})
 			cur.calls = append(cur.calls, &Call{Tool: ev.tool, Detail: ev.detail, Done: true})
 		case "stop":
 			cur.Stopped = true
