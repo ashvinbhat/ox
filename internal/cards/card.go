@@ -113,8 +113,9 @@ type Card struct {
 	// Label is the chip's words when they aren't the kind's: "Needs your
 	// OK" on a change Drover asks for, "Plan" on its plan.
 	Label string `json:"label,omitempty"`
-	// Detail is the exact change, folded under Details: written by ox
-	// from what the tool will do, never by whoever raised the card.
+	// Detail is what ox folds under Details: the exact change a Go makes,
+	// written from what the tool will do, or the command behind a failure
+	// and what it said. Never written by whoever raised the card.
 	Detail string `json:"detail,omitempty"`
 	// Steps are a plan's steps, each with what it needs from him.
 	Steps []Step `json:"steps,omitempty"`

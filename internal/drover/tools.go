@@ -185,7 +185,7 @@ func (m *Manager) addTools(srv *mcp.Server) {
 	addTool(m, srv, toolDrop, "Drop one of Ashvin's asks (until it changes) or withdraw a card a thread or Drover raised, saying why. Not for the engine's cards: stop the run instead. It just happens, with Undo.", m.toolDrop)
 	addTool(m, srv, toolTask, "Add a yoke task (a finding, a follow-up). It just happens, with Undo.", m.toolTask)
 	addTool(m, srv, toolDecision, "Log a real decision in today's journal: what was decided, over what, and why. It just happens, with Undo.", m.toolDecision)
-	addTool(m, srv, toolCrew, "A track's chat only: start crew work on this track. Any change to a repo goes here as a brief. Raises a Start card with the repo, what done looks like and the brief; it comes back as a PR he reviews. Nothing runs before his Go, and he can change the brief first. With goal, adds a run to that goal instead.", m.toolCrew)
+	addTool(m, srv, toolCrew, "A track's chat only: start crew work on this track. Any change to a repo goes here as a brief. Raises a Start card with the repo, what done looks like and the brief; it comes back as a PR he reviews. ox commits, pushes and opens that PR itself once a fresh check passes, so no step, end state or done_when asks for a commit, a push or a PR: ox refuses one that does. Nothing runs before his Go, and he can change the brief first. With goal, adds a run to that goal instead.", m.toolCrew)
 	addTool(m, srv, toolSend, "Ask to send something as Ashvin (Slack, a PR comment, an email). Give where it goes, the exact text, and the exact call that sends it. Go lets exactly that call through once, and a gh comment the same send again within the hour if it has to retry; the text on the card is what goes out.", m.toolSend)
 	addTool(m, srv, toolDelete, "Ask to delete something that has no undo. Give what, the items, why, and the exact call that deletes them. Go lets exactly that call through once.", m.toolDelete)
 	addTool(m, srv, toolMerge, "Ask Ashvin to merge a PR. The card opens it on GitHub, where he merges; ox never merges.", m.toolMerge)
@@ -1096,7 +1096,7 @@ type crewIn struct {
 	DoneWhen string   `json:"done_when" jsonschema:"how he'll know: the checks that pass"`
 	Brief    string   `json:"brief" jsonschema:"the brief the crew works from"`
 	Agent    string   `json:"agent,omitempty" jsonschema:"claude or codex; claude when left out"`
-	Steps    []string `json:"steps,omitempty" jsonschema:"the run's steps, in order"`
+	Steps    []string `json:"steps,omitempty" jsonschema:"the run's steps, in order: code and tests only, never a commit, push or PR"`
 	Goal     string   `json:"goal,omitempty" jsonschema:"add a run to this goal (g3) instead of starting a new one"`
 }
 

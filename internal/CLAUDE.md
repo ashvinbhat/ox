@@ -468,7 +468,8 @@ It sits here so threads that aren't about ox don't load it.
   `ErrUnchanged` writes nothing), with the off switch (`File.Off`). Goal
   ids `g3`, run ids `g3-2`; a goal's cards carry the key `goal:g3`, so one
   is open at a time. A goal starts unapproved; `ChangeBrief` works until
-  his Go. Run states: queued, working, waiting, checking, paused, flying,
+  his Go. A step, end state or done-when that asks for a commit, push or
+  PR is refused (`AsksForPR`, `noPR`): ox does those after the check. Run states: queued, working, waiting, checking, paused, flying,
   review, done, stopped; modes autopilot and fly.
 - `internal/engine` — moves goals' runs along inside ox serve (`New`,
   `Run`, `Tick` every 5s), with no model. The rules: every start is a Start
@@ -484,10 +485,14 @@ It sits here so threads that aren't about ox don't load it.
   fresh check runs on Codex when `Policy.CodexReady`, else a fresh Claude,
   from `CheckPrompt`, which gets only the run's steps and brief, the goal
   as background and the diff's base, never the builder's notes, and runs
-  the whole suite; a failed check goes back
+  the whole suite; it judges the code against done when, never a PR
+  (`codeSteps` drops an older goal's PR step); a failed check goes back
   to the builder `MaxFixes` (2) times, then a card; it ends with the PR up
   (`GH`, which runs only `gh pr view|create`: `neverMerges`) and a Merge
-  card that opens GitHub. The off switch pauses each run at its next
+  card that opens GitHub. A PR step that fails tries `PublishTries` (3)
+  times, `RetryAfter` apart and doubling (the off switch holds it between
+  tries), then raises a card with a plain headline and the failed command
+  (`CmdError`) under Details. The off switch pauses each run at its next
   `<ox-step>` or turn end and starts nothing. Restart-safe: a turn cut by
   ox serve stopping records nothing and is picked up again without
   counting as a restart. You fly hands the run to a Drover chat in its

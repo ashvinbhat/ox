@@ -1,6 +1,7 @@
 #!/bin/sh
 # A fake gh for tests: logs each call to $FAKE_GH_LOG, has no PR for a
 # branch until one is created, and says every PR it's asked about merged.
+# FAKE_GH_FAIL_CREATE makes pr create fail, saying it on stderr.
 printf '%s\n' "$*" >> "${FAKE_GH_LOG:?}"
 case "$1 $2" in
 "pr view")
@@ -8,6 +9,8 @@ case "$1 $2" in
   *"--json state"*) echo '{"state":"MERGED"}' ;;
   *) echo "no pull requests found" >&2; exit 1 ;;
   esac ;;
-"pr create") echo "https://github.com/example/scratch/pull/7" ;;
+"pr create")
+  if [ -n "$FAKE_GH_FAIL_CREATE" ]; then echo "$FAKE_GH_FAIL_CREATE" >&2; exit 1; fi
+  echo "https://github.com/example/scratch/pull/7" ;;
 *) echo "fakegh: $*" >&2; exit 2 ;;
 esac
