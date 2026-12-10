@@ -555,7 +555,7 @@ func TestBrief(t *testing.T) {
 		t.Error("a two-line goal passed")
 	}
 	p := Brief{Goal: "g", DoneWhen: []string{"d"}, StayInside: []string{"s"}, ReportBack: []string{"r"}}.Prompt()
-	for _, want := range []string{"Goal: g\n", "Done when:\n- d\n", "- s\n", "Report back:\n- r\n", "Don't commit"} {
+	for _, want := range []string{"Goal: g\n", "Done when:\n- d\n", "- s\n", "Report back:\n- r\n", "Don't commit", "If the brief asks for one, that part is ox's: skip it, and don't ask about it."} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q", want)
 		}

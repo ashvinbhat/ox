@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ashvinbhat/ox/internal/gitutil"
 	"github.com/ashvinbhat/ox/internal/yokecli"
 )
 
@@ -56,13 +55,14 @@ type GH struct {
 // ErrNeverMerges is what GH says to any gh command that would merge.
 var ErrNeverMerges = errors.New("ox never merges a PR: he merges on GitHub")
 
-// Publish pushes the branch and opens its PR, or finds the one open.
+// Publish pushes the branch and opens its PR, or finds the one open. A
+// command that fails says so as a *CmdError.
 func (g GH) Publish(ctx context.Context, p PR) (string, error) {
 	if p.Branch == "" || p.Worktree == "" {
 		return "", fmt.Errorf("the run has no branch to push")
 	}
-	if err := gitutil.Run(p.Worktree, "push", "--set-upstream", "origin", p.Branch); err != nil {
-		return "", fmt.Errorf("push %s: %w", p.Branch, err)
+	if _, err := command(ctx, p.Worktree, "git", "git push", "push", "--set-upstream", "origin", p.Branch); err != nil {
+		return "", err
 	}
 	if url, err := g.gh(ctx, p.Worktree, "pr", "view", p.Branch, "--json", "url", "--jq", ".url"); err == nil && strings.HasPrefix(url, "https://") {
 		return url, nil
@@ -80,7 +80,7 @@ func (g GH) Publish(ctx context.Context, p PR) (string, error) {
 			return line, nil
 		}
 	}
-	return "", fmt.Errorf("gh pr create said no URL: %s", firstLine(out))
+	return "", &CmdError{What: "gh pr create", Line: cmdLine("gh", args), Out: "it said no URL:\n" + out}
 }
 
 // State is the PR's state: OPEN, MERGED or CLOSED.
@@ -107,18 +107,53 @@ func (g GH) gh(ctx context.Context, dir string, args ...string) (string, error) 
 	if bin == "" {
 		bin = "gh"
 	}
+	return command(ctx, dir, bin, "gh "+strings.Join(args[:min(2, len(args))], " "), args...)
+}
+
+// CmdError is a command the engine ran that failed: what it was, the whole
+// line with long values clipped, and all it said. A card shows a plain
+// headline and folds the line and the output under Details.
+type CmdError struct {
+	What string // the command in short: gh pr create, git push
+	Line string
+	Out  string
+}
+
+func (e *CmdError) Error() string { return e.What + ": " + firstLine(e.Out) }
+
+// command runs bin with args in dir and returns its output; what names it
+// in short, its first word the name the line shows (gh, never a path). A
+// failure is a *CmdError carrying what it said.
+func command(ctx context.Context, dir, bin, what string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errb.String())
-		if msg == "" {
-			msg = err.Error()
+		said := strings.TrimSpace(errb.String() + "\n" + out.String())
+		if said == "" {
+			said = err.Error()
 		}
-		return "", fmt.Errorf("gh %s: %s", strings.Join(args[:min(2, len(args))], " "), firstLine(msg))
+		name, _, _ := strings.Cut(what, " ")
+		return "", &CmdError{What: what, Line: cmdLine(name, args), Out: said}
 	}
 	return strings.TrimSpace(out.String()), nil
+}
+
+// cmdLine is a command as a shell would take it, each value clipped so a
+// PR's body doesn't fill the card.
+func cmdLine(name string, args []string) string {
+	parts := []string{name}
+	for _, a := range args {
+		if r := []rune(a); len(r) > 80 {
+			a = string(r[:79]) + "…"
+		}
+		if a == "" || strings.ContainsAny(a, " \t\n\"'$`\\|&;<>()*?#~{}[]!") {
+			a = strconv.Quote(a)
+		}
+		parts = append(parts, a)
+	}
+	return strings.Join(parts, " ")
 }
 
 // neverMerges lets through only the two gh commands the engine needs, pr

@@ -52,6 +52,12 @@ const (
 	// MaxFixes is how many turns a run gets to fix a failed fresh check
 	// before the engine asks him.
 	MaxFixes = 2
+	// PublishTries is how many times the engine tries to put a run's PR
+	// up before it asks him: a push or GitHub can fail for a moment.
+	PublishTries = 3
+	// RetryAfter is the pause before a failed PR step tries again; it
+	// doubles each time.
+	RetryAfter = 15 * time.Second
 	// TickEvery is how often the engine looks at every run.
 	TickEvery = 5 * time.Second
 	// SlowEvery is how often it reads yoke tasks and PR states.
@@ -84,6 +90,9 @@ type Config struct {
 	Notify notify.Notifier
 	// Sends checks that each send landed; nil means none are checked.
 	Sends SendChecker
+	// RetryAfter is the pause before a failed PR step tries again; zero
+	// means RetryAfter.
+	RetryAfter time.Duration
 }
 
 // SendChecker looks for each send where it should be, and brings its card
@@ -210,6 +219,9 @@ func New(ctx context.Context, cfg Config) *Engine {
 	}
 	if cfg.Every == 0 {
 		cfg.Every = TickEvery
+	}
+	if cfg.RetryAfter == 0 {
+		cfg.RetryAfter = RetryAfter
 	}
 	return &Engine{cfg: cfg, ctx: ctx, kick: make(chan struct{}, 1), live: map[string]*attempt{}, seen: map[string]time.Time{}, events: map[string]int{}, tasks: map[int]string{},
 		started: cfg.Now()}

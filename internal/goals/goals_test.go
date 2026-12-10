@@ -78,6 +78,75 @@ func TestNewRefusesAnUnfinishedGoal(t *testing.T) {
 	}
 }
 
+// ox commits, pushes and opens the PR itself after the fresh check, so a
+// step, end state or done-when that asks for one is refused, saying what
+// tripped it. A goal about PRs, or a line that only names one, is code.
+func TestABriefNeverAsksForAPR(t *testing.T) {
+	for _, line := range []string{
+		"Open a PR from a branch off main",
+		"A PR is open",
+		"go test passes and a PR is open",
+		"Run the tests, then open a pull request",
+		"Put up a draft PR",
+		"Put the PR up for review",
+		"Commit the changes and push the branch",
+		"Push to origin",
+		"Raise the PR against main",
+		"**Open a PR**",
+		"3. Create a PR titled CB-0000: Reverse",
+		"Finally, gh pr create --fill",
+	} {
+		if !AsksForPR(line) {
+			t.Errorf("%q passed as code", line)
+		}
+	}
+	for _, line := range []string{
+		"Show each open PR on the track page",
+		"A Merge card stays while its PR is open",
+		"ox now lists merged PRs with their CI state",
+		"Commit messages follow the house style",
+		"Push notifications reach his phone",
+		"The PR template asks for screenshots",
+		"Opening a run's page shows its PR",
+		"go test ./... and make mutate pass",
+	} {
+		if AsksForPR(line) {
+			t.Errorf("%q was taken for a PR step", line)
+		}
+	}
+
+	home := t.TempDir()
+	ok := Goal{Title: "Reverse", EndState: "Reverse has a test", DoneWhen: "go test ./... passes", Brief: "Add Reverse.", Repo: t.TempDir()}
+	for name, change := range map[string]func(*Goal){
+		"end state": func(g *Goal) { g.EndState = "Reverse has a test and a PR is open" },
+		"done-when": func(g *Goal) { g.DoneWhen = "go test passes; open a PR" },
+	} {
+		g := ok
+		change(&g)
+		_, err := New(home, g, nil, now)
+		if err == nil || !strings.Contains(err.Error(), name+" asks for a commit, push or PR") || !strings.Contains(err.Error(), "once the fresh check passes") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	_, err := New(home, ok, []RunSpec{{Title: "Reverse", Steps: []string{"Add Reverse with a test", "Open a PR from a branch off main"}}}, now)
+	if err == nil || !strings.Contains(err.Error(), `step 2 asks for a commit, push or PR ("Open a PR from a branch off main")`) {
+		t.Errorf("a PR step: %v", err)
+	}
+	if _, err := New(home, ok, []RunSpec{{Title: "Open a PR"}}, now); err == nil {
+		t.Error("a run whose title is its one step, a PR, was written")
+	}
+	if f, _ := Load(home); len(f.Goals) != 0 {
+		t.Fatalf("goals asking for a PR were written: %+v", f.Goals)
+	}
+	g, err := New(home, ok, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddRun(home, g.ID, RunSpec{Title: "Docs", Steps: []string{"Write the docs", "commit the work"}}, now); err == nil {
+		t.Error("a run with a commit step was added")
+	}
+}
+
 // The brief changes until his Go, never after; a stopped goal takes no
 // new run.
 func TestTheBriefChangesOnlyBeforeHisGo(t *testing.T) {
