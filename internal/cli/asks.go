@@ -17,6 +17,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/ghreview"
 	"github.com/ashvinbhat/ox/internal/jobs"
 	"github.com/ashvinbhat/ox/internal/memcheck"
+	"github.com/ashvinbhat/ox/internal/needs"
 	"github.com/ashvinbhat/ox/internal/park"
 	"github.com/ashvinbhat/ox/internal/tracks"
 )
@@ -149,7 +150,7 @@ func runAsks(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "warning: read desktop threads: %v\n", err)
 	}
 	parked, _ := park.Load(cfg.Home)
-	q := collectAsks(cfg.Home, threadsFrom(sessions, ts, parked, now), reviewsToDo(cfg.Home), ts, now, !asksOffline)
+	q, _ := collectAsks(cfg.Home, threadsFrom(sessions, ts, parked, now), reviewsToDo(cfg.Home), ts, now, !asksOffline)
 	if asksJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -160,8 +161,10 @@ func runAsks(cmd *cobra.Command, args []string) error {
 }
 
 // collectAsks builds the queue. With fetch, PR state older than prsEvery is
-// fetched from GitHub first; without it the cache is used as it is.
-func collectAsks(oxHome string, threads []nowThread, reviews []ghreview.QueueItem, ts []tracks.Track, now time.Time, fetch bool) asks.Queue {
+// fetched from GitHub first; without it the cache is used as it is. What
+// waits on him is the one needs list (needs.Of), returned too for its
+// quiet rows.
+func collectAsks(oxHome string, threads []nowThread, reviews []ghreview.QueueItem, ts []tracks.Track, now time.Time, fetch bool) (asks.Queue, needs.List) {
 	in := asks.Inputs{}
 	for _, t := range threads {
 		at := asks.Thread{ID: t.SessionID, Title: t.Title, Since: t.LastActive, PRs: t.PRs, Track: t.Track}
@@ -200,8 +203,13 @@ func collectAsks(oxHome string, threads []nowThread, reviews []ghreview.QueueIte
 	q := asks.Build(in, dropped, now)
 	// Every ask he can answer is a card; what waits on him is the cards.
 	syncCards(oxHome, q, in, threads, dropped, now)
-	active, snoozed, _ := waitingCards(oxHome, threads, ts, now)
-	return onCards(q, active, snoozed)
+	_, snoozed, all := waitingCards(oxHome, threads, ts, now)
+	tracksOf := map[string]string{}
+	for _, t := range threads {
+		tracksOf[t.SessionID] = t.Track
+	}
+	l := needs.Of(all, permitChats(oxHome), waitingThreads(threads, q.Aside, forkedThreads(oxHome)), now)
+	return onCards(q, l, snoozed, tracksOf), l
 }
 
 // asker is who asked for the review, from the ledger's "asked by <name> (…)",

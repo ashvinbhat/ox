@@ -6,9 +6,12 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/ashvinbhat/ox/internal/asks"
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/drover"
 	"github.com/ashvinbhat/ox/internal/levels"
@@ -28,6 +31,8 @@ var errLater = errors.New("busy: next round")
 
 func (s *Server) cardRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /cards/{id}/{action}", s.mutating(s.cardAction))
+	mux.HandleFunc("POST /thread/{id}/unneeded", s.mutating(func(w http.ResponseWriter, r *http.Request) { s.threadAside(w, r, true) }))
+	mux.HandleFunc("POST /thread/{id}/needed", s.mutating(func(w http.ResponseWriter, r *http.Request) { s.threadAside(w, r, false) }))
 	mux.HandleFunc("POST /tracks", s.mutating(s.addTrack))
 	if s.Chats != nil {
 		mux.HandleFunc("POST /drover/say", s.mutating(s.droverSay))
@@ -104,6 +109,9 @@ func (s *Server) cardAction(w http.ResponseWriter, r *http.Request) {
 	case "items":
 		c, err = cards.SetItems(s.OxHome, id, in.Refs, now)
 		said = "Changed. Go when it's right."
+	case "open":
+		c, err = s.openPlace(id)
+		said = "Opened " + c.App + ". Answer Done once you've done it."
 	default:
 		http.NotFound(w, r)
 		return
@@ -113,6 +121,58 @@ func (s *Server) cardAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"said": said, "ver": s.refreshNow(now)})
+}
+
+// openPlace opens the Mac app an open Do card names, on his click.
+func (s *Server) openPlace(id string) (cards.Card, error) {
+	c, err := cards.Get(s.OxHome, id)
+	if err != nil {
+		return c, err
+	}
+	if c.Kind != cards.Do || c.State != cards.Open || !cards.ValidApp(c.App) {
+		return c, errors.New("this card names no app to open")
+	}
+	open := s.OpenApp
+	if open == nil {
+		open = openApp
+	}
+	if err := open(c.App); err != nil {
+		return c, fmt.Errorf("couldn't open %s: %v. Open it yourself", c.App, err)
+	}
+	return c, nil
+}
+
+// openApp opens a Mac app by its name.
+func openApp(name string) error {
+	if runtime.GOOS != "darwin" {
+		return errors.New("opening an app works on a Mac only")
+	}
+	return exec.Command("open", "-a", name).Run()
+}
+
+// threadAside is Not needed on a quiet row, and its Undo: the thread's
+// question is set aside until the thread moves, as `ox asks drop` does.
+func (s *Server) threadAside(w http.ResponseWriter, r *http.Request, aside bool) {
+	id := r.PathValue("id")
+	if !threadID.MatchString(id) {
+		http.Error(w, "There's no such thread.", http.StatusNotFound)
+		return
+	}
+	var in struct{}
+	if err := readJSON(r, &in); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	now := s.Now()
+	do, said, undo := asks.DoUndrop, "Back on Today.", ""
+	if aside {
+		do, said, undo = asks.DoDrop, "Set aside. It comes back when the thread asks again.", "/thread/"+id+"/needed"
+	}
+	if err := asks.Act(s.OxHome, do, []string{"question:" + id}, "not needed, from Today", now); err != nil {
+		http.Error(w, sentence(err.Error()), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]string{"said": said, "undo": undo, "ver": s.refreshNow(now)})
 }
 
 // cardErr says why a card action didn't happen.

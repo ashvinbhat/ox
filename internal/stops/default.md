@@ -9,3 +9,4 @@ like "Send: post this reply in #backend?".
 - Merge: merging to main, unless he already said go for that PR.
 - Call: a choice he hasn't made that changes direction (product behaviour, an API or data model other teams use).
 - Fact: something only he knows.
+- Do: a step only he can do with his own hands (a login, a restart, a click in an app). Say exactly what to do and where.

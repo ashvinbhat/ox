@@ -768,10 +768,10 @@
   from: "\t\"Bash(ox card *answer*)\",\n"
   to: ""
 
-- why: a run waits on his card only while one is open
+- why: a thread on a quiet row isn't a run row too
   file: internal/web/home.go
-  from: "if !asked[t.ID] {"
-  to: "if false {"
+  from: "\t\theld[q.ID] = true"
+  to: "\t\t_ = q"
 
 - why: a goal's cards share its key, so one is open and the rest wait behind it
   file: internal/engine/engine.go
@@ -835,8 +835,8 @@
 
 - why: an engine thread card asks the thread's own question
   file: internal/engine/waits.go
-  from: "q := strings.TrimSpace(w.Ask)"
-  to: "q := \"\""
+  from: "Question: g.Question,"
+  to: "Question: title,"
 
 - why: a thread whose PRs ox saw merge isn't in review
   file: internal/cli/now.go
@@ -1715,6 +1715,131 @@
   from: "names = append(names, aboveOnly...)"
   to: "names = append(names)"
 
+- why: the card gate wants a stop kind
+  file: internal/cards/gate.go
+  from: "if kind == \"\" {\n\t\treturn Gated{Why: whyNoKind}\n\t}"
+  to: "if kind == \"\" {\n\t\tkind = \"Call\"\n\t}"
+
+- why: the card gate reads the kind once markdown is stripped
+  file: internal/cards/gate.go
+  from: "kind := stops.KindOf(plain, list)"
+  to: "kind := stops.KindOf(text, list)"
+
+- why: a question pointing at an open card makes no second card
+  file: internal/cards/gate.go
+  from: "if id := Points(text, all); id != \"\" {"
+  to: "if id := Points(text, all); false {"
+
+- why: only an open card is one a question can point at
+  file: internal/cards/gate.go
+  from: "if c.State == Open {\n\t\t\topen[c.ID] = true"
+  to: "if true {\n\t\t\topen[c.ID] = true"
+
+- why: a card's headline is 20 words or fewer
+  file: internal/cards/gate.go
+  from: "if words(q) <= QuestionWords {"
+  to: "if words(q) <= QuestionWords*3 {"
+
+- why: every card's question folds to a headline when it's stored
+  file: internal/cards/card.go
+  from: "\tc.fold()\n\tif runes(c.Question) > questionMax {"
+  to: "\tif runes(c.Question) > questionMax {"
+
+- why: a card from an ask folds its question to a headline
+  file: internal/cards/source.go
+  from: "\tc.fold()\n"
+  to: "\n"
+
+- why: a thread's question the gate stops makes no card from the asks queue
+  file: internal/cards/source.go
+  from: "if !g.OK() {\n\t\t\treturn Card{}, false"
+  to: "if false {\n\t\t\treturn Card{}, false"
+
+- why: a Do card from an ask opens the page it names
+  file: internal/cards/source.go
+  from: "c.Link = FirstLink(a.What)"
+  to: "c.Link = \"\""
+
+- why: ox card add refuses a question over 20 words
+  file: internal/cli/card.go
+  from: "if n := len(strings.Fields(q)); n > cards.QuestionWords {"
+  to: "if n := len(strings.Fields(q)); n > 1000 {"
+
+- why: a Do card always asks
+  file: internal/cards/levels.go
+  from: "case Do:\n\t\treturn \"only you can do it\""
+  to: "case Do:\n\t\treturn \"\""
+
+- why: a Do card's buttons are Done and Not needed
+  file: internal/cards/card.go
+  from: "return []string{DoDone, DoNotNeeded}"
+  to: "return []string{DoDone}"
+
+- why: only a Do card names an app to open
+  file: internal/cards/card.go
+  from: "if c.App != \"\" && (c.Kind != Do || !appPattern.MatchString(c.App)) {"
+  to: "if c.App != \"\" && !appPattern.MatchString(c.App) {"
+
+- why: the engine raises no card for a thread question the gate stops
+  file: internal/engine/waits.go
+  from: "g := cards.Gate(w.Ask, list, all)\n\t\tif !g.OK() {"
+  to: "g := cards.Gate(w.Ask, list, all)\n\t\tif g.Points != \"\" {"
+
+- why: the engine retires its open card for a thread that ended with no stop kind
+  file: internal/engine/waits.go
+  from: "retire = append(retire, c.ID)"
+  to: "_ = c"
+
+- why: the count is the active cards, not every card
+  file: internal/needs/needs.go
+  from: "for _, c := range cards.Active(all, now) {"
+  to: "for _, c := range all {"
+
+- why: a thread a card stands for is no quiet row
+  file: internal/needs/needs.go
+  from: "if t.Aside || t.Forked || standsFor(t, all) {"
+  to: "if t.Aside || t.Forked {"
+
+- why: a card ox withdrew itself doesn't stand for the thread
+  file: internal/needs/needs.go
+  from: "case c.State == cards.Withdrawn && !c.Auto && !c.Updated.Before(t.Since):"
+  to: "case c.State == cards.Withdrawn && !c.Updated.Before(t.Since):"
+
+- why: ox asks counts a chat waiting on his Allow, once
+  file: internal/cli/cards.go
+  from: "q.Waiting = append(q.Waiting, chatAsk(*it.Chat, tracksOf[it.Chat.Thread]))"
+  to: "_ = it"
+
+- why: a thread a card or quiet row stands for is no run row too
+  file: internal/web/home.go
+  from: "if held[t.ID] {\n\t\t\t\tcontinue // its card or quiet row stands for it"
+  to: "if false {\n\t\t\t\tcontinue // its card or quiet row stands for it"
+
+- why: a chat waiting on his Allow is no run row too
+  file: internal/web/home.go
+  from: "\t\t\t\tcontinue // its Allow is above\n"
+  to: "\n"
+
+- why: Not needed on a quiet row sets the thread's question aside
+  file: internal/web/cards.go
+  from: "[]string{\"question:\" + id}, \"not needed, from Today\""
+  to: "[]string{\"question:\" + id + \"x\"}, \"not needed, from Today\""
+
+- why: Open opens an app only for an open Do card
+  file: internal/web/cards.go
+  from: "if c.Kind != cards.Do || c.State != cards.Open || !cards.ValidApp(c.App) {"
+  to: "if !cards.ValidApp(c.App) {"
+
+- why: setup adds a new stop once, never again after he took it out
+  file: internal/stops/stops.go
+  from: "if offered[k] {\n\t\t\tcontinue\n\t\t}"
+  to: "if false {\n\t\t\tcontinue\n\t\t}"
+
+- why: setup adds no stop his list already has
+  file: internal/stops/stops.go
+  from: "if KindOf(k+\": x\", list) != \"\" {"
+  to: "if KindOf(k+\": x\", list) == \"x\" {"
+
 - why: a step that touches a secret file shows only that it's hidden
   file: internal/drover/stepguard.go
   from: "if why := g.touches(d.tool, d.input); why != \"\" {"
@@ -1862,8 +1987,8 @@
 
 - why: a PR that won't go up asks in plain words, the command folded under Details
   file: internal/engine/turns.go
-  from: "e.waitDetail(g, r, now, doesPublish, q, failDetail(err), optRetry, optStop)"
-  to: "e.waitDetail(g, r, now, doesPublish, q+\" \"+err.Error(), \"\", optRetry, optStop)"
+  from: "e.waitDetail(g, r, now, doesPublish, q, \"\", failDetail(err), optRetry, optStop)"
+  to: "e.waitDetail(g, r, now, doesPublish, q+\" \"+err.Error(), \"\", \"\", optRetry, optStop)"
 
 - why: the off switch holds a PR step between its tries
   file: internal/engine/turns.go

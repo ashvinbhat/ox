@@ -114,7 +114,7 @@ func (e *Engine) stepDone(a *attempt, text string) {
 func (e *Engine) launchBuild(g *goals.Goal, r *goals.Run, now time.Time) {
 	agent, err := e.cfg.Agent(r.Agent)
 	if err != nil {
-		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't start on %s: %v. Try again?", r.N, agentName(r.Agent), err), optRetry, optStop)
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't start on %s. Try again?", r.N, agentName(r.Agent)), err.Error(), optRetry, optStop)
 		return
 	}
 	var ent crew.Entry
@@ -133,7 +133,7 @@ func (e *Engine) launchBuild(g *goals.Goal, r *goals.Run, now time.Time) {
 		}
 	}
 	if err != nil {
-		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't start: %s. Try again?", r.N, firstLine(err.Error())), optRetry, optStop)
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't start. Try again?", r.N), err.Error(), optRetry, optStop)
 		return
 	}
 	note := strings.Join(r.Inbox, "\n\n")
@@ -191,7 +191,7 @@ func (e *Engine) built(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Run,
 			return
 		}
 		r.Logf(now, "quiet again after %d restarts: a card for you", MaxRestarts)
-		e.wait(g, r, now, doesStuck, fmt.Sprintf("Run %d went quiet %d times. Restart it, or stop it?", r.N, MaxRestarts+1), optRestart, optStop)
+		e.wait(g, r, now, doesStuck, fmt.Sprintf("Run %d went quiet %d times. Restart it, or stop it?", r.N, MaxRestarts+1), "", optRestart, optStop)
 		return
 	}
 	if r.State != goals.Working {
@@ -229,7 +229,7 @@ func (e *Engine) built(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Run,
 			why = string(rep.Status)
 		}
 		r.Logf(now, "its turn ended short: %s", why)
-		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d stopped short: %s. Try again?", r.N, why), optRetry, optStop)
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d stopped short. Try again?", r.N), why, optRetry, optStop)
 	}
 }
 
@@ -240,16 +240,17 @@ func (e *Engine) offNow() bool {
 }
 
 // wait puts a run in front of him: a card with his options, and what his
-// answer does.
-func (e *Engine) wait(g *goals.Goal, r *goals.Run, now time.Time, does, question string, options ...string) {
-	e.waitDetail(g, r, now, does, question, "", options...)
+// answer does. The question is a plain headline; why, the raw error or
+// the check's words, folds under it in full.
+func (e *Engine) wait(g *goals.Goal, r *goals.Run, now time.Time, does, question, why string, options ...string) {
+	e.waitDetail(g, r, now, does, question, why, "", options...)
 }
 
 // waitDetail is wait with what lies behind the question folded under the
 // card's Details: the command that failed and what it said.
-func (e *Engine) waitDetail(g *goals.Goal, r *goals.Run, now time.Time, does, question, detail string, options ...string) {
+func (e *Engine) waitDetail(g *goals.Goal, r *goals.Run, now time.Time, does, question, why, detail string, options ...string) {
 	r.State, r.Wait, r.Does = goals.Waiting, question, does
-	r.Card = e.raise(g, r, cards.Card{Kind: cards.Call, Question: question, Detail: detail, Go: goWords(does), Undo: "Stop the run from its page.", Options: options}, now)
+	r.Card = e.raise(g, r, cards.Card{Kind: cards.Call, Question: question, Full: strings.TrimSpace(why), Detail: detail, Go: goWords(does), Undo: "Stop the run from its page.", Options: options}, now)
 }
 
 func goWords(does string) string {
@@ -300,7 +301,7 @@ func runBrief(g goals.Goal, r goals.Run) crew.Brief {
 func (e *Engine) launchCheck(g *goals.Goal, r *goals.Run, now time.Time) {
 	builder, err := e.entry(r)
 	if err != nil {
-		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't be checked: %v. Try again?", r.N, err), optRetry, optStop)
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d can't be checked. Try again?", r.N), err.Error(), optRetry, optStop)
 		return
 	}
 	name := "claude"
@@ -318,7 +319,7 @@ func (e *Engine) launchCheck(g *goals.Goal, r *goals.Run, now time.Time) {
 			Brief: crew.Brief{Goal: "Fresh check: " + r.Title, Repo: builder.Repo, BaseBranch: builder.Branch, DoneWhen: []string{g.DoneWhen}}})
 	}
 	if err != nil {
-		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d's fresh check can't start: %s. Try again?", r.N, firstLine(err.Error())), optRetry, optStop)
+		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d's fresh check can't start. Try again?", r.N), err.Error(), optRetry, optStop)
 		return
 	}
 	r.Checks = append(r.Checks, goals.Check{Agent: name, Crew: ent.ID, Started: now.UTC()})
@@ -373,7 +374,7 @@ func (e *Engine) checked(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Ru
 		e.launchBuild(g, r, now)
 		return
 	}
-	e.wait(g, r, now, doesCheck, fmt.Sprintf("The fresh check failed %d times on run %d: %s. Fix it again?", MaxFixes+1, r.N, clipText(c.Summary, 200)), optFix, optStop)
+	e.wait(g, r, now, doesCheck, fmt.Sprintf("The fresh check failed %d times on run %d. Fix it again?", MaxFixes+1, r.N), c.Summary, optFix, optStop)
 }
 
 // launchPublish puts a run's PR up, then raises its Merge card. A failed
@@ -457,7 +458,7 @@ func (e *Engine) publishFailed(g *goals.Goal, r *goals.Run, now time.Time, tries
 	if tries > 1 {
 		q = fmt.Sprintf("Run %d's PR didn't go up after %d tries. Try again?", r.N, tries)
 	}
-	e.waitDetail(g, r, now, doesPublish, q, failDetail(err), optRetry, optStop)
+	e.waitDetail(g, r, now, doesPublish, q, "", failDetail(err), optRetry, optStop)
 }
 
 // failDetail is a failure as Details shows it: the command that ran and

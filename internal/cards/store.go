@@ -290,6 +290,19 @@ func Withdraw(oxHome, id, why string, now time.Time) (Card, error) {
 	})
 }
 
+// Retire withdraws an open card ox made whose source no longer asks for
+// it, as Sync does for an ask gone from the queue: it never reads as his
+// putting it away, so the source's next ask isn't held back.
+func Retire(oxHome, id, why string, now time.Time) (Card, error) {
+	return update(oxHome, id, now, func(c *Card) error {
+		if c.State != Open {
+			return &Taken{Card: *c}
+		}
+		c.State, c.Why, c.Auto = Withdrawn, oneLine(why), true
+		return nil
+	})
+}
+
 // Restore puts back a card withdrawn with exactly why: an Undo of the
 // withdraw, and nothing else. A card withdrawn for another reason, or one
 // he answered, stays as it is.

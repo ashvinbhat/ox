@@ -230,7 +230,7 @@ var (
 // chat's page posts, and dockActions those the dock handles in Drover's
 // turns.
 var (
-	cardDoes = []string{"edit", "snooze", "dismiss", "unneeded", "needed", "ask", "brief", "plan", "stop"}
+	cardDoes = []string{"edit", "snooze", "dismiss", "unneeded", "needed", "ask", "brief", "plan", "stop", "open"}
 	// cards.js changes a day card's list with these.
 	itemDoes = map[string][]string{"data-items-mode": {"reorder", "swap"}, "data-item-do": {"up", "out", "in"}}
 	// pages.js posts these to the engine.
@@ -242,6 +242,7 @@ var (
 		regexp.MustCompile(`^/day/[0-9]{4}-[0-9]{2}-[0-9]{2}/seen$`),
 		regexp.MustCompile(`^/cards/c[0-9]+/(undo|keep)$`),
 		regexp.MustCompile(`^/drover/acts/[a-z0-9]+/undo$`),
+		regexp.MustCompile(`^/thread/local_[A-Za-z0-9_-]+/(unneeded|needed)$`),
 	}
 	chatActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue", "fresh"}
 	dockActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings"}

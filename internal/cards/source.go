@@ -15,6 +15,8 @@ import (
 const (
 	threadGo     = "Sends your answer to the thread, which carries on from there."
 	threadUndo   = "Reply in the thread before it acts."
+	doGo         = "Tells the thread it's done, or not needed, and it carries on."
+	doUndo       = "Reply in the thread if it didn't work."
 	mergeGo      = "Opens the PR on GitHub, where you merge. ox never merges."
 	mergeUndo    = "Nothing to undo until you merge."
 	reviewGo     = "Drover runs /review-pr on it in the Drover chat. Nothing reaches GitHub until you approve the exact text."
@@ -29,19 +31,24 @@ const (
 )
 
 // FromAsk is the card an ask from the queue makes, or false for one that
-// isn't his to answer (a fix a thread makes on its own).
-func FromAsk(a asks.Ask, list []stops.Stop) (Card, bool) {
+// isn't his to answer (a fix a thread makes on its own) and for a thread's
+// question the card gate stops (Gate): one with no stop kind, or one that
+// points at a card already open.
+func FromAsk(a asks.Ask, list []stops.Stop, all []Card) (Card, bool) {
 	c := Card{Source: SourceAsk + a.ID, Track: a.Track, Where: a.Where, Created: a.Since.UTC()}
 	switch a.Kind {
 	case asks.KindQuestion:
-		kind, rest := Call, a.What
-		if k, ok := ParseKind(stops.KindOf(a.What, list)); ok {
-			kind = k
-			_, rest, _ = strings.Cut(a.What, ":")
+		g := Gate(a.What, list, all)
+		if !g.OK() {
+			return Card{}, false
 		}
-		c.Kind, c.Question, c.Thread, c.Goal = kind, sentence(rest), a.Thread, "thread:"+a.Thread
+		kind := g.Kind
+		c.Kind, c.Question, c.Thread, c.Goal = kind, g.Question, a.Thread, "thread:"+a.Thread
 		c.Go, c.Undo = threadGo, threadUndo
 		switch kind {
+		case Do:
+			c.Go, c.Undo = doGo, doUndo
+			c.Link = FirstLink(a.What)
 		case Send:
 			c.Question, c.Text = SplitQuote(c.Question)
 		case Merge:
@@ -77,7 +84,17 @@ func FromAsk(a asks.Ask, list []stops.Stop) (Card, bool) {
 	if c.Text != "" {
 		c.Hash = HashOf(c.Text)
 	}
+	c.fold()
 	return c, true
+}
+
+// pageLink is a web page named in words.
+var pageLink = regexp.MustCompile(`https://[^\s)<>"'\]]+`)
+
+// FirstLink is the first https page the words name, without the stop that
+// ends a sentence, or "".
+func FirstLink(s string) string {
+	return strings.TrimRight(pageLink.FindString(s), ".,;:!?")
 }
 
 // Sources is what the asks queue says waits on him now, and how raised

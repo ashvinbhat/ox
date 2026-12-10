@@ -8,7 +8,8 @@ It sits here so threads that aren't about ox don't load it.
 - `ox` / `ox now` — threads by state and track, yoke tasks, PRs without a thread
 - `ox setup` — install the `ox-brief`, `ox hook ask` and `ox hook prompt`
   hooks and check each runs (rolling back `settings.json` if not), write `~/.ox/stops.md`
-  once, install ox's skills, and retire what earlier versions installed
+  once (a stop the default gains later is added once, `stops.AddNew`,
+  noted in `~/.ox/stops.offered`), install ox's skills, and retire what earlier versions installed
   (the `daily-archive` skill, the `ox-board` plugin and its
   `CLAUDE_CODE_PLUGIN_DIR_WATCH=1`), printing each removal; re-run after
   `make install`
@@ -28,8 +29,10 @@ It sits here so threads that aren't about ox don't load it.
   including each PR an ask names; an ask whose named PRs all merged or
   closed since it was asked is resolved, not waiting; a snooze hides an ask
   for a day, a drop until it changes (logged in `~/.ox/logs/asks.jsonl`).
-  Every ask he can answer is a card (`syncCards` in `internal/cli/cards.go`);
-  what `ox asks` and the brief list is the cards, a sourced card keeping its
+  Every ask he can answer is a card (`syncCards` in `internal/cli/cards.go`),
+  a thread's question only past the card gate (`cards.Gate`);
+  what `ox asks`, `ox now` and the brief list is the cards and the chats
+  waiting on his Allow, from `needs.Of` (`collectAsks`), a sourced card keeping its
   ask's id; `drop`/`snooze` on a card id (`c12`) dismiss (`cards.Dismiss`,
   the same path as Dismiss in ox serve) or snooze it
 - `ox card add|list|show|answer|edit|withdraw|snooze` — cards, the one
@@ -37,7 +40,8 @@ It sits here so threads that aren't about ox don't load it.
   `ox card add --kind … --question …` (its pick, Go, undo, a Send's exact
   `--text`, `--option` buttons, `--always prod|money` for a card that asks
   at every level, `--topic` naming its kind for "Didn't need to ask me"); in a Drover chat (`OX_DROVER_CHAT`) it's
-  that chat's, and `--text-file` is refused. `answer` records his answer
+  that chat's, and `--text-file` is refused. A question over 20 words is
+  refused (`tooLong`); a Do card opens `--link` or a Mac app (`--app`). `answer` records his answer
   (a Send needs `--hash`), always as given on the CLI: only his click in
   ox serve carries a Drover card out (`drover.byHim`)
 - `ox hook ask` — PreToolUse on AskUserQuestion and the next-step box: a
@@ -86,7 +90,7 @@ It sits here so threads that aren't about ox don't load it.
 - `ox opencode [dir]` — opencode with ox provider keys wired in
 - `ox serve [--allow-remote]` — Today in a browser on 127.0.0.1:7400
   (`OX_ADDR`): the Start box, the cards, YOUR MOVE then ALSO WAITING ON
-  YOU, the runs, and the Drover dock; the side list filters by track (`/?track=<label>`), with
+  YOU, the quiet rows (QUIET · NOT COUNTED), the runs, and the Drover dock; the side list filters by track (`/?track=<label>`), with
   + New track, Archive, Levels and Connections. Pages update over SSE. Desktop threads open and continue at `/thread/<id>`. Drover
   chats run in `OX_DROVER_DIR` or the folder ox serve starts in. ⌘K
   searches `/jump?q=`. Goals run in it: their pages at `/goals/<id>`,
@@ -133,8 +137,16 @@ It sits here so threads that aren't about ox don't load it.
   out (`Build`), PR state from gh (`FetchPRs`, cached), the PRs asks name
   (`NamedPRs`, `FetchNamed`) that resolve them, snoozes (a day) and drops
   (until the ask changes) through `Act`.
-- `internal/stops` — the stop list (`~/.ox/stops.md`, embedded default) and
-  the log of every question the ask hook saw.
+- `internal/stops` — the stop list (`~/.ox/stops.md`, embedded default),
+  `AddNew` (a stop the default gained, added to his list once: `newer`,
+  `~/.ox/stops.offered`) and the log of every question the ask hook saw.
+- `internal/needs` — the one answer to what needs him (`Of`): the active
+  cards, then the chats waiting on his Allow; `Count` is the number every
+  page shows (`ox asks`, `ox now`, the brief, Today, the side list). A
+  thread that ended waiting on him with no card standing for it
+  (`standsFor`) is a `Quiet` row, out of the count, linked to the open
+  card its words point at. `internal/web` (`needsOf`) and `internal/cli`
+  (`collectAsks`, `permitChats`, `waitingThreads`) fill it.
 - `internal/journal` — the decision journal: day files in `~/.ox/journal/`
   (`### HH:MM · track · thread` then `- Key: value` lines; the first key
   names the kind), parsing, and the status the brief shows (recap due,
@@ -151,7 +163,13 @@ It sits here so threads that aren't about ox don't load it.
   clocks (last success sets the cadence, last attempt paces retries), a pid
   lock with stale takeover, a time limit; `Failing` feeds "ox problem:".
 - `internal/cards` — cards, the one record of what needs him: kinds Start,
-  Call, Send, Fact, Merge, Delete. One file, `~/.ox/cards/cards.json`,
+  Call, Send, Fact, Merge, Delete, Do (a step only his hands can do: its
+  card opens `Link` or `App`, then Done or Not needed). `gate.go` is the
+  card gate: a thread's question is a card only when it opens with a stop
+  kind once markdown is stripped (`StripMarkdown`) and doesn't point at an
+  open card (`Points`); every question is `QuestionWords` (20) words or
+  fewer, a longer one or a raw error folded under a `Headline` with the
+  rest in `Full` (`fold`, on every `check`). One file, `~/.ox/cards/cards.json`,
   changed under `filelock.With`. The rules live in `store.go`: one open
   card per goal (`Behind`: the rest wait), the first answer wins (`Answer`
   refuses a card that isn't open with `*Taken`, saying where it was
@@ -167,7 +185,7 @@ It sits here so threads that aren't about ox don't load it.
   merged or thread archived, withdraws its card (`Auto`, so it comes back
   if the ask does), unless he kept it (`Keep`, `Kept`). `Active` is the
   order he sees. `levels.go` is what a level lets ox do: `AlwaysAsks`
-  (Send, Merge, Delete, Fact, `Always` prod or money, prod or money words
+  (Send, Merge, Delete, Fact, Do, `Always` prod or money, prod or money words
   anywhere on the card, no buttons, Drover's plan or settings, the day's
   cards, a run's trouble) is refused by `GoWithPick` whatever asked;
   `GoAhead`/`StopAhead` are the 15-minute countdown and his Stop;
@@ -178,7 +196,9 @@ It sits here so threads that aren't about ox don't load it.
   notes Drover's pick (`Noted`) before he answers, for earned trust.
 - `internal/web` — `ox serve`: Today built from `Inputs` (cards, tracks,
   threads, cached PRs, crew runs, chats, connections) by `BuildToday`
-  (`home.go`): the card on top, the rest as rows, the runs; `BuildSide`
+  (`home.go`, from `needs.Of`): the card on top, the rest as rows, the
+  quiet rows, the runs (none for a thread a card, quiet row or Allow
+  stands for, `buildRuns`); `BuildSide`
   (`side.go`) the side list's counts and working dots. `html/template`
   pages and embedded assets (`templates/page.html`: page, today, cardfull,
   dock, archive, levels, connections, run, goal, goalrun, offbanner, side;
@@ -190,7 +210,10 @@ It sits here so threads that aren't about ox don't load it.
   guards, `mutating` in `guard.go` (every POST: per-start token from the
   page's `<meta name="ox-token">` in `X-Ox-Token`, same-origin loopback
   Origin, JSON). `cards.go`: `POST /cards/{id}/answer|edit|snooze|unsnooze|
-  unneeded|stop|undo|keep|items`, `POST /tracks`, `POST /drover/say`, and
+  unneeded|stop|undo|keep|items|open` (`open`: a Do card's Mac app,
+  `Server.OpenApp`), `POST /thread/{id}/unneeded|needed` (a quiet row's
+  Not needed and its Undo, `asks.Act` on `question:<id>`), `POST /tracks`,
+  `POST /drover/say`, and
   delivery: an answer
   goes to the thread (`continueThread`, as a reply does), the Drover chat
   that raised it, or the docked chat for a sourced Start; a busy asker gets
@@ -211,7 +234,8 @@ It sits here so threads that aren't about ox don't load it.
   everything" said to Drover (`stopWords`) turns the off switch on.
   `dock.go`: the dock. On Today it's Drover's chat (`Manager.Main`); on a
   track's page that track's chat (`ForTrack`), its note folded as "What
-  this chat keeps" (`ReadNote`) and the track's cards. Its plan pinned, a
+  this chat keeps" (`ReadNote`); it lists no cards, Today has each once.
+  Its plan pinned, a
   held message, New chat. `sayIn(track, pick, …)` is the one way his
   words reach a chat from a page (the dock and Today's Start box,
   `startOf`): a track's page goes to its chat (`Manager.SayIn` →
@@ -233,7 +257,7 @@ It sits here so threads that aren't about ox don't load it.
   run with its chat's state. A chat at `/chats/<id>`; New chat is `POST
   /chats/{id}/fresh`, and its stream sends `reset` when the session
   changes, so the page and the dock redraw from the new one; the dock
-  swaps in its fragment (`GET /dock`: the note's fold and the cards) when
+  swaps in its fragment (`GET /dock`: the note's fold) when
   a turn ends. A past session reads at `/chats/<id>/past/<stamp>`: no
   Undo, its raised cards as lines, no cards.js.
   A track chat shows in the runs only while it works or waits on a
@@ -478,7 +502,8 @@ It sits here so threads that aren't about ox don't load it.
   step with its brief at most `MaxRestarts` (2)
   times, then raises a card; every wait has a card (`ensureCard`, and
   `ThreadCards` for desktop threads waiting on him, asking the thread's own
-  question; never one whose question he set aside: `asks.Queue.Aside`;
+  question past the card gate, and withdrawing its own card for a wait the
+  gate stops (`cards.Retire`, `Auto`); never one whose question he set aside: `asks.Queue.Aside`;
   `CarriedOn` withdraws every open card a thread raised, a Merge card aside,
   once the thread had a turn in the app after it, `Config.Moved`: "you
   carried on in the app"); before a run closes a
@@ -534,6 +559,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── backups/         # Backup staging and the last upload (last.json)
 ├── parked/          # Threads left on purpose, with the next step
 ├── stops.md         # What a thread stops and asks Ashvin for
+├── stops.offered    # New default stops setup already added once
 ├── memory-check/    # Last memory audit and kept suggestions
 ├── memory.db        # Memory archive from before 1.0
 ├── memory/repos/    # Per-repo knowledge docs

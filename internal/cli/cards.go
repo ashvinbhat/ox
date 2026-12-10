@@ -8,7 +8,9 @@ import (
 
 	"github.com/ashvinbhat/ox/internal/asks"
 	"github.com/ashvinbhat/ox/internal/cards"
+	"github.com/ashvinbhat/ox/internal/desktop"
 	"github.com/ashvinbhat/ox/internal/drover"
+	"github.com/ashvinbhat/ox/internal/needs"
 	"github.com/ashvinbhat/ox/internal/stops"
 	"github.com/ashvinbhat/ox/internal/tracks"
 )
@@ -20,12 +22,17 @@ import (
 func syncCards(oxHome string, q asks.Queue, in asks.Inputs, threads []nowThread, dropped map[string]time.Time, now time.Time) {
 	list, _ := stops.Load(oxHome)
 	forked := forkedThreads(oxHome)
+	all, _ := cards.Load(oxHome)
 	src := cards.Sources{Gone: map[string]string{}, Snoozed: map[string]time.Time{}}
 	add := func(a asks.Ask) {
 		if a.Kind == asks.KindQuestion && forked[a.Thread] {
 			return // he replied in ox: the chat that continues it stands for it
 		}
-		if c, ok := cards.FromAsk(a, list); ok {
+		if a.Kind == asks.KindQuestion && !cards.Gate(a.What, list, all).OK() {
+			src.Gone[cards.SourceAsk+a.ID] = cards.Quiet // a quiet row, not a card
+			return
+		}
+		if c, ok := cards.FromAsk(a, list, all); ok {
 			src.Cards = append(src.Cards, c)
 		}
 	}
@@ -167,15 +174,80 @@ const (
 	settledSuffix   = "; still needed?"
 )
 
-// onCards puts the cards in the queue's place: what waits on him is the
-// open cards, first on their goals, not snoozed.
-func onCards(q asks.Queue, active, snoozed []cards.Card) asks.Queue {
+// chatAsk is a chat waiting on his Allow as `ox asks` and the brief list
+// it: answered in the chat, on its page.
+func chatAsk(c needs.Chat, track string) asks.Ask {
+	where := c.Title
+	if where == "" {
+		where = "chat " + c.ID
+	}
+	return asks.Ask{ID: chatAskPrefix + c.ID, Kind: asks.KindQuestion, What: "Allow: " + orWords(c.Question, "a step the chat wants to run"),
+		Where: where, Thread: c.Thread, Link: "/chats/" + c.ID, Track: track, Since: c.Since, Minutes: 1}
+}
+
+// chatAskPrefix marks a chat's Allow among the asks: answered in its chat.
+const chatAskPrefix = "chat:"
+
+func orWords(s, d string) string {
+	if strings.TrimSpace(s) == "" {
+		return d
+	}
+	return s
+}
+
+// onCards puts what needs him in the queue's place: the open cards, first
+// on their goals, not snoozed, then the chats waiting on his Allow; the
+// snoozed cards after.
+func onCards(q asks.Queue, l needs.List, snoozed []cards.Card, tracksOf map[string]string) asks.Queue {
 	q.Waiting, q.Snoozed = nil, nil
-	for _, c := range active {
-		q.Waiting = append(q.Waiting, askOf(c))
+	for _, it := range l.Items {
+		switch {
+		case it.Card != nil:
+			q.Waiting = append(q.Waiting, askOf(*it.Card))
+		case it.Chat != nil:
+			q.Waiting = append(q.Waiting, chatAsk(*it.Chat, tracksOf[it.Chat.Thread]))
+		}
 	}
 	for _, c := range snoozed {
 		q.Snoozed = append(q.Snoozed, askOf(c))
 	}
 	return q
+}
+
+// permitChats are the chats waiting on his Allow to run a step, from their
+// own files: ox serve keeps each one's state.
+func permitChats(oxHome string) []needs.Chat {
+	store := drover.NewStore(oxHome)
+	metas, _ := store.List()
+	var out []needs.Chat
+	for _, m := range metas {
+		if m.State != drover.StatePermit {
+			continue
+		}
+		evs, _ := store.Events(m.ID)
+		s := drover.Summarize(m, evs)
+		out = append(out, needs.Chat{ID: m.ID, Thread: m.Thread, Title: m.Title, Question: s.Card, Since: m.Updated})
+	}
+	return out
+}
+
+// waitingThreads are the desktop threads that ended their turn waiting on
+// him, as the one needs list reads them: with the words they ended on,
+// whether he set the question aside, and whether he carried it on in ox.
+func waitingThreads(threads []nowThread, aside []string, forked map[string]bool) []needs.Thread {
+	set := map[string]bool{}
+	for _, id := range aside {
+		if th, ok := strings.CutPrefix(id, "question:"); ok {
+			set[th] = true
+		}
+	}
+	var out []needs.Thread
+	for _, t := range threads {
+		if t.State != desktop.StateNeedsYou || t.Dropped {
+			continue
+		}
+		out = append(out, needs.Thread{ID: t.SessionID, Title: t.Title, Track: t.Track, Ask: askOrRecap(t), Since: t.LastActive,
+			Aside: set[t.SessionID], Forked: forked[t.SessionID]})
+	}
+	return out
 }

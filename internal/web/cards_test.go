@@ -436,7 +436,8 @@ func TestTheStartBoxHandsNewWorkToDrover(t *testing.T) {
 	}
 }
 
-// The dock talks to the one Drover chat; Ask Drover sends the card along.
+// The dock talks to the one Drover chat and lists no cards: Today has
+// them once. Ask Drover sends the card along.
 func TestTheDockTalksToTheOneDroverChat(t *testing.T) {
 	home := t.TempDir()
 	c := newChatServer(t, Inputs{}, func(s *Server) { s.OxHome = home; s.Load = fromStore(home, Inputs{}) })
@@ -444,10 +445,13 @@ func TestTheDockTalksToTheOneDroverChat(t *testing.T) {
 	c.s.Tick()
 	page := get(t, c.s.Handler(), "/").Body.String()
 	dock := element(page, strings.Index(page, `<aside class="card dock"`), "aside")
-	for _, want := range []string{"across every track", `<span class="dcard-q">Each page or the highest?</span>`, `data-where="drover"`, `id="dock-box"`} {
+	for _, want := range []string{"across every track", `id="dock-box"`} {
 		if !strings.Contains(dock, want) {
 			t.Errorf("the dock is missing %q:\n%s", want, dock)
 		}
+	}
+	if strings.Contains(dock, "Each page or the highest?") || !strings.Contains(page, `data-card="`+card.ID+`"`) {
+		t.Errorf("the card is in the dock, or not on Today:\n%s", dock)
 	}
 	res := c.post("/drover/say", map[string]string{"text": "which would you pick?", "card": card.ID})
 	var out struct{ Chat string }

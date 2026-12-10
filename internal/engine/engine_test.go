@@ -17,6 +17,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/goals"
+	"github.com/ashvinbhat/ox/internal/stops"
 )
 
 // The engine's tests drive real crew runs in throwaway git repos. Every
@@ -747,8 +748,8 @@ func TestAGoalsCardsWaitBehindItsOpenOne(t *testing.T) {
 
 func TestThreadCards(t *testing.T) {
 	since := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
-	waits := []ThreadWait{{ID: "local_a", Title: "Fix the sync", Track: "ox", Ask: "Keep pages he only follows, or drop them?", Since: since}, {ID: "local_b", Title: "Review", Since: since},
-		{ID: "local_c", Since: since}, {ID: "local_d", Since: since}, {ID: "local_e", Since: since}, {ID: "local_f", Since: since}}
+	waits := []ThreadWait{{ID: "local_a", Title: "Fix the sync", Track: "ox", Ask: "**Call:** keep pages he only follows, or drop them?", Since: since}, {ID: "local_b", Title: "Review", Ask: "Call: x?", Since: since},
+		{ID: "local_c", Ask: "Call: x?", Since: since}, {ID: "local_d", Ask: "Fact: which org?", Since: since}, {ID: "local_e", Ask: "Call: x?", Since: since}, {ID: "local_f", Ask: "Do: log in to AWS at https://aws.example.com", Since: since}}
 	all := []cards.Card{
 		{ID: "c1", State: cards.Open, Thread: "local_b"},
 		{ID: "c2", State: cards.Answered, Thread: "local_c", AnsweredAt: since.Add(time.Minute)},
@@ -758,19 +759,25 @@ func TestThreadCards(t *testing.T) {
 		{ID: "c6", State: cards.Withdrawn, Thread: "local_e", Updated: since.Add(time.Minute)},
 		{ID: "c7", State: cards.Withdrawn, Auto: true, Thread: "local_f", Updated: since.Add(time.Minute)},
 	}
-	raise, withdraw := ThreadCards(waits, all)
+	raise, withdraw, retire := ThreadCards(waits, all, stopList)
 	var got []string
 	for _, c := range raise {
 		got = append(got, c.Thread)
-		if c.Source != "engine:"+c.Thread || c.Goal != "thread:"+c.Thread || c.Kind != cards.Call {
+		if c.Source != "engine:"+c.Thread || c.Goal != "thread:"+c.Thread {
 			t.Errorf("a thread's card = %+v", c)
 		}
 	}
-	if q := raise[0].Question; q != "Keep pages he only follows, or drop them?" || raise[0].Where != "Fix the sync" {
-		t.Errorf("the card asks %q from %q, want the thread's own question", q, raise[0].Where)
+	if q := raise[0].Question; q != "Keep pages he only follows, or drop them?" || raise[0].Where != "Fix the sync" || raise[0].Kind != cards.Call {
+		t.Errorf("the card asks %s %q from %q, want the thread's own question and kind", raise[0].Kind, q, raise[0].Where)
 	}
-	if q := raise[1].Question; q != "A thread waits on you" {
-		t.Errorf("a thread with no question: %q", q)
+	if k := raise[1].Kind; k != cards.Fact {
+		t.Errorf("a Fact asked as %s", k)
+	}
+	if c := raise[2]; c.Kind != cards.Do || c.Link != "https://aws.example.com" || strings.Join(c.Options, ",") != "Done,Not needed" {
+		t.Errorf("a Do card = %+v", c)
+	}
+	if len(retire) != 0 {
+		t.Errorf("retired %q with every question kinded", retire)
 	}
 	if !slices.Equal(got, []string{"local_a", "local_d", "local_f"}) {
 		t.Errorf("raised for %q: a waiting thread with no card, one answered before it last moved, or one ox withdrew; never one he put away", got)
@@ -782,7 +789,9 @@ func TestThreadCards(t *testing.T) {
 
 func TestAThreadWaitingWithoutACardGetsOne(t *testing.T) {
 	r := newRig(t, nil, func(c *Config) {
-		c.Threads = func() []ThreadWait { return []ThreadWait{{ID: "local_x1", Title: "Sync fix", Since: time.Now()}} }
+		c.Threads = func() []ThreadWait {
+			return []ThreadWait{{ID: "local_x1", Title: "Sync fix", Ask: "Call: keep the pages?", Since: time.Now()}}
+		}
 	})
 	r.eng.Tick()
 	all, _ := cards.Load(r.home)
@@ -792,6 +801,47 @@ func TestAThreadWaitingWithoutACardGetsOne(t *testing.T) {
 	r.eng.Tick()
 	if all, _ := cards.Load(r.home); len(all) != 1 {
 		t.Error("a second card for the same thread")
+	}
+}
+
+var stopList = stops.Parse("- Send: x\n- Delete: x\n- Merge: x\n- Call: x\n- Fact: x\n- Do: x\n")
+
+// The card gate holds for the engine's thread cards too: a thread that
+// ended on words with no stop kind, or pointing at an open card, raises
+// none, and a card the engine raised for it before the gate goes, as ox's
+// own withdrawal (Auto), so the thread shows as a quiet row.
+func TestTheEngineGatesThreadCards(t *testing.T) {
+	since := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	all := []cards.Card{
+		{ID: "c1", State: cards.Open, Thread: "local_old", Source: "engine:local_old", Kind: cards.Call, Question: "What do you want to work on?"},
+		{ID: "c9", State: cards.Open, Source: "cli", Kind: cards.Fact, Question: "Which org?"},
+	}
+	waits := []ThreadWait{
+		{ID: "local_old", Ask: "What do you want to work on?", Since: since},
+		{ID: "local_plain", Ask: "Should I go on?", Since: since},
+		{ID: "local_ptr", Ask: "Call: answer card c9 first", Since: since},
+	}
+	raise, withdraw, retire := ThreadCards(waits, all, stopList)
+	if len(raise) != 0 || len(withdraw) != 0 || !slices.Equal(retire, []string{"c1"}) {
+		t.Errorf("raise %+v, withdraw %v, retire %v", raise, withdraw, retire)
+	}
+
+	r := newRig(t, nil, func(c *Config) {
+		c.Threads = func() []ThreadWait {
+			return []ThreadWait{{ID: "local_x1", Title: "Sync fix", Ask: "What do you want to work on?", Since: time.Now()}}
+		}
+	})
+	old, err := cards.Add(r.home, cards.Card{Kind: cards.Call, Question: "What do you want to work on?", Thread: "local_x1", Source: "engine:local_x1"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.eng.Tick()
+	got := r.card(old.ID)
+	if got.State != cards.Withdrawn || !got.Auto || got.Why != cards.Quiet {
+		t.Errorf("the engine's card from before the gate: %s auto=%v %q", got.State, got.Auto, got.Why)
+	}
+	if all, _ := cards.Load(r.home); len(all) != 1 {
+		t.Errorf("a new card for a thread that ended on words: %+v", all)
 	}
 }
 
@@ -1107,7 +1157,8 @@ func TestARunStartsFromWhatOriginMerged(t *testing.T) {
 }
 
 // A builder that reports it couldn't finish raises a card with its own
-// account of what's in the way, not a generic error.
+// account of what's in the way, not a generic error, folded under a plain
+// headline: the raw words never headline the card.
 func TestAFailedTurnsCardSaysWhatTheAgentSaid(t *testing.T) {
 	r := newRig(t, []turn{{stream: checkFail}})
 	g := r.goal()
@@ -1116,8 +1167,8 @@ func TestAFailedTurnsCardSaysWhatTheAgentSaid(t *testing.T) {
 	run := r.run(f, g.ID+"-1")
 	all, _ := cards.Load(r.home)
 	for _, c := range all {
-		if c.ID == run.Card && !strings.Contains(c.Question, "Run 1 stopped short: TestRoles fails: the second page loses its role. Try again?") {
-			t.Errorf("the card = %q", c.Question)
+		if c.ID == run.Card && (c.Question != "Run 1 stopped short. Try again?" || !strings.Contains(c.Full, "TestRoles fails: the second page loses its role")) {
+			t.Errorf("the card = %q, in full %q", c.Question, c.Full)
 		}
 	}
 	if logged(run, "its turn ended short: TestRoles fails") != 1 {

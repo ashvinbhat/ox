@@ -114,6 +114,15 @@ func goalRuns(in Inputs, names map[string]string, now time.Time) (runs, finished
 	return runs, finished
 }
 
+// onCard names the card a goal waits on, which Today lists above its
+// row: the row never says it's his turn too.
+func onCard(words, id string) string {
+	if id == "" {
+		return words + " above"
+	}
+	return words + " " + id + " above"
+}
+
 // goalState is a goal in a line, from the run that most needs him.
 func goalState(g goals.Goal, off bool, live map[string]engine.Live) (string, string) {
 	switch {
@@ -122,7 +131,7 @@ func goalState(g goals.Goal, off bool, live map[string]engine.Live) (string, str
 	case g.State == goals.Stopped:
 		return "stopped: " + orDefault(g.Why, "you stopped it"), dotDone
 	case g.Approved.IsZero():
-		return "waiting on your Go on its brief", dotWaiting
+		return onCard("its brief waits on card", g.Card), dotQuiet
 	case g.State == goals.Parked:
 		return "parked by you", dotParked
 	}
@@ -140,9 +149,9 @@ func goalState(g goals.Goal, off bool, live map[string]engine.Live) (string, str
 	n := fmt.Sprintf("run %d", best.N)
 	switch best.State {
 	case goals.Waiting:
-		return n + " waits on your card", dotWaiting
+		return onCard(n+" waits on card", best.Card), dotQuiet
 	case goals.Review:
-		return n + "'s PR waits on you to merge", dotReview
+		return onCard(n+"'s PR waits on Merge card", best.Card), dotReview
 	case goals.Flying:
 		return "you're flying " + n, dotWorking
 	case goals.Checking:
