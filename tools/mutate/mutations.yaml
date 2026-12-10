@@ -1814,3 +1814,13 @@
   file: internal/web/steps.go
   from: "c.Step = base + \"/steps/\" + c.Key()"
   to: "c.Step = \"\""
+
+- why: only a user line carries a call's result; a transcript blob never does
+  file: internal/drover/step.go
+  from: "case l.Type == \"user\" && b.Type == \"tool_result\":"
+  to: "case b.Type == \"tool_result\":"
+
+- why: a step's raw line holding other calls is cut to its own block
+  file: internal/drover/step.go
+  from: "if len(keep) == len(blocks) {"
+  to: "if true {"

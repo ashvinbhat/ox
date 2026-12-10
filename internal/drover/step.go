@@ -120,6 +120,22 @@ func (l stepLine) blocks() []block {
 	return out
 }
 
+// calls are the calls a line makes and the results it carries: a call
+// only on an assistant line, a result only on a user line. No other line
+// is a call's own: the transcript's api-request-blob lines keep whole
+// messages, every result of a parallel batch in one.
+func (l stepLine) calls() (uses, results []block) {
+	for _, b := range l.blocks() {
+		switch {
+		case l.Type == "assistant" && b.Type == "tool_use":
+			uses = append(uses, b)
+		case l.Type == "user" && b.Type == "tool_result":
+			results = append(results, b)
+		}
+	}
+	return uses, results
+}
+
 // callFor says whether a line makes the call (a tool_use with its id) or
 // answers it (a tool_result for it).
 func callFor(line []byte, id string) (use, result bool) {
@@ -127,15 +143,48 @@ func callFor(line []byte, id string) (use, result bool) {
 	if json.Unmarshal(line, &l) != nil {
 		return false, false
 	}
-	for _, b := range l.blocks() {
-		switch {
-		case b.Type == "tool_use" && b.ID == id:
-			use = true
-		case b.Type == "tool_result" && b.ToolUseID == id:
-			result = true
-		}
+	uses, results := l.calls()
+	for _, b := range uses {
+		use = use || b.ID == id
+	}
+	for _, b := range results {
+		result = result || b.ToolUseID == id
 	}
 	return use, result
+}
+
+// ownLine is a line cut to this call's own block when it holds others
+// too, so a step's raw lines never carry another call's input or output.
+func ownLine(line []byte, id string) []byte {
+	var l map[string]json.RawMessage
+	var msg map[string]json.RawMessage
+	var blocks []json.RawMessage
+	if json.Unmarshal(line, &l) != nil || json.Unmarshal(l["message"], &msg) != nil ||
+		json.Unmarshal(msg["content"], &blocks) != nil || len(blocks) < 2 {
+		return line
+	}
+	var keep []json.RawMessage
+	for _, raw := range blocks {
+		var b block
+		if json.Unmarshal(raw, &b) == nil && (b.ID == id || b.ToolUseID == id) {
+			keep = append(keep, raw)
+		}
+	}
+	if len(keep) == len(blocks) {
+		return line
+	}
+	var err error
+	if msg["content"], err = json.Marshal(keep); err != nil {
+		return nil
+	}
+	if l["message"], err = json.Marshal(msg); err != nil {
+		return nil
+	}
+	out, err := json.Marshal(l)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 // FromLines is a step from the line that made a call and the one that
@@ -144,19 +193,21 @@ func FromLines(use, result []byte, id string) Detail {
 	var d Detail
 	var l stepLine
 	if use != nil && json.Unmarshal(use, &l) == nil {
-		for _, b := range l.blocks() {
-			if b.Type == "tool_use" && b.ID == id {
+		uses, _ := l.calls()
+		for _, b := range uses {
+			if b.ID == id {
 				d.setCall(b.Name, b.Input)
 				break
 			}
 		}
-		d.Raw = append(d.Raw, clipRaw(use))
+		d.Raw = append(d.Raw, clipRaw(ownLine(use, id)))
 	}
 	if result != nil {
 		var r stepLine
 		if json.Unmarshal(result, &r) == nil {
-			for _, b := range r.blocks() {
-				if b.Type == "tool_result" && b.ToolUseID == id {
+			_, results := r.calls()
+			for _, b := range results {
+				if b.ToolUseID == id {
 					d.setOutput(toolText(b.Content), b.IsError)
 					break
 				}
@@ -172,7 +223,7 @@ func FromLines(use, result []byte, id string) Detail {
 				d.Why = r.Decision.words()
 			}
 		}
-		d.Raw = append(d.Raw, clipRaw(result))
+		d.Raw = append(d.Raw, clipRaw(ownLine(result, id)))
 	}
 	return d
 }
@@ -451,13 +502,12 @@ func LineCalls(raw []byte) (uses, results []string) {
 	if len(raw) == 0 || json.Unmarshal(raw, &l) != nil {
 		return nil, nil
 	}
-	for _, b := range l.blocks() {
-		switch b.Type {
-		case "tool_use":
-			uses = append(uses, b.ID)
-		case "tool_result":
-			results = append(results, b.ToolUseID)
-		}
+	us, rs := l.calls()
+	for _, b := range us {
+		uses = append(uses, b.ID)
+	}
+	for _, b := range rs {
+		results = append(results, b.ToolUseID)
 	}
 	return uses, results
 }

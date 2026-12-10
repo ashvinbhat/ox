@@ -84,6 +84,47 @@ func TestStepReadsTheCallWholeFromTheTranscript(t *testing.T) {
 	}
 }
 
+// A step's lines are its own: the transcript's api-request-blob lines
+// (whole messages, every result of a parallel batch in one) are never a
+// call's, even ahead of its real lines, and a line holding other calls
+// is cut to this one's block. Another call's output never shows in Raw.
+func TestAStepsRawCarriesOnlyItsOwnCall(t *testing.T) {
+	blob := func(role string, blocks ...any) []byte {
+		return jsonLine(t, map[string]any{"type": "api-request-blob", "hash": "h-" + role, "message": map[string]any{"role": role, "content": blocks}})
+	}
+	readA := map[string]any{"type": "tool_use", "id": "toolu_a", "name": "Read", "input": map[string]any{"file_path": "/repo/main.go"}}
+	readB := map[string]any{"type": "tool_use", "id": "toolu_b", "name": "Read", "input": map[string]any{"file_path": "/repo/notes.txt"}}
+	outA := map[string]any{"type": "tool_result", "tool_use_id": "toolu_a", "content": "package main"}
+	outB := map[string]any{"type": "tool_result", "tool_use_id": "toolu_b", "content": "pin 4417 for the vault"}
+	use, res := useLine(t, "toolu_a", "Read", map[string]any{"file_path": "/repo/main.go"}), resultLine(t, "toolu_a", "package main", false, nil)
+	u, r, err := FindCallIn(writeLines(t, blob("assistant", readA, readB), blob("user", outA, outB), use, res), "toolu_a")
+	if err != nil || string(u) != string(use) || string(r) != string(res) {
+		t.Fatalf("FindCall took a blob line: %s / %s, %v", u, r, err)
+	}
+	both := jsonLine(t, map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{outA, outB}}})
+	d := FromLines(use, both, "toolu_a")
+	raw := strings.Join(d.Raw, "\n")
+	if d.Output != "package main" || len(d.Raw) != 2 || strings.Contains(raw, "4417") || !strings.Contains(raw, "package main") {
+		t.Errorf("output %q, raw %s", d.Output, raw)
+	}
+	if _, ok := TranscriptStep(writeLines(t, blob("assistant", readB), blob("user", outB)), "toolu_b", Guard{}); ok {
+		t.Error("a call only a blob line holds opened")
+	}
+}
+
+func writeLines(t *testing.T, lines ...[]byte) string {
+	t.Helper()
+	var file []byte
+	for _, l := range lines {
+		file = append(append(file, l...), '\n')
+	}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(path, file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // Without Claude Code's own patch, an edit's diff comes from its input:
 // the old text out and the new in, each pair of a MultiEdit, or a whole
 // file written. A long output is cut at stepMax and says by how much.

@@ -419,7 +419,9 @@ It sits here so threads that aren't about ox don't load it.
   words; harness noise is dropped. A step (`Step.ID`, its tool_use id)
   opens to a `Detail` (`step.go`): the call and its result from the
   transcript (`TranscriptStep`, output to 256 KB, `structuredPatch` or the
-  edit's input as the diff, `permissionDecision` as why it ran), else
+  edit's input as the diff, `permissionDecision` as why it ran; only
+  assistant and user lines are a call's, never `api-request-blob`, and
+  `ownLine` cuts a line to the call's block), else
   ox's log (`Manager.Step`, `stepchat.go`, ox's own verdict first). Every
   Detail goes through `Guard.Keep` (`stepguard.go`): a step whose input,
   command or command words name a path the `secrets` rules deny shows
