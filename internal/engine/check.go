@@ -16,6 +16,7 @@ type CheckInput struct {
 	DoneWhen string
 	Brief    string
 	N        int // which run of the goal it is
+	Runs     int // how many runs the goal has
 	Run      string
 	RunBrief string
 	Steps    []string
@@ -25,10 +26,25 @@ type CheckInput struct {
 // checkInput takes a checker's input from the goal and the run's brief.
 func checkInput(g goals.Goal, r goals.Run, base string) CheckInput {
 	return CheckInput{Goal: g.Title, EndState: g.EndState, DoneWhen: g.DoneWhen, Brief: g.Brief,
-		N: r.N, Run: r.Title, RunBrief: r.Brief, Steps: r.Steps, Base: base}
+		N: r.N, Runs: len(g.Runs), Run: r.Title, RunBrief: r.Brief, Steps: r.Steps, Base: base}
 }
 
-// CheckPrompt is the fresh checker's whole prompt.
+// codeSteps are the steps a checker judges: all but those asking for a
+// commit, a push or a PR, which ox does itself once the check passes. A
+// goal written before ox refused them may still hold one.
+func codeSteps(steps []string) []string {
+	var out []string
+	for _, s := range steps {
+		if !goals.AsksForPR(s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// CheckPrompt is the fresh checker's whole prompt. It judges the code
+// against done when, never against a PR: ox puts the PR up only once the
+// check passes.
 func CheckPrompt(in CheckInput) string {
 	var s strings.Builder
 	s.WriteString("You're the fresh check in ox. Another agent made one change toward a goal. You didn't see it work and you won't hear its account: judge the change only by what it was asked to do, the diff and the repo.\n\n")
@@ -36,14 +52,17 @@ func CheckPrompt(in CheckInput) string {
 	if b := strings.TrimSpace(in.RunBrief); b != "" {
 		fmt.Fprintf(&s, "%s\n", b)
 	}
-	if len(in.Steps) > 0 {
+	if steps := codeSteps(in.Steps); len(steps) > 0 {
 		s.WriteString("\nIts steps:\n")
-		for i, st := range in.Steps {
+		for i, st := range steps {
 			fmt.Fprintf(&s, "%d. %s\n", i+1, st)
 		}
 	}
-	s.WriteString("\nThe goal, for background only: earlier runs did other parts of it and later runs will do the rest, so don't fail this change for parts its steps don't cover.\n")
-	fmt.Fprintf(&s, "End state: %s\nDone when: %s\n", in.EndState, in.DoneWhen)
+	fmt.Fprintf(&s, "\nDone when: %s\n", in.DoneWhen)
+	if in.Runs > 1 {
+		s.WriteString("This is one run of several: earlier runs did other parts of the goal and later runs will do the rest. Judge done when only for the parts its steps cover.\n")
+	}
+	fmt.Fprintf(&s, "\nThe goal, for background:\nEnd state: %s\n", in.EndState)
 	if b := strings.TrimSpace(in.Brief); b != "" {
 		fmt.Fprintf(&s, "The goal's brief:\n%s\n", b)
 	}
@@ -53,7 +72,8 @@ How to check:
 - Run the repo's whole test suite the way CI would, with no filter (for Go: go test ./... without -run). A test that fails anywhere fails the change, even one it didn't touch: name it.
 - Then a live check: run what the change touched the way its user would (the command, the page, the endpoint) and see it do what its steps say.
 - Don't fix anything, commit or push. You only judge.
-- Fail it when a test fails, the live check doesn't show what its steps say, or the diff leaves out one of its steps. Code it touched outside its steps doesn't fail it: name it in the summary.
+- Judge the code against done when. Fail it when a test fails, the code doesn't do what done when asks of it, the live check doesn't show what its steps say, or the diff leaves out one of its steps. Code it touched outside its steps doesn't fail it: name it in the summary.
+- ox commits, pushes and opens the PR itself, and only once this check passes. A commit, a push, a PR or the PR's CI is never part of what you judge: where done when, the end state or a brief asks for one, skip that part and never fail the change for it.
 - End your last message with this block, JSON inside:
 <ox-report>
 {"status": "done", "summary": "the test command you ran and its result, then the live check and what you saw, in a sentence or two", "unsure": ["anything you couldn't check"]}

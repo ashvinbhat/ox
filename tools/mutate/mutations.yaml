@@ -1714,3 +1714,48 @@
   file: internal/drover/across.go
   from: "names = append(names, aboveOnly...)"
   to: "names = append(names)"
+
+- why: a PR step is found where a line orders one or says one is up
+  file: internal/goals/goals.go
+  from: "func AsksForPR(s string) bool { return prAsk.MatchString(s) }"
+  to: "func AsksForPR(s string) bool { return false }"
+
+- why: a run's steps never ask for a commit, push or PR
+  file: internal/goals/goals.go
+  from: "if err := noPR(fmt.Sprintf(\"step %d\", i+1), s, \"leave it out\"); err != nil {"
+  to: "if err := noPR(fmt.Sprintf(\"step %d\", i+1), s[:0], \"leave it out\"); err != nil {"
+
+- why: a goal's end state and done-when never ask for a commit, push or PR
+  file: internal/goals/goals.go
+  from: "if err := noPR(f[0], f[1], f[2]); err != nil {"
+  to: "if err := noPR(f[0], \"\", f[2]); err != nil {"
+
+- why: the fresh check never sees a PR step
+  file: internal/engine/check.go
+  from: "if steps := codeSteps(in.Steps); len(steps) > 0 {"
+  to: "if steps := in.Steps; len(steps) > 0 {"
+
+- why: the fresh check never fails a change for a missing PR
+  file: internal/engine/check.go
+  from: "- ox commits, pushes and opens the PR itself, and only once this check passes."
+  to: "-"
+
+- why: a builder skips a PR its brief asks for, without asking
+  file: internal/crew/brief.go
+  from: " If the brief asks for one, that part is ox's: skip it, and don't ask about it."
+  to: ""
+
+- why: a failed PR step tries twice more before it asks
+  file: internal/engine/engine.go
+  from: "PublishTries = 3"
+  to: "PublishTries = 1"
+
+- why: a PR that won't go up asks in plain words, the command folded under Details
+  file: internal/engine/turns.go
+  from: "e.waitDetail(g, r, now, doesPublish, q, failDetail(err), optRetry, optStop)"
+  to: "e.waitDetail(g, r, now, doesPublish, q+\" \"+err.Error(), \"\", optRetry, optStop)"
+
+- why: the off switch holds a PR step between its tries
+  file: internal/engine/turns.go
+  from: "if e.held(a) {"
+  to: "if false {"

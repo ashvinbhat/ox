@@ -321,6 +321,38 @@ var (
 	trackRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 )
 
+// prAsk matches a line that asks for ox's own part of a run: a commit, a
+// push, or its PR. It looks for an order (at the line's start, after
+// punctuation, or after "and" or "then") or a claim that the PR is up, so
+// a goal about PRs ("Today shows each open PR") still reads as code.
+var prAsk = func() *regexp.Regexp {
+	lead := `(?:^|[,;:.(*_` + "`" + `-]\s*|\b(?:and|then|finally|also)\s+)`
+	art := `(?:(?:a|an|the|its|this|his|your)\s+)?(?:(?:new|draft)\s+)?`
+	pr := `(?:pr|pull\s+request|merge\s+request)\b`
+	return regexp.MustCompile(`(?i)` + strings.Join([]string{
+		lead + `(?:open|raise|create|submit|put\s+up)\s+` + art + pr,
+		lead + `put\s+` + art + pr + `\s+up\b`,
+		lead + `(?:a|an|the|its)\s+(?:(?:new|draft)\s+)?` + pr + `\s+(?:is|gets|has\s+been)\s+(?:open|opened|up|raised|created|submitted)\b`,
+		lead + `(?:push|commit)\s+(?:(?:the|a|its|this|your|all)\s+)?(?:branch|changes?|commits?|code|work|fix|it|to\s+(?:origin|github|main))\b`,
+		`\b(?:gh\s+pr\s+create|git\s+(?:commit|push))\b`,
+	}, "|"))
+}()
+
+// AsksForPR says whether a line asks for a commit, a push or a PR. ox does
+// all three itself once a run's fresh check passes, so a step, end state
+// or done-when that asks for one trips the run: the builder may not do it,
+// and the check fails the run without it.
+func AsksForPR(s string) bool { return prAsk.MatchString(s) }
+
+// noPR refuses a line that asks for ox's own part of a run, saying what to
+// write instead.
+func noPR(what, line, instead string) error {
+	if !AsksForPR(line) {
+		return nil
+	}
+	return fmt.Errorf("%s asks for a commit, push or PR (%q): ox does those itself once the fresh check passes, so %s", what, line, instead)
+}
+
 // ValidID says whether id has a goal's shape: g3.
 func ValidID(id string) bool { return goalID.MatchString(id) }
 
@@ -384,6 +416,11 @@ func (g *Goal) check() error {
 	}
 	if fi, err := os.Stat(g.Repo); err != nil || !fi.IsDir() {
 		return fmt.Errorf("repo %s isn't a folder", g.Repo)
+	}
+	for _, f := range [][3]string{{"the end state", g.EndState, "say what's true of the code instead"}, {"done-when", g.DoneWhen, "name the checks that pass instead"}} {
+		if err := noPR(f[0], f[1], f[2]); err != nil {
+			return err
+		}
 	}
 	if g.Agent == "" {
 		g.Agent = "claude"
@@ -449,6 +486,11 @@ func (g *Goal) addRun(rs RunSpec, now time.Time) (Run, error) {
 	}
 	if len(steps) == 0 {
 		steps = []string{rs.Title}
+	}
+	for i, s := range steps {
+		if err := noPR(fmt.Sprintf("step %d", i+1), s, "leave it out"); err != nil {
+			return Run{}, err
+		}
 	}
 	n := 1
 	for _, r := range g.Runs {

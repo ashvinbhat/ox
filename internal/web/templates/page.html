@@ -162,7 +162,7 @@
 {{- with $v.Undo}}<dt>Undo</dt><dd>{{.}}</dd>{{end}}
 {{- if $v.Where}}<dt>From</dt><dd>{{$v.Where}}{{if $v.Open}} · <a href="{{href $v.Open}}">Open it</a>{{end}}</dd>{{end}}
 </dl>
-{{- with $v.Detail}}<details class="cdetail"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>Details: the exact change</summary><pre>{{.}}</pre></details>{{end}}
+{{- with $v.Detail}}<details class="cdetail"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>Details</summary><pre>{{.}}</pre></details>{{end}}
 {{- if $v.Behind}}<p class="sub">{{if eq $v.Behind 1}}1 more card on this goal waits{{else}}{{$v.Behind}} more cards on this goal wait{{end}} behind this one.</p>{{end}}
 {{- if $v.Unneeded}}<p class="sub">You said ox didn't need to ask you this. Answer it anyway; ox learns from it later.</p>{{end}}
 <div class="actions cbtns">
