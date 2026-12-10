@@ -175,7 +175,8 @@ type CardView struct {
 	Full string `json:"full,omitempty"`
 	App  string `json:"app,omitempty"`
 	// Label names what the card is in his words ("Needs your OK", "Plan")
-	// over its kind; Detail is the exact change, folded under Details;
+	// over its kind; Detail is the exact change, or a failure's command and
+	// what it said, folded under Details;
 	// Steps a plan's steps; Facts what a goal's Start card says it does;
 	// PlanChat the chat whose plan Change the plan goes to.
 	Label    string       `json:"label,omitempty"`

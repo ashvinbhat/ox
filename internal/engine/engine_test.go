@@ -92,7 +92,7 @@ func newRig(t *testing.T, turns []turn, opts ...func(*Config)) *rig {
 	r.cfg = Config{Home: r.home,
 		Agent:   func(name string) (crew.Agent, error) { return crew.NewAgent(name, crew.Options{Bin: bin}) },
 		Policy:  crew.Policy{CodexLogin: notSignedIn},
-		Publish: r.pub, Tasks: r.tasks, Fly: r.fly}
+		Publish: r.pub, Tasks: r.tasks, Fly: r.fly, RetryAfter: time.Millisecond}
 	for _, o := range opts {
 		o(&r.cfg)
 	}
@@ -199,6 +199,16 @@ func (r *rig) card(id string) cards.Card {
 		r.t.Fatalf("card %s: %v", id, err)
 	}
 	return c
+}
+
+// cards is every card raised so far.
+func (r *rig) cards() []cards.Card {
+	r.t.Helper()
+	all, err := cards.Load(r.home)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return all
 }
 
 // answer is his answer on Today: the card, then the engine told at once.
@@ -381,10 +391,36 @@ func TestTheCheckerNeverGetsTheBuildersNotes(t *testing.T) {
 			t.Errorf("the checker's prompt carries %s", m)
 		}
 	}
-	for _, want := range []string{"run 2 of the goal \"Roles\": Keep roles", "for background only", "brief", "run brief", "1. one", "2. two", "git diff abc123..HEAD", "whole test suite", "with no filter", "Don't fix anything"} {
+	for _, want := range []string{"run 2 of the goal \"Roles\": Keep roles", "The goal, for background", "brief", "run brief", "1. one", "2. two", "git diff abc123..HEAD", "whole test suite", "with no filter", "Don't fix anything"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("the checker's prompt lacks %q", want)
 		}
+	}
+}
+
+// The check judges the code against done when, never against a PR: ox
+// puts the PR up only once the check passes. A goal written before ox
+// refused PR steps still holds one, and the checker never sees it.
+func TestTheCheckJudgesTheCodeNeverAPR(t *testing.T) {
+	g := goals.Goal{Title: "Reverse", EndState: "Reverse has a test", DoneWhen: "go test ./... passes and a PR is open", Brief: "Add Reverse.",
+		Runs: []goals.Run{{N: 1}}}
+	run := goals.Run{N: 1, Title: "Add Reverse", Steps: []string{"Add Reverse with a test", "Open a PR from a branch off main"}}
+	p := CheckPrompt(checkInput(g, run, "abc123"))
+	if strings.Contains(p, "Open a PR from a branch off main") || !strings.Contains(p, "1. Add Reverse with a test\n\n") {
+		t.Errorf("the checker was given a PR step:\n%s", p)
+	}
+	for _, want := range []string{"Done when: go test ./... passes and a PR is open", "Judge the code against done when.",
+		"ox commits, pushes and opens the PR itself, and only once this check passes", "never fail the change for it"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the checker's prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(p, "one run of several") {
+		t.Error("a goal's only run was judged as one of several")
+	}
+	g.Runs = append(g.Runs, goals.Run{N: 2})
+	if p := CheckPrompt(checkInput(g, run, "abc123")); !strings.Contains(p, "Judge done when only for the parts its steps cover") {
+		t.Error("one run of several was judged against the whole goal")
 	}
 }
 
@@ -475,6 +511,100 @@ func TestTheCheckRunsOnCodexOnHisSignIn(t *testing.T) {
 	}
 	if strings.HasPrefix(r.recorded("args", 1), "exec\n") {
 		t.Error("the builder ran on codex")
+	}
+}
+
+// A PR step that fails tries again, twice, before it asks him: a push or
+// GitHub can fail for a moment.
+func TestAFailedPRStepTriesTwiceMoreBeforeItAsks(t *testing.T) {
+	r := newRig(t, []turn{{stream: stepsDone, edit: "README.md"}, {stream: checkPass}})
+	blip := &CmdError{What: "gh pr create", Line: "gh pr create --head crew/x", Out: "HTTP 502: Bad Gateway"}
+	r.pub.failNext(blip, blip)
+	g := r.goal()
+	r.answer(g.Card, "Start")
+	f := r.until("the Merge card", func(f goals.File) bool {
+		_, run := f.Run(g.ID + "-1")
+		return run.State == goals.Review && run.Card != ""
+	})
+	run := r.run(f, g.ID+"-1")
+	if tries, prs := r.pub.count(); tries != 3 || prs != 1 || r.card(run.Card).Kind != cards.Merge {
+		t.Fatalf("tries %d, PRs %d, card %+v", tries, prs, r.card(run.Card))
+	}
+	if logged(run, "PR try 1 of 3 failed: gh pr create: HTTP 502") != 1 || logged(run, "PR try 2 of 3 failed") != 1 {
+		t.Errorf("the run's log doesn't show the failed tries: %+v", run.Log)
+	}
+	for _, c := range r.cards() {
+		if c.Source == "engine:"+run.ID && c.Kind != cards.Merge {
+			t.Errorf("a card went up before the third try: %+v", c)
+		}
+	}
+}
+
+// The off switch holds a PR step between its tries: the run pauses before
+// the PR with no card, and puts it up once he turns everything back on.
+func TestStopEverythingHoldsAPRStepBetweenTries(t *testing.T) {
+	r := newRig(t, []turn{{stream: stepsDone, edit: "README.md"}, {stream: checkPass}},
+		func(c *Config) { c.RetryAfter = time.Second })
+	r.pub.failNext(&CmdError{What: "git push", Line: "git push --set-upstream origin crew/x", Out: "Connection reset by peer"})
+	g := r.goal()
+	r.answer(g.Card, "Start")
+	r.until("the first PR try", func(goals.File) bool { tries, _ := r.pub.count(); return tries == 1 })
+	if err := r.eng.StopEverything("today"); err != nil {
+		t.Fatal(err)
+	}
+	f := r.until("the run paused before the PR", r.state(g.ID+"-1", goals.Paused))
+	run := r.run(f, g.ID+"-1")
+	if logged(run, "paused before the PR: everything is stopped") != 1 || run.Card != "" {
+		t.Errorf("log %+v, card %q", run.Log, run.Card)
+	}
+	r.ticks(10)
+	if tries, prs := r.pub.count(); tries != 1 || prs != 0 {
+		t.Fatalf("while everything is stopped: tries %d, PRs %d", tries, prs)
+	}
+	if err := r.eng.TurnOn(); err != nil {
+		t.Fatal(err)
+	}
+	r.until("the Merge card", func(f goals.File) bool {
+		_, run := f.Run(g.ID + "-1")
+		return run.State == goals.Review && run.PR != "" && run.Card != ""
+	})
+	if tries, prs := r.pub.count(); tries != 2 || prs != 1 {
+		t.Errorf("after he turned it on: tries %d, PRs %d", tries, prs)
+	}
+}
+
+// After three failed tries the card says so in plain words; the command
+// and what it said fold under Details, never in the headline. His Try
+// again puts it up.
+func TestAPRThatWontGoUpAsksInPlainWords(t *testing.T) {
+	r := newRig(t, []turn{{stream: stepsDone, edit: "README.md"}, {stream: checkPass}})
+	raw := &CmdError{What: "gh pr create", Line: `gh pr create --head crew/20261209-1 --title "Keep a role per page" --body "Run 1 of the goal…"`,
+		Out: "pull request create failed: GraphQL: No commits between main and crew/20261209-1 (createPullRequest)"}
+	r.pub.failNext(raw, raw, raw)
+	g := r.goal()
+	r.answer(g.Card, "Start")
+	f := r.until("a card after three tries", r.waiting(g.ID+"-1"))
+	r.waitsHaveCards(f)
+	run := r.run(f, g.ID+"-1")
+	c := r.card(run.Card)
+	if c.Question != "Run 1's PR didn't go up after 3 tries. Try again?" || !slices.Equal(c.Options, []string{"Try again", "Stop it"}) {
+		t.Errorf("the card = %+v", c)
+	}
+	for _, w := range []string{"gh pr create", "GraphQL", "crew/"} {
+		if strings.Contains(c.Question, w) {
+			t.Errorf("the headline carries %q: %q", w, c.Question)
+		}
+	}
+	if !strings.Contains(c.Detail, "Ran: "+raw.Line) || !strings.Contains(c.Detail, "It said:\n"+raw.Out) {
+		t.Errorf("Details = %q", c.Detail)
+	}
+	r.answer(run.Card, "Try again")
+	f = r.until("the Merge card", func(f goals.File) bool {
+		_, run := f.Run(g.ID + "-1")
+		return run.State == goals.Review && run.PR != "" && run.Card != ""
+	})
+	if tries, prs := r.pub.count(); tries != 4 || prs != 1 {
+		t.Errorf("after his Try again: tries %d, PRs %d", tries, prs)
 	}
 }
 
@@ -812,7 +942,7 @@ func TestGHNeverMerges(t *testing.T) {
 	if err != nil || url != "https://github.com/example/scratch/pull/7" {
 		t.Fatalf("Publish = %q, %v", url, err)
 	}
-	if git(t, origin, "rev-parse", "crew/r1") == "" {
+	if git(t, origin, "--git-dir=.", "rev-parse", "crew/r1") == "" {
 		t.Error("the branch wasn't pushed")
 	}
 	if s, err := gh.State(ctx, url); err != nil || s != "MERGED" {
@@ -829,17 +959,72 @@ func TestGHNeverMerges(t *testing.T) {
 	}
 }
 
+// A gh command that fails says which command it was, the whole line with
+// the PR's body clipped, and all it said, for the card to fold.
+func TestAFailedGHCommandSaysWhatRanAndWhatItSaid(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("FAKE_GH_LOG", filepath.Join(t.TempDir(), "gh.log"))
+	t.Setenv("FAKE_GH_FAIL_CREATE", "pull request create failed: GraphQL: No commits between main and crew/r1")
+	bin, _ := filepath.Abs("testdata/fakegh")
+	repo := newRepo(t)
+	origin := t.TempDir()
+	git(t, origin, "init", "-q", "--bare")
+	git(t, repo, "remote", "add", "origin", origin)
+	git(t, repo, "checkout", "-q", "-b", "crew/r1")
+	body := strings.Repeat("A long body. ", 40)
+	_, err := GH{Bin: bin}.Publish(context.Background(), PR{Repo: repo, Worktree: repo, Branch: "crew/r1", Base: "main", Title: "Keep roles", Body: body})
+	var ce *CmdError
+	if !errors.As(err, &ce) {
+		t.Fatalf("Publish = %v, want a *CmdError", err)
+	}
+	if ce.What != "gh pr create" || err.Error() != "gh pr create: pull request create failed: GraphQL: No commits between main and crew/r1" {
+		t.Errorf("error = %q (%q)", err, ce.What)
+	}
+	if !strings.HasPrefix(ce.Line, `gh pr create --head crew/r1 --title "Keep roles" --body "A long body.`) || strings.Contains(ce.Line, body) || !strings.HasSuffix(ce.Line, "--base main") {
+		t.Errorf("line = %q", ce.Line)
+	}
+	if ce.Out != "pull request create failed: GraphQL: No commits between main and crew/r1" {
+		t.Errorf("out = %q", ce.Out)
+	}
+	git(t, repo, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	_, err = GH{Bin: bin}.Publish(context.Background(), PR{Repo: repo, Worktree: repo, Branch: "crew/r1", Title: "Keep roles", Body: "b"})
+	if !errors.As(err, &ce) || ce.What != "git push" || ce.Line != "git push --set-upstream origin crew/r1" || ce.Out == "" {
+		t.Errorf("a failed push = %v (%+v)", err, ce)
+	}
+}
+
 type fakePub struct {
 	mu    sync.Mutex
 	prs   []PR
 	state string
+	fail  []error // the next tries' errors, in order
+	tries int
 }
 
 func (p *fakePub) Publish(_ context.Context, pr PR) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.tries++
+	if len(p.fail) > 0 {
+		err := p.fail[0]
+		p.fail = p.fail[1:]
+		return "", err
+	}
 	p.prs = append(p.prs, pr)
 	return "https://github.com/example/scratch/pull/" + strconv.Itoa(len(p.prs)), nil
+}
+
+func (p *fakePub) failNext(errs ...error) {
+	p.mu.Lock()
+	p.fail = append(p.fail, errs...)
+	p.mu.Unlock()
+}
+
+func (p *fakePub) count() (tries, prs int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.tries, len(p.prs)
 }
 
 func (p *fakePub) State(context.Context, string) (string, error) {

@@ -129,8 +129,9 @@ type Card struct {
 	// App is the Mac app a Do card's step is done in, when no page is:
 	// its button opens the app.
 	App string `json:"app,omitempty"`
-	// Detail is the exact change, folded under Details: written by ox
-	// from what the tool will do, never by whoever raised the card.
+	// Detail is what ox folds under Details: the exact change a Go makes,
+	// written from what the tool will do, or the command behind a failure
+	// and what it said. Never written by whoever raised the card.
 	Detail string `json:"detail,omitempty"`
 	// Steps are a plan's steps, each with what it needs from him.
 	Steps []Step `json:"steps,omitempty"`

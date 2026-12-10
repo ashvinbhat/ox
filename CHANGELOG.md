@@ -594,6 +594,20 @@ mission harness is frozen.
   backup is an "ox problem:" line.
 
 ### Fixed
+- The goal engine no longer trips itself on a PR. A brief whose step, end
+  state or done-when asks for a commit, a push or a PR ("Open a PR", "a PR
+  is open") is refused with what to write instead: ox does those itself
+  once the fresh check passes. A track chat's crew tool and rules say so
+  up front. The fresh check judges the code against done when, skips any
+  PR step an older goal still holds, and never fails a change for a
+  missing PR; a builder skips such a step without asking.
+- A PR that won't go up tries twice more, 15 and 30 seconds apart, before
+  it asks. Its card reads "Run 1's PR didn't go up after 3 tries. Try
+  again?", with the command that failed and what it said folded under
+  Details, never in the headline. Stop everything between tries pauses
+  the run before its PR, with no card.
+- `TestGHNeverMerges` passes where git refuses bare repos it finds on its
+  own (`safe.bareRepository=explicit`, as Codex's sandbox sets it).
 - Today could show a Drover chat's permission as "Drover asks before
   running something" instead of the command it asks about, when Claude's
   tool line reached the chat's log after the card.

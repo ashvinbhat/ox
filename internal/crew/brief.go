@@ -96,7 +96,7 @@ When a choice is Ashvin's (a direction, a trade-off, something only he knows), s
 	s.WriteString(`
 How to work:
 - Work only in the current directory, a git worktree made for this run.
-- Don't commit, push or open a PR. ox commits your changes when you finish.
+- Don't commit, push or open a PR: ox does those once you finish. If the brief asks for one, that part is ox's: skip it, and don't ask about it.
 - Run the tests that cover your change.
 - If a step is blocked or refused, don't work around it. Say so in your report.
 - End your last message with this block, JSON inside:
