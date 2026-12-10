@@ -10,6 +10,18 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- The card gate. A thread's question becomes a card only when it opens
+  with a stop kind once markdown is stripped ("- **Call:** …" counts) and
+  doesn't point at a card already open. Anything else makes no card and
+  isn't counted: the thread is a quiet row under the cards, "ended on: …",
+  with Reply and Not needed (with Undo). A row whose words point at an open
+  card links to that card. The engine's thread cards go through the same
+  gate, and withdraw the ones it raised before.
+- Do, a seventh stop kind: a step only you can do with your own hands (a
+  login, a restart, a click in an app). Its card opens the place (a page,
+  or a Mac app with `ox card add --app Terminal`), then Done or Not
+  needed. It always asks. `ox setup` adds the Do line to an existing
+  `~/.ox/stops.md` once, and never again if you take it out.
 - ox and the desktop app stay in step. Carry on in a thread in the app and
   the cards it raised before clear on their own ("you carried on in the
   app"); Merge cards stay. Every card but a goal's or a run's has Dismiss
@@ -635,6 +647,16 @@ mission harness is frozen.
   (`internal/version.Version`); the release workflow and Makefile both set it.
 
 ### Changed
+- One count of what needs you. `ox asks`, `ox now`, the brief, Today and
+  the side list take it from one place (`internal/needs`): the open cards
+  as Today shows them, plus chats waiting on your Allow. Each item shows
+  once. A thread its card stands for isn't a run row too, a thread chat
+  waiting on Allow is its Allow card alone, and run rows no longer say
+  "your turn". `ox now` drops its NEEDS YOU group for the quiet rows.
+- Every card asks in 20 words or fewer. A longer question, or a run's raw
+  error, folds under a plain headline with the rest under "In full";
+  `ox card add` refuses a question over 20 words. `ox card show` prints
+  the rest and a Do card's app.
 - Drover never runs a raw command that writes: its permit tool refuses
   anything its rules don't allow, with no card to allow it, and points it
   at ox's tools and the crew. Edit, Write and `ox card add` are off for
@@ -732,6 +754,7 @@ mission harness is frozen.
   documented as frozen.
 
 ### Removed
+- The dock's WAITING ON YOU list: Today shows each card once.
 - The `ox-instructions` and `yoke-ready-tasks` hooks, which pointed threads at
   missions. `ox hooks init` deletes their scripts.
 - **Breaking:** `ox learn`. `~/.ox/memory.db` is an archive;

@@ -26,10 +26,11 @@ also read "Building ox".
 - Starting work is a sub-thread with a brief. No `ox go`, no task to
   create first.
 - Stops: ask Ashvin only for a stop in `~/.ox/stops.md` (Send, Delete,
-  Merge, Call, Fact), and start the question with its kind: "Send: post
-  this reply in #backend?". A discussion thread asks him itself. A
+  Merge, Call, Fact, Do), and start the question with its kind: "Send: post
+  this reply in #backend?". A question with no kind makes no card: ox shows
+  the thread as a quiet row. A discussion thread asks him itself. A
   sub-thread raises its stop as a card: `ox card add --kind … --question …`
-  with its pick (`--pick`), what Go does (`--go`), the undo (`--undo`) and
+  (20 words or fewer, naming its subject) with its pick (`--pick`), what Go does (`--go`), the undo (`--undo`) and
   a Send's exact `--text`; its report says which card it raised ("raised
   c42: Send …"), and his answer comes back to it. Everything else: do it,
   then say what you did and how to undo it. The `ox hook ask` hook sends

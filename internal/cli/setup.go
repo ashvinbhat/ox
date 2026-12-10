@@ -49,9 +49,16 @@ those names, or a reload value you set, is left alone.`,
 		if err != nil {
 			return fmt.Errorf("write the stop list: %w", err)
 		}
-		if wrote {
+		added, err := stops.AddNew(cfg.Home)
+		if err != nil {
+			return fmt.Errorf("add the new stops to the stop list: %w", err)
+		}
+		switch {
+		case wrote:
 			fmt.Printf("Stops: %s written with the default list\n", stops.Path(cfg.Home))
-		} else {
+		case len(added) > 0:
+			fmt.Printf("Stops: %s is yours, kept; added %s, new in ox\n", stops.Path(cfg.Home), strings.Join(added, ", "))
+		default:
 			fmt.Printf("Stops: %s is yours, kept\n", stops.Path(cfg.Home))
 		}
 		if watched == "1" && hooks.Watching(settings) == "" {

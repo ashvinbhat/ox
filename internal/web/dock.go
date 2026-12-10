@@ -11,23 +11,18 @@ import (
 
 // The dock: on Today, Drover's chat, above every track; on a track's
 // page, that track's own chat, with its note folded under "What this chat
-// keeps". It shows the chat's last turns, the cards waiting on him (each
-// answerable right there), and a box to talk to it. The full chat is its
-// page.
+// keeps". It shows the chat's last turns and a box to talk to it. The
+// cards are in the page beside it, once: the dock lists none of its own.
+// The full chat is its page.
 
 // dockTurns is how many of the chat's last blocks the dock shows.
 const dockTurns = 8
-
-// dockCards is how many cards the dock lists before "more on Today".
-const dockCards = 3
 
 // dockData is what the dock renders.
 type dockData struct {
 	Chat   string // the docked chat's id, "" before he first talks to it
 	State  drover.State
 	Blocks []drover.Block
-	Cards  []CardView
-	More   int
 	Token  string
 	Plan   planPin
 	Queued string
@@ -47,12 +42,10 @@ func (s *Server) dock(sh shot, now time.Time, track string) *dockData {
 		return nil
 	}
 	d := &dockData{State: drover.StateYours, Token: s.csrf(), Plan: planPin{ID: "dock-plan"}}
-	today := sh.today
 	var meta drover.Meta
 	var ok bool
 	if name := trackNameIn(sh.in, track); name != "" {
 		d.Track, d.TrackName = track, name
-		today = BuildToday(sh.in, track, now)
 		meta, ok = s.Chats.Store().ForTrack(track)
 		note, at := drover.ReadNote(s.Chats.Home(), track)
 		d.Note = strings.TrimSpace(note)
@@ -76,19 +69,6 @@ func (s *Server) dock(sh shot, now time.Time, track string) *dockData {
 		s.fillRaised(blocks)
 		d.Blocks = blocks
 	}
-	// A card raised in the dock's own chat shows there, not twice.
-	inChat := raisedIDs(d.Blocks)
-	n := 0
-	for _, v := range today.cards() {
-		if v.Chat || inChat[v.ID] {
-			continue
-		}
-		n++
-		if len(d.Cards) < dockCards {
-			d.Cards = append(d.Cards, v)
-		}
-	}
-	d.More = n - len(d.Cards)
 	return d
 }
 

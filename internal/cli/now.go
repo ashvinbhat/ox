@@ -19,6 +19,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/ghreview"
 	"github.com/ashvinbhat/ox/internal/journal"
 	"github.com/ashvinbhat/ox/internal/memcheck"
+	"github.com/ashvinbhat/ox/internal/needs"
 	"github.com/ashvinbhat/ox/internal/park"
 	"github.com/ashvinbhat/ox/internal/stops"
 	"github.com/ashvinbhat/ox/internal/tracks"
@@ -101,6 +102,35 @@ type nowView struct {
 	Findings []findingGroup `json:"findings,omitempty"`
 	// Stops counts today's questions to Ashvin: let through, and sent back.
 	Stops *stopCount `json:"stops,omitempty"`
+	// Quiet are the threads that ended on words no card stands for: no
+	// stop kind, or a pointer at a card already open. Not in the count.
+	Quiet []quietRow `json:"quiet,omitempty"`
+}
+
+// quietRow is a thread that ended on words with no card: what it ended on,
+// and the open card those words point at, if any.
+type quietRow struct {
+	Thread  string    `json:"thread"`
+	Title   string    `json:"title"`
+	Track   string    `json:"track,omitempty"`
+	EndedOn string    `json:"endedOn"`
+	Card    string    `json:"card,omitempty"`
+	Since   time.Time `json:"since"`
+}
+
+// quietRows are the needs list's quiet rows for the threads shown.
+func quietRows(l needs.List, shown []nowThread) []quietRow {
+	in := map[string]bool{}
+	for _, t := range shown {
+		in[t.SessionID] = true
+	}
+	var out []quietRow
+	for _, q := range l.Quiet {
+		if in[q.ID] {
+			out = append(out, quietRow{Thread: q.ID, Title: q.Title, Track: q.Track, EndedOn: q.Ask, Card: q.Card, Since: q.Since})
+		}
+	}
+	return out
 }
 
 type stopCount struct {
@@ -194,7 +224,7 @@ func buildNow(oxHome string, now time.Time) nowView {
 	}
 	// The brief must not wait on GitHub: it reads the PR cache the hook keeps.
 	// Every thread goes in, not a track's: the cards follow all of them.
-	q := collectAsks(oxHome, view.Threads, view.Reviews, ts, now, !nowBrief)
+	q, l := collectAsks(oxHome, view.Threads, view.Reviews, ts, now, !nowBrief)
 	if nowTrack != "" {
 		view = filterTrack(view, ts, nowTrack)
 	}
@@ -202,6 +232,7 @@ func buildNow(oxHome string, now time.Time) nowView {
 		q = trackAsks(q, view.Threads)
 	}
 	view.Asks = &q
+	view.Quiet = quietRows(l, view.Threads)
 	view.Problems = jobProblems(oxHome, now)
 	view.Stops = stopsToday(oxHome, now)
 	markDroppedFindings(view.Findings, dropped)
@@ -510,8 +541,21 @@ func renderFull(w io.Writer, v nowView) {
 		renderAsks(w, *v.Asks, v.At)
 	}
 
+	if len(v.Quiet) > 0 {
+		fmt.Fprintf(w, "\nQUIET · ended on words, no stop kind: not counted\n")
+		for _, q := range v.Quiet {
+			line := "ended on: " + clip(q.EndedOn, 64)
+			if q.Card != "" {
+				line = "points at " + q.Card + ": " + clip(q.EndedOn, 56)
+			}
+			fmt.Fprintf(w, "  %-8s %-44s %4s  %s\n", clip(q.Track, 8), clip(q.Title, 44), shortAge(v.At.Sub(q.Since)), line)
+		}
+	}
 	for _, st := range desktop.States {
 		threads := groups[st]
+		if st == desktop.StateNeedsYou {
+			continue // each is a card above, or a quiet row: listed once
+		}
 		if len(threads) == 0 {
 			continue
 		}

@@ -359,7 +359,8 @@ func TestThreadPageStreamsNewTurns(t *testing.T) {
 }
 
 // A thread he continued and its chat are never both on Today: the thread's
-// one run carries the chat's state and opens the thread's page in ox.
+// one run carries the chat's state and opens the thread's page in ox; a
+// chat waiting on his Allow is that card alone.
 func TestAThreadAndItsChatAreNeverBothListed(t *testing.T) {
 	in := fixture()
 	in.Drover = true
@@ -367,8 +368,18 @@ func TestAThreadAndItsChatAreNeverBothListed(t *testing.T) {
 		{Meta: drover.Meta{ID: "c-send", Title: "QA loop", Thread: "local_send", State: drover.StateYours, Updated: now}, Status: "Posted"},
 		{Meta: drover.Meta{ID: "c-work", Title: "Fix frontend CI", Thread: "local_work", State: drover.StateWorking, Updated: now}, Status: "Ran go test"},
 		{Meta: drover.Meta{ID: "c-done", Title: "Durable agents flag", Thread: "local_done", State: drover.StateClosed, Updated: now, Closed: now}},
+		{Meta: drover.Meta{ID: "c-allow", Title: "QA alert triage", Thread: "local_stuck", State: drover.StatePermit, Updated: now}, Card: "Run go test ./...", Status: "Run go test ./..."},
 	}
 	td := BuildToday(in, "", now)
+	allows := 0
+	for _, v := range td.cards() {
+		if v.ID == "chat:c-allow" {
+			allows++
+		}
+	}
+	if allows != 1 {
+		t.Errorf("the thread's chat waiting on Allow is %d cards, want one", allows)
+	}
 	count := map[string]int{}
 	state := map[string]string{}
 	for _, r := range append(td.Runs, td.Finished...) {
@@ -380,7 +391,10 @@ func TestAThreadAndItsChatAreNeverBothListed(t *testing.T) {
 			t.Errorf("a thread's chat %s is listed on its own", r.ID)
 		}
 	}
-	for th, want := range map[string]string{"local_send": "continued in ox, your turn", "local_work": "continued in ox, working", "local_done": "continued in ox, closed"} {
+	if count["local_stuck"] != 0 {
+		t.Errorf("a thread whose chat waits on Allow is a run too: %q", state["local_stuck"])
+	}
+	for th, want := range map[string]string{"local_send": "continued in ox", "local_work": "continued in ox, working", "local_done": "continued in ox, closed"} {
 		if count[th] != 1 || state[th] != want {
 			t.Errorf("%s is listed %d times as %q, want once as %q", th, count[th], state[th], want)
 		}
@@ -468,8 +482,8 @@ func TestMovedCountsHisTurnsNotReports(t *testing.T) {
 	}
 }
 
-// Dismiss sits beside Snooze on every card: Today, the dock and a thread's
-// pinned card. It puts the card away saying so, Undo opens it again, and
+// Dismiss sits beside Snooze on every card: Today and a thread's pinned
+// card. The dock lists no cards: Today has them once. It puts the card away saying so, Undo opens it again, and
 // a goal's or run's card has none: the engine would stop the work.
 func TestDismissOnEveryCard(t *testing.T) {
 	d := newDesktopRig(t)
@@ -481,7 +495,10 @@ func TestDismissOnEveryCard(t *testing.T) {
 	dock := element(page, strings.Index(page, `<aside class="card dock"`), "aside")
 	pin := get(t, h, "/thread/local_t1").Body.String()
 	pin = element(pin, strings.Index(pin, `<section class="pin"`), "section")
-	for where, html := range map[string]string{"Today": top, "the dock": dock, "the thread's pin": pin} {
+	if strings.Contains(dock, "data-card=") {
+		t.Errorf("the dock lists a card Today already shows:\n%s", dock)
+	}
+	for where, html := range map[string]string{"Today": top, "the thread's pin": pin} {
 		if !strings.Contains(html, dismiss) {
 			t.Errorf("no Dismiss on %s:\n%s", where, html)
 		}

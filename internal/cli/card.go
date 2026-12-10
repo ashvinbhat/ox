@@ -33,7 +33,7 @@ does, how to undo it, and for a Send the exact text that goes out. It shows
 on Today in ox serve, in the Drover chat and in ` + "`ox asks`" + `; the first answer
 wins wherever it's given.
 
-Kinds: Start, Call, Send, Fact, Merge, Delete. One card per goal is open at a
+Kinds: Start, Call, Send, Fact, Merge, Delete, Do. One card per goal is open at a
 time: a second question on the same goal (a goal, a yoke task, a PR, a thread) waits
 behind the first. Go on a Send covers the exact text: an edit after the
 answer takes it back. A Merge card's Go opens the PR on GitHub; ox never
@@ -60,9 +60,14 @@ goal is the thread unless --goal names a goal, a task or a PR.
     --option "Each page" --option "Highest only" \
     --go "Writes the fix for each page and opens the PR." --undo "Answer again before the PR is up."
 
+  ox card add --kind Do --question "Log in to AWS SSO on the default profile?" \
+    --app Terminal --go "The thread runs the migration once you're in."
+
 The first --option is the main button: Drover's pick. A Call or Fact with no
 --option takes an answer in words. Start, Send and Delete get one button
-named for their kind.`,
+named for their kind. A Do card is a step only Ashvin can do with his own
+hands: its button opens the place (--link, or --app for a Mac app), then
+Done or Not needed. Ask the question in 20 words or fewer.`,
 	Args:         cobra.NoArgs,
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -74,6 +79,9 @@ named for their kind.`,
 				return err
 			}
 			in.Text = text
+		}
+		if err := tooLong(in.Question); err != nil {
+			return err
 		}
 		in.Source = ""
 		switch chat := os.Getenv(drover.ChatEnv); {
@@ -304,6 +312,15 @@ func renderCards(w io.Writer, list, all []cards.Card, now time.Time) {
 	}
 }
 
+// tooLong refuses a question over cards.QuestionWords words: a card names
+// its subject and asks in that many, its background in --pick.
+func tooLong(q string) error {
+	if n := len(strings.Fields(q)); n > cards.QuestionWords {
+		return fmt.Errorf("the question has %d words: ask it in %d or fewer, naming its subject; put the background in --pick", n, cards.QuestionWords)
+	}
+	return nil
+}
+
 func showCard(w io.Writer, c cards.Card, all []cards.Card) {
 	fmt.Fprintf(w, "%s · %s · %s\n%s\n", c.ID, c.Kind, c.State, c.Question)
 	field := func(name, v string) {
@@ -319,7 +336,11 @@ func showCard(w io.Writer, c cards.Card, all []cards.Card) {
 	field("Goal", c.Goal)
 	field("Thread", c.Thread)
 	field("Link", c.Link)
+	field("App", c.App)
 	field("Note", c.Note)
+	if c.Full != "" {
+		fmt.Fprintf(w, "  In full:\n%s\n", indent(c.Full))
+	}
 	if c.Text != "" {
 		fmt.Fprintf(w, "  Text (sha256 %s, pass it as --hash):\n%s\n  hash %s\n", cards.Short(c.Hash), indent(c.Text), c.Hash)
 	}
@@ -348,8 +369,8 @@ func indent(s string) string {
 
 func init() {
 	f := cardAddCmd.Flags()
-	f.Var(kindFlag{&cardIn.Kind}, "kind", "Start, Call, Send, Fact, Merge or Delete (required)")
-	f.StringVar(&cardIn.Question, "question", "", "What he's asked, in one line (required)")
+	f.Var(kindFlag{&cardIn.Kind}, "kind", "Start, Call, Send, Fact, Merge, Delete or Do (required)")
+	f.StringVar(&cardIn.Question, "question", "", "What he's asked, in 20 words or fewer (required)")
 	f.StringVar(&cardIn.Pick, "pick", "", "Drover's pick, and why")
 	f.StringVar(&cardIn.Go, "go", "", "What Go does")
 	f.StringVar(&cardIn.Undo, "undo", "", "How to undo it, or why it can't be")
@@ -359,7 +380,8 @@ func init() {
 	f.StringVar(&cardIn.Track, "track", "", "The track it belongs to (its short label)")
 	f.StringVar(&cardIn.Goal, "goal", "", "goal:g<n>, task:<n>, pr:<repo>#<n> or thread:<local id>; the thread by default")
 	f.StringVar(&cardIn.Thread, "thread", "", "The desktop thread his answer goes back to (this thread by default)")
-	f.StringVar(&cardIn.Link, "link", "", "Its PR on GitHub (a Merge card needs it)")
+	f.StringVar(&cardIn.Link, "link", "", "Its PR on GitHub (a Merge card needs it), or the page a Do card's step is done on")
+	f.StringVar(&cardIn.App, "app", "", "The Mac app a Do card's step is done in, when no page is: Terminal")
 	f.StringVar(&cardIn.Where, "where", "", "Who or what it comes from (the thread's title by default)")
 	f.StringVar(&cardIn.Always, "always", "", "prod or money: it asks him at every level, whatever the track's level")
 	f.StringVar(&cardIn.Topic, "topic", "", "The kind of question, for \"Didn't need to ask me\" (a-z, 0-9, -)")
@@ -378,7 +400,7 @@ func init() {
 	rootCmd.AddCommand(cardCmd)
 }
 
-// kindFlag reads --kind as one of the six kinds.
+// kindFlag reads --kind as one of the seven kinds.
 type kindFlag struct{ k *cards.Kind }
 
 func (f kindFlag) String() string {
@@ -391,7 +413,7 @@ func (f kindFlag) String() string {
 func (f kindFlag) Set(s string) error {
 	k, ok := cards.ParseKind(s)
 	if !ok {
-		return fmt.Errorf("%q isn't one of Start, Call, Send, Fact, Merge, Delete", s)
+		return fmt.Errorf("%q isn't one of Start, Call, Send, Fact, Merge, Delete, Do", s)
 	}
 	*f.k = k
 	return nil

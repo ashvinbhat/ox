@@ -2,8 +2,8 @@
 // same full card, then the runs. J/K move between rows, Space or a click on
 // a row's words opens it, Enter runs its main button, Esc closes or steps
 // back. /#card-<id> (from ⌘K) opens that card. When Today's version moves
-// (the page's stream, or a change made here), the column and the dock's
-// cards are swapped in, keeping open rows open.
+// (the page's stream, or a change made here), the column is swapped in,
+// keeping open rows open, and the dock's note fold with it.
 (() => {
   'use strict';
   const today = document.getElementById('today');
@@ -164,10 +164,8 @@
     const track = document.getElementById('dock').dataset.track || '';
     const res = await fetch('/dock' + (track ? '?track=' + encodeURIComponent(track) : ''), { cache: 'no-store' });
     if (!res.ok) return;
-    const open = new Set(Array.from(dc.querySelectorAll('.dcard details[open]')).map((d) => d.closest('.dcard').dataset.id));
     const keeps = dc.querySelector('.dock-keeps[open]');
     dc.innerHTML = await res.text();
-    for (const li of dc.querySelectorAll('.dcard')) if (open.has(li.dataset.id)) li.querySelector('details').open = true;
     if (keeps && dc.querySelector('.dock-keeps')) dc.querySelector('.dock-keeps').open = true;
   }
   // A turn ended in the dock: what the chat keeps may have changed.

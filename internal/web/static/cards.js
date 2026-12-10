@@ -1,7 +1,8 @@
 // Cards, wherever they show: Today, the Drover dock, a thread's page. A
 // button answers the card (the first answer wins; one given elsewhere
 // first says where), Edit changes a Send's exact text, Not now snoozes it,
-// Dismiss puts it away until its source moves (✓ with Undo), and ⋯
+// Dismiss puts it away until its source moves (✓ with Undo), a Do card's
+// Open opens the app its step is done in, and ⋯
 // holds "Didn't need to ask me", Snooze, Dismiss and Ask Drover. Undo on a
 // Drover ✓ line puts back what it did; Change the plan goes to the chat's
 // box. A card counting down shows the minutes left, with Stop. The
@@ -131,6 +132,11 @@
           break;
         case 'stop':
           r = await post(url(id, 'stop'));
+          say(r.said);
+          break;
+        case 'open':
+          // A Do card's app opens on his Mac; Done answers once he's done it.
+          r = await post(url(id, 'open'));
           say(r.said);
           break;
         case 'ask':

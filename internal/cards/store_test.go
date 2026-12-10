@@ -249,7 +249,7 @@ func TestOldCardsAreDropped(t *testing.T) {
 	}
 }
 
-var list = stops.Parse("- Send: x\n- Delete: x\n- Merge: x\n- Call: x\n- Fact: x\n")
+var list = stops.Parse("- Send: x\n- Delete: x\n- Merge: x\n- Call: x\n- Fact: x\n- Do: x\n")
 
 func question(id, what string, since time.Time) asks.Ask {
 	return asks.Ask{ID: "question:" + id, Kind: asks.KindQuestion, What: what, Where: "Thread " + id, Link: id, Thread: id, Track: "ox", Since: since}
@@ -258,7 +258,7 @@ func question(id, what string, since time.Time) asks.Ask {
 func sources(as ...asks.Ask) Sources {
 	var s Sources
 	for _, a := range as {
-		if c, ok := FromAsk(a, list); ok {
+		if c, ok := FromAsk(a, list, nil); ok {
 			s.Cards = append(s.Cards, c)
 		}
 	}
@@ -276,7 +276,9 @@ func TestFromAskMakesEachKind(t *testing.T) {
 		{question("local_a", `Send: post "The QA explore loop is on in prod from today." in #oncall?`, now),
 			Send, "Post the text below in #oncall?", "The QA explore loop is on in prod from today.", "thread:local_a", "", "Send"},
 		{question("local_b", "call: each page or only the highest?", now), Call, "Each page or only the highest?", "", "thread:local_b", "", ""},
-		{question("local_c", "should I go on?", now), Call, "Should I go on?", "", "thread:local_c", "", ""},
+		{question("local_c", "- **Call:** should I go on?", now), Call, "Should I go on?", "", "thread:local_c", "", ""},
+		{question("local_e", "Do: run `aws sso login` in a terminal, then https://console.aws.amazon.com/ once.", now), Do,
+			"Run aws sso login in a terminal, then https://console.aws.amazon.com/ once.", "", "thread:local_e", "https://console.aws.amazon.com/", "Done,Not needed"},
 		{question("local_d", "Merge: merge CBX1/api-automation#960 now?", now), Merge, "Merge CBX1/api-automation#960 now?", "", "thread:local_d", "https://github.com/CBX1/api-automation/pull/960", ""},
 		{asks.Ask{ID: "review:backend#7090", Kind: asks.KindReview, What: "Re-review backend#7090 (new commits)", Link: "https://github.com/CBX1/backend/pull/7090"},
 			Start, "Re-review backend#7090 (new commits)", "", "pr:backend#7090", "https://github.com/CBX1/backend/pull/7090", "Start"},
@@ -286,7 +288,7 @@ func TestFromAskMakesEachKind(t *testing.T) {
 		{asks.Ask{ID: "recap", Kind: asks.KindRecap, What: "Recap: 12 decisions this week (/recap)"}, Start, "Do the weekly recap: 12 decisions this week", "", "", "", "Start"},
 	}
 	for _, tc := range cases {
-		c, ok := FromAsk(tc.a, list)
+		c, ok := FromAsk(tc.a, list, nil)
 		if !ok {
 			t.Fatalf("no card for %s", tc.a.ID)
 		}
@@ -300,7 +302,7 @@ func TestFromAskMakesEachKind(t *testing.T) {
 			t.Errorf("%s: a Merge card's Go says %q", tc.a.ID, c.Go)
 		}
 	}
-	if _, ok := FromAsk(asks.Ask{ID: "fix:ox#1", Kind: asks.KindFix}, list); ok {
+	if _, ok := FromAsk(asks.Ask{ID: "fix:ox#1", Kind: asks.KindFix}, list, nil); ok {
 		t.Error("a thread's own fix became a card")
 	}
 }

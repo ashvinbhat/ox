@@ -14,6 +14,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/desktop"
 	"github.com/ashvinbhat/ox/internal/engine"
+	"github.com/ashvinbhat/ox/internal/stops"
 	"github.com/ashvinbhat/ox/internal/web"
 )
 
@@ -117,7 +118,7 @@ func TestTheEngineLeavesASetAsideQuestionAlone(t *testing.T) {
 	if len(waits) != 1 || waits[0].ID != "local_wait" || waits[0].Ask != "Keep pages he only follows?" {
 		t.Fatalf("waits = %+v, want only the thread whose question he left waiting, with its question", waits)
 	}
-	if raise, _ := engine.ThreadCards(waits, in.Cards); len(raise) != 0 {
+	if raise, _, _ := engine.ThreadCards(waits, in.Cards, stops.Parse("- Call: x\n")); len(raise) != 0 {
 		t.Errorf("the engine raised %+v for a thread its ask card already stands for", raise)
 	}
 	for _, th := range in.Threads {

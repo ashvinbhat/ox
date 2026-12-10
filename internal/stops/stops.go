@@ -62,6 +62,79 @@ func Install(oxHome string) (bool, error) {
 	return true, os.WriteFile(path, []byte(defaultList), 0o644)
 }
 
+// newer are the stops the default list gained after his file was first
+// written: setup adds each to his file once (AddNew).
+var newer = []string{"Do"}
+
+// offeredPath records each newer stop setup added to his file or found
+// there, so one he takes out isn't put back.
+func offeredPath(oxHome string) string { return filepath.Join(oxHome, "stops.offered") }
+
+// AddNew adds to his list, once, each stop the default gained since it was
+// written: one his file lacks that setup hasn't offered before. It returns
+// the kinds it added. With no file yet it does nothing: Install writes the
+// whole default.
+func AddNew(oxHome string) ([]string, error) {
+	data, err := os.ReadFile(Path(oxHome))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	offered := map[string]bool{}
+	if b, err := os.ReadFile(offeredPath(oxHome)); err == nil {
+		for l := range strings.SplitSeq(string(b), "\n") {
+			if k := strings.TrimSpace(l); k != "" {
+				offered[k] = true
+			}
+		}
+	}
+	text, list := string(data), Parse(string(data))
+	var added, seen []string
+	for _, k := range newer {
+		if offered[k] {
+			continue
+		}
+		seen = append(seen, k)
+		if KindOf(k+": x", list) != "" {
+			continue // his list has it
+		}
+		if l := defaultLine(k); l != "" {
+			text = strings.TrimRight(text, "\n") + "\n" + l + "\n"
+			added = append(added, k)
+		}
+	}
+	if len(added) > 0 {
+		if err := os.WriteFile(Path(oxHome), []byte(text), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	if len(seen) > 0 {
+		var b strings.Builder
+		for k := range offered {
+			b.WriteString(k + "\n")
+		}
+		for _, k := range seen {
+			b.WriteString(k + "\n")
+		}
+		if err := os.WriteFile(offeredPath(oxHome), []byte(b.String()), 0o644); err != nil {
+			return added, err
+		}
+	}
+	return added, nil
+}
+
+// defaultLine is the default list's line for a kind.
+func defaultLine(kind string) string {
+	for l := range strings.SplitSeq(defaultList, "\n") {
+		if strings.HasPrefix(l, "- "+kind+":") {
+			return l
+		}
+	}
+	return ""
+}
+
 // KindOf is the stop a question starts with ("Send: post…" is Send), or "".
 func KindOf(question string, list []Stop) string {
 	head, _, ok := strings.Cut(strings.TrimSpace(question), ":")

@@ -33,7 +33,8 @@ var (
 
 // AlwaysAsks says why a card asks him at every level, or "" when a level
 // may answer it with Drover's pick: sends as him, merges, deletes,
-// anything on prod, spending money, what only he knows, a question with no
+// anything on prod, spending money, what only he knows or only he can do
+// with his own hands, a question with no
 // buttons to pick from, Drover's own plan or settings, and the engine's
 // cards about a run that broke.
 func AlwaysAsks(c Card) string {
@@ -46,6 +47,8 @@ func AlwaysAsks(c Card) string {
 		return "it deletes"
 	case Fact:
 		return "only you know the answer"
+	case Do:
+		return "only you can do it"
 	}
 	switch {
 	case c.Always == "prod":

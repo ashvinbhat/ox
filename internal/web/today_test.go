@@ -146,8 +146,8 @@ func TestATrackFiltersToday(t *testing.T) {
 			t.Errorf("run %s on %q shows under On-call", r.ID, r.Track)
 		}
 	}
-	if len(td.Runs) != 3 {
-		t.Errorf("On-call runs = %+v, want the thread waiting, the quiet one and the crew run", td.Runs)
+	if len(td.Runs) != 2 {
+		t.Errorf("On-call runs = %+v, want the quiet one and the crew run: its card stands for the thread waiting", td.Runs)
 	}
 	if empty := BuildToday(fixture(), "delight", now); empty.Move != nil || len(empty.Runs) != 0 {
 		t.Errorf("Delight = %+v, want nothing", empty)
@@ -164,8 +164,9 @@ func TestATrackFiltersToday(t *testing.T) {
 	}
 }
 
-// Runs: threads at work, waiting, quiet, parked or in review, crew runs,
-// and his PRs no thread holds; what finished today is folded.
+// Runs: threads at work, quiet, parked or in review, crew runs, and his
+// PRs no thread holds; what finished today is folded. A thread waiting on
+// his card isn't a run too: the card is there once.
 func TestRunsAndWhatFinishedToday(t *testing.T) {
 	td := BuildToday(fixture(), "", now)
 	var runs, done []string
@@ -175,7 +176,7 @@ func TestRunsAndWhatFinishedToday(t *testing.T) {
 	for _, r := range td.Finished {
 		done = append(done, r.ID)
 	}
-	wantRuns := []string{"thread:local_call=waiting", "thread:local_send=waiting", "thread:local_work=working", "run:r1=working",
+	wantRuns := []string{"thread:local_work=working", "run:r1=working",
 		"thread:local_stuck=quiet", "thread:local_review=review", "pr:backend#7300=review", "thread:local_park=parked"}
 	if !slices.Equal(runs, wantRuns) {
 		t.Errorf("runs = %v\nwant %v", runs, wantRuns)
@@ -190,11 +191,14 @@ func TestRunsAndWhatFinishedToday(t *testing.T) {
 	}
 }
 
-// A thread whose question he set aside has no card: its run doesn't say
-// it's waiting on one.
+// A thread whose question he set aside has no card and no quiet row: its
+// run says so. One that ended on plain words is a quiet row, not a run,
+// and out of the count; one an open card stands for is that card alone.
 func TestASetAsideQuestionIsntWaitingOnACard(t *testing.T) {
 	in := fixture()
-	in.Threads = append(in.Threads, Thread{ID: "local_dropped", Title: "Talk deck", State: desktop.StateNeedsYou, LastActive: now.Add(-time.Hour)})
+	in.Threads = append(in.Threads,
+		Thread{ID: "local_dropped", Title: "Talk deck", State: desktop.StateNeedsYou, Aside: true, LastActive: now.Add(-time.Hour)},
+		Thread{ID: "local_plain", Title: "Tech talk", State: desktop.StateNeedsYou, Ask: "What do you want to work on?", LastActive: now.Add(-time.Hour)})
 	td := BuildToday(in, "", now)
 	got := map[string]string{}
 	for _, r := range td.Runs {
@@ -203,8 +207,14 @@ func TestASetAsideQuestionIsntWaitingOnACard(t *testing.T) {
 	if got["thread:local_dropped"] != "its question was set aside="+dotQuiet {
 		t.Errorf("set-aside run = %q", got["thread:local_dropped"])
 	}
-	if got["thread:local_call"] != "waiting on your card="+dotWaiting {
-		t.Errorf("run with an open card = %q", got["thread:local_call"])
+	if s, ok := got["thread:local_call"]; ok {
+		t.Errorf("a thread its open card stands for is a run too: %q", s)
+	}
+	if s, ok := got["thread:local_plain"]; ok {
+		t.Errorf("a quiet thread is a run too: %q", s)
+	}
+	if len(td.Quiet) != 1 || td.Quiet[0].ID != "local_plain" || td.Quiet[0].EndedOn != "What do you want to work on?" || td.Count != 5 {
+		t.Errorf("quiet = %+v, count %d", td.Quiet, td.Count)
 	}
 }
 
@@ -219,7 +229,7 @@ func TestTodayPageInOrder(t *testing.T) {
 		`<aside class="rail" id="rail" aria-label="Today and tracks">`, `<span class="rl-text">Today</span><span class="count" aria-label="6 waiting on you">6</span>`,
 		"TRACKS", `<span class="rl-text">Onboarding</span><span class="count" aria-label="1 waiting on you">1</span>`, `<span class="rl-text">Delight</span></a>`,
 		"+ New track", `<a href="/archive">Archive</a><a href="/levels">Levels</a><a href="/connections">Connections</a>`,
-		"<h1>Today</h1>", "6 cards for you",
+		"<h1>Today</h1>", "6 waiting on you",
 		"YOUR MOVE", `<span class="chip rose">Send</span><span class="chip grey">On-call</span>`,
 		`<blockquote class="quote exact">` + sendText + `</blockquote>`,
 		"ALSO WAITING ON YOU · 5", `<span class="chip peach">Allow</span>`,

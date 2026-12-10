@@ -55,7 +55,7 @@
 <div class="stack" data-v="{{.Ver}}" data-track="{{$t.Track}}">
 <header class="today-head">
 <h1>{{if $t.Track}}{{$t.TrackName}}{{else}}Today{{end}}</h1>
-<span class="sub">{{if eq $t.Count 1}}1 card{{else}}{{$t.Count}} cards{{end}} for you · {{len $t.Runs}} {{if eq (len $t.Runs) 1}}run{{else}}runs{{end}}</span>
+<span class="sub">{{$t.Count}} waiting on you · {{len $t.Runs}} {{if eq (len $t.Runs) 1}}run{{else}}runs{{end}}</span>
 {{- if $t.Track}}<a class="sub all-today" href="/">All of Today</a>{{end}}
 {{- if and $t.Engine (not $t.Off)}}<button type="button" class="btn soft sm stop-all" data-engine-do="stop" data-where="today">Stop everything</button>{{end}}
 </header>
@@ -96,6 +96,16 @@
 <div class="crow-full" id="cf-{{.ID}}" hidden>{{template "cardfull" (cardIn . "today" $.Chats)}}</div>
 {{- end}}
 </li>
+{{- end}}
+</ul>
+</section>
+{{- end}}
+{{- with $t.Quiet}}
+<section class="sec" aria-labelledby="quiet-h">
+<h2 id="quiet-h" class="eyebrow">QUIET · NOT COUNTED</h2>
+<ul class="card rows">
+{{- range .}}
+<li class="qrow" id="quiet-{{.ID}}"><span class="rdot d-quiet" aria-hidden="true"></span><a class="qrow-title" href="{{href .Open}}">{{.Title}}</a>{{if .TrackName}}<span class="chip grey">{{.TrackName}}</span>{{else}}<span class="nochip"></span>{{end}}<span class="sub qrow-ended">{{if .Card}}points at card {{.Card}}: {{end}}ended on: {{.EndedOn}}</span><span class="qrow-do">{{if .Card}}<a class="btn soft sm" href="{{href .CardURL}}">Card {{.Card}}</a>{{else}}<a class="btn soft sm" href="{{href .Open}}">Reply</a>{{end}}<button type="button" class="btn soft sm" data-post="/thread/{{.ID}}/unneeded">Not needed</button></span></li>
 {{- end}}
 </ul>
 </section>
@@ -162,6 +172,7 @@
 {{- with $v.Undo}}<dt>Undo</dt><dd>{{.}}</dd>{{end}}
 {{- if $v.Where}}<dt>From</dt><dd>{{$v.Where}}{{if $v.Open}} · <a href="{{href $v.Open}}">Open it</a>{{end}}</dd>{{end}}
 </dl>
+{{- with $v.Full}}<details class="cdetail cfullq"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>In full</summary><pre>{{.}}</pre></details>{{end}}
 {{- with $v.Detail}}<details class="cdetail"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg>Details: the exact change</summary><pre>{{.}}</pre></details>{{end}}
 {{- if $v.Behind}}<p class="sub">{{if eq $v.Behind 1}}1 more card on this goal waits{{else}}{{$v.Behind}} more cards on this goal wait{{end}} behind this one.</p>{{end}}
 {{- if $v.Unneeded}}<p class="sub">You said ox didn't need to ask you this. Answer it anyway; ox learns from it later.</p>{{end}}
@@ -171,7 +182,8 @@
 {{- else if $v.Free}}
 <form class="cfree" autocomplete="off"><label class="sr" for="free-{{.Where}}-{{$v.ID}}">Your answer</label><input id="free-{{.Where}}-{{$v.ID}}" type="text" maxlength="500" placeholder="Your answer" required><button type="submit" class="btn primary sm">Answer</button></form>
 {{- else}}
-{{- range $i, $o := $v.Options}}<button type="button" class="btn sm {{if eq $i 0}}primary{{else}}soft{{end}}" data-answer="{{$o}}">{{$o}}</button>{{end}}
+{{- $place := false}}{{if eq $v.Kind "Do"}}{{if $v.Link}}{{$place = true}}<a class="btn primary sm" href="{{href $v.Link}}" target="_blank" rel="noopener noreferrer">Open ↗<span class="sr"> (opens in a new tab)</span></a>{{else if $v.App}}{{$place = true}}<button type="button" class="btn primary sm" data-card-do="open">Open {{$v.App}}</button>{{end}}{{end}}
+{{- range $i, $o := $v.Options}}<button type="button" class="btn sm {{if and (eq $i 0) (not $place)}}primary{{else}}soft{{end}}" data-answer="{{$o}}">{{$o}}</button>{{end}}
 {{- if eq $v.Day "morning"}}{{if gt (len $v.Items) 1}}<button type="button" class="btn soft sm" data-items-mode="reorder" aria-pressed="false">Reorder</button>{{end}}{{if $v.Folded}}<button type="button" class="btn soft sm" data-items-mode="swap" aria-pressed="false">Swap one</button>{{end}}{{end}}
 {{- end}}
 {{- if $v.Edit}}<button type="button" class="btn soft sm" data-card-do="edit">Edit</button>{{end}}
@@ -255,17 +267,6 @@
 {{define "dockcards" -}}
 {{- if .Track}}
 <details class="dock-keeps"><summary><span class="eyebrow">WHAT THIS CHAT KEEPS</span><span class="sub">{{if .Note}}Track note · {{.NoteWhen}}{{else}}No track note yet{{end}}</span></summary>{{if .Note}}<div class="md dock-note">{{md .Note}}</div>{{else}}<p class="sub">It writes the note as it learns the track: goals, repos, people, decisions.</p>{{end}}</details>
-{{- end}}
-{{- with .Cards}}
-<section class="dock-cards" aria-labelledby="dock-cards-h">
-<h2 class="eyebrow" id="dock-cards-h">WAITING ON YOU</h2>
-<ul>
-{{- range .}}
-<li class="dcard" data-id="{{.ID}}"><details><summary><span class="chip {{.Tone}}">{{.Chip}}</span><span class="dcard-q">{{.Question}}</span></summary>{{template "cardfull" (cardIn . "drover" false)}}</details></li>
-{{- end}}
-</ul>
-{{- with $.More}}<a class="dock-more" href="/">{{.}} more on Today</a>{{end}}
-</section>
 {{- end}}
 {{- end}}
 

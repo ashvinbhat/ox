@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ashvinbhat/ox/internal/cards"
@@ -50,5 +51,18 @@ func TestDroverCantPutAFileOnACard(t *testing.T) {
 	t.Setenv(drover.ChatEnv, "chat-a")
 	if text, err := cardText(path); err == nil || text != "" {
 		t.Errorf("in a Drover chat: %q, %v; want it refused", text, err)
+	}
+}
+
+// ox card add refuses a question over 20 words and says how to fix it.
+func TestCardAddWantsTwentyWords(t *testing.T) {
+	if err := tooLong("Log in to AWS SSO on the default profile?"); err != nil {
+		t.Errorf("a short question refused: %v", err)
+	}
+	if err := tooLong(strings.Repeat("word ", 20)); err != nil {
+		t.Errorf("20 words refused: %v", err)
+	}
+	if err := tooLong(strings.Repeat("word ", 21)); err == nil || !strings.Contains(err.Error(), "has 21 words: ask it in 20 or fewer") {
+		t.Errorf("21 words: %v", err)
 	}
 }

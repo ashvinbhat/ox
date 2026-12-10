@@ -71,6 +71,7 @@ type Server struct {
 	AllowRemote bool
 	Chats       *drover.Manager
 	OpenFile    func(path string) error // opens a file in his editor; nil means open -t
+	OpenApp     func(name string) error // opens a Mac app for a Do card; nil means open -a
 	Desktop     *ThreadSource
 	// Engine, when set, runs goals: the buttons on goals' and runs' pages,
 	// the off switch, and his answers to the engine's cards.

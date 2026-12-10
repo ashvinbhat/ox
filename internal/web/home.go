@@ -25,6 +25,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/engine"
 	"github.com/ashvinbhat/ox/internal/goals"
 	"github.com/ashvinbhat/ox/internal/levels"
+	"github.com/ashvinbhat/ox/internal/needs"
 	"github.com/ashvinbhat/ox/internal/tracks"
 )
 
@@ -71,9 +72,11 @@ type Thread struct {
 	Started    time.Time
 	PRs        []PRLink
 	// Ask is its question while it waits on him. Aside says he dropped or
-	// snoozed that question, or a merged PR settled it.
-	Ask   string
-	Aside bool
+	// snoozed that question, or a merged PR settled it; Forked that he
+	// carried it on in ox, whose chat stands for it.
+	Ask    string
+	Aside  bool
+	Forked bool
 }
 
 // PRLink is a PR's short ref and its GitHub URL.
@@ -99,10 +102,13 @@ type Today struct {
 	TrackGoal string `json:"trackGoal,omitempty"`
 	Move      *CardView
 	Also      []CardView
-	Runs      []Run
-	Finished  []Run
-	Problems  []string
-	Count     int `json:"count"` // cards waiting, the Move included
+	// Quiet are threads that ended on words no card stands for: under the
+	// cards, out of the count.
+	Quiet    []QuietRow `json:"quiet,omitempty"`
+	Runs     []Run
+	Finished []Run
+	Problems []string
+	Count    int `json:"count"` // what needs him (needs.Of), the Move included
 	// Off is the off switch when it's on; Engine says Stop everything
 	// works here.
 	Off    *offView `json:"off,omitempty"`
@@ -164,6 +170,10 @@ type CardView struct {
 	// whose brief he can still change, before his Go.
 	Brief     string `json:"brief,omitempty"`
 	BriefGoal string `json:"briefGoal,omitempty"`
+	// Full is the question in full under its headline; App the Mac app a
+	// Do card's step is done in.
+	Full string `json:"full,omitempty"`
+	App  string `json:"app,omitempty"`
 	// Label names what the card is in his words ("Needs your OK", "Plan")
 	// over its kind; Detail is the exact change, folded under Details;
 	// Steps a plan's steps; Facts what a goal's Start card says it does;
@@ -201,6 +211,24 @@ type CardView struct {
 	FromChat string `json:"fromChat,omitempty"`
 	goal     string
 }
+
+// QuietRow is a thread that ended on words with no card: no stop kind, or
+// a pointer at a card already open. Reply opens the thread; Not needed
+// sets its question aside until it moves.
+type QuietRow struct {
+	ID        string `json:"id"` // the thread's
+	Title     string `json:"title"`
+	Track     string `json:"track,omitempty"`
+	TrackName string `json:"trackName,omitempty"`
+	EndedOn   string `json:"endedOn"`
+	Open      string `json:"open"`
+	// Card is the open card its words point at: the row links there.
+	Card   string `json:"card,omitempty"`
+	Waited string `json:"-"`
+}
+
+// CardURL is where a pointer row goes: its card on Today.
+func (q QuietRow) CardURL() string { return "/#card-" + q.Card }
 
 // Fact is one line of what a card says it does.
 type Fact struct {
@@ -248,12 +276,13 @@ const (
 	toneMint     = "mint"
 	toneRose     = "rose"
 	toneGrey     = "grey"
+	toneSand     = "sand"
 )
 
 // tones are each kind's chip colour, as the card board draws them.
 var tones = map[string]string{
 	"Start": toneLavender, "Call": tonePeach, "Send": toneRose, "Fact": toneSky,
-	"Merge": toneMint, "Delete": toneRose, "Allow": tonePeach, "Chat": toneLavender,
+	"Merge": toneMint, "Delete": toneRose, "Do": toneSand, "Allow": tonePeach, "Chat": toneLavender,
 }
 
 // Dots for runs.
@@ -288,8 +317,9 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 		t.Start = startOf(t, in.Tracks)
 	}
 	keep := func(label string) bool { return t.Track == "" || label == t.Track }
+	l := needsOf(in, now)
 	var views []CardView
-	for _, c := range cards.Active(in.Cards, now) {
+	for _, c := range l.Cards() {
 		if keep(c.Track) {
 			v := cardView(c, in.Cards, names, now)
 			goalCard(&v, c.Source, in.Goals)
@@ -302,9 +332,13 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 		t.Evening = eveningOf(in, now)
 	}
 	tracksOf := threadTracks(in.Threads)
+	summaries := map[string]drover.Summary{}
 	for _, c := range in.Chats {
-		if c.State == drover.StatePermit && keep(tracksOf[c.Thread]) {
-			views = append(views, chatView(c, tracksOf[c.Thread], names, now))
+		summaries[c.ID] = c
+	}
+	for _, it := range l.Items {
+		if it.Chat != nil && keep(tracksOf[it.Chat.Thread]) {
+			views = append(views, chatView(summaries[it.Chat.ID], tracksOf[it.Chat.Thread], names, now))
 		}
 	}
 	for i, v := range views {
@@ -315,8 +349,13 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 		}
 		t.Also = append(t.Also, v)
 	}
+	for _, q := range l.Quiet {
+		if keep(q.Track) {
+			t.Quiet = append(t.Quiet, quietRow(q, names, now))
+		}
+	}
 	t.Count = len(views)
-	runs, finished := buildRuns(in, names, now)
+	runs, finished := buildRuns(in, l, names, now)
 	t.Goals = sideGoals(in.Goals)
 	for _, r := range runs {
 		if keep(r.Track) {
@@ -329,6 +368,39 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 		}
 	}
 	return t
+}
+
+// needsOf is the one needs list (needs.Of) for Today's inputs: every
+// card, the chats waiting on his Allow, the threads waiting on him.
+func needsOf(in Inputs, now time.Time) needs.List {
+	var chats []needs.Chat
+	forked := map[string]bool{}
+	for _, c := range in.Chats {
+		if c.Thread != "" {
+			forked[c.Thread] = true
+		}
+		if c.State == drover.StatePermit {
+			chats = append(chats, needs.Chat{ID: c.ID, Thread: c.Thread, Title: c.Title, Question: c.Card, Since: c.Updated})
+		}
+	}
+	var threads []needs.Thread
+	for _, t := range in.Threads {
+		if t.State == desktop.StateNeedsYou {
+			threads = append(threads, needs.Thread{ID: t.ID, Title: t.Title, Track: t.Track, Ask: t.Ask, Since: t.LastActive,
+				Aside: t.Aside, Forked: t.Forked || forked[t.ID]})
+		}
+	}
+	return needs.Of(in.Cards, chats, threads, now)
+}
+
+// quietRow lays out a thread that ended on words with no card.
+func quietRow(q needs.Quiet, names map[string]string, now time.Time) QuietRow {
+	r := QuietRow{ID: q.ID, Title: orDefault(q.Title, "A thread"), EndedOn: orDefault(clip(q.Ask, 160), "nothing it said"), Open: threadURL(q.ID),
+		Card: q.Card, Waited: waited(now.Sub(q.Since))}
+	if names[q.Track] != "" {
+		r.Track, r.TrackName = q.Track, names[q.Track]
+	}
+	return r
 }
 
 func trackNames(ts []Track) map[string]string {
@@ -353,7 +425,7 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 		Question: c.Question, Pick: c.Pick, Go: c.Go, Undo: c.Undo, Note: c.Note, Where: c.Where, Text: c.Text, Hash: c.Hash,
 		Options: c.Options, Free: c.Free(), Link: web(c.Link), Open: orDefault(threadURL(c.Thread), engineURL(c.Source)), Behind: cards.WaitingBehind(all, c),
 		TakenBack: c.TakenBack, Unneeded: !c.Unneeded.IsZero(), Waited: waited(now.Sub(c.Created)), Since: c.Created, Thread: c.Thread,
-		Label: c.Label, Detail: c.Detail, Steps: c.Steps, Items: c.Items, Folded: c.Folded, FoldLine: c.FoldLine,
+		Label: c.Label, Detail: c.Detail, Steps: c.Steps, Items: c.Items, Folded: c.Folded, FoldLine: c.FoldLine, Full: c.Full, App: c.App,
 		Always: cards.AlwaysAsks(c), Reminded: !c.Reminded.IsZero(), Dismiss: c.Dismissable(), goal: c.Goal}
 	if !c.GoesAt.IsZero() && c.State == cards.Open && len(c.Options) > 0 {
 		v.GoesIn, v.Goes = max(c.GoesAt.Sub(now).Milliseconds(), 1), c.Options[0]
@@ -388,6 +460,12 @@ func cardView(c cards.Card, all []cards.Card, names map[string]string, now time.
 	case cards.Delete:
 		v.Snooze = "Not now"
 		v.Main = Action{Label: "Read it", Expand: true}
+	case cards.Do:
+		v.Snooze = "Not now"
+		v.Main = Action{Label: "Read it", Expand: true}
+		if v.Link != "" {
+			v.Main = Action{Label: labelOpen, URL: v.Link, NewTab: true}
+		}
 	case cards.Start:
 		v.Snooze = "Not now"
 		v.Main = Action{Label: c.Options[0], Answer: c.Options[0]}
@@ -475,7 +553,10 @@ func chatView(c drover.Summary, track string, names map[string]string, now time.
 // card (quiet once its question was set aside), quiet, parked or with a PR
 // in review; chats at work or answered today;
 // crew runs; his open PRs no thread owns. Finished is what ended today.
-func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finished []Run) {
+//
+// A thread the needs list holds (its card, or a quiet row) has no run row:
+// it shows once. No row says it's his turn: what needs him is above.
+func buildRuns(in Inputs, l needs.List, names map[string]string, now time.Time) (runs, finished []Run) {
 	chats := map[string]drover.Summary{}
 	for _, c := range in.Chats {
 		if _, newer := chats[c.Thread]; c.Thread != "" && c.Next == "" && !newer {
@@ -484,10 +565,18 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 	}
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
-	owned, asked := map[string]bool{}, map[string]bool{}
+	owned, held, snoozed := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, c := range l.Cards() {
+		if c.Thread != "" {
+			held[c.Thread] = true
+		}
+	}
+	for _, q := range l.Quiet {
+		held[q.ID] = true
+	}
 	for _, c := range in.Cards {
-		if c.State == cards.Open && c.Thread != "" {
-			asked[c.Thread] = true
+		if c.State == cards.Open && c.Thread != "" && c.Snoozed.After(now) {
+			snoozed[c.Thread] = true
 		}
 	}
 	for _, t := range in.Threads {
@@ -500,6 +589,9 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 			continue
 		}
 		if c, ok := chats[t.ID]; ok {
+			if c.State == drover.StatePermit {
+				continue // its Allow is above
+			}
 			r.State, r.Dot = chatState(c)
 			r.At = c.Updated
 			if c.State == drover.StateClosed {
@@ -515,9 +607,12 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 		case desktop.StateWorking:
 			r.State, r.Dot = orDefault(clip(t.Recap, statusMax), "working on it"), dotWorking
 		case desktop.StateNeedsYou:
-			r.State, r.Dot = "waiting on your card", dotWaiting
-			if !asked[t.ID] {
-				r.State, r.Dot = "its question was set aside", dotQuiet
+			if held[t.ID] {
+				continue // its card or quiet row stands for it
+			}
+			r.State, r.Dot = "its question was set aside", dotQuiet
+			if snoozed[t.ID] {
+				r.State = "its card is snoozed"
 			}
 		case desktop.StateStuck:
 			r.State, r.Dot = "went quiet mid-turn", dotQuiet
@@ -546,7 +641,7 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 		if tr := c.OnTrack(); tr != "" {
 			// A track's chat is docked on its page: it shows here only
 			// while it works, so its track's line has a working dot.
-			if names[tr] != "" && (c.State == drover.StateWorking || c.State == drover.StatePermit) {
+			if names[tr] != "" && c.State == drover.StateWorking {
 				runs = append(runs, Run{ID: chatPrefix + c.ID, Title: "The " + names[tr] + " chat", Track: tr, TrackName: names[tr], At: c.Updated,
 					Open: Action{Label: labelOpen, URL: trackURL(tr)}, State: "working", Dot: dotWorking})
 			}
@@ -561,7 +656,7 @@ func buildRuns(in Inputs, names map[string]string, now time.Time) (runs, finishe
 			r.State, r.Dot = "chat closed", dotDone
 			finished = append(finished, r)
 		case c.State == drover.StateYours && !c.Updated.Before(today):
-			r.State, r.Dot = "Drover answered, your turn", dotQuiet
+			r.State, r.Dot = "Drover answered", dotQuiet
 			if c.Failed {
 				r.State = "Drover hit a problem"
 			}
@@ -620,7 +715,7 @@ func chatState(c drover.Summary) (state, dot string) {
 	case c.State == drover.StateClosed:
 		return "continued in ox, closed", dotDone
 	}
-	return "continued in ox, your turn", dotQuiet
+	return "continued in ox", dotQuiet
 }
 
 func orDefault(s, d string) string {

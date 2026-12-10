@@ -94,22 +94,6 @@ func raisedDone(c cards.Card) string {
 	return ""
 }
 
-// raisedIDs are the cards a tool raised in these blocks.
-func raisedIDs(blocks []drover.Block) map[string]bool {
-	out := map[string]bool{}
-	for _, b := range blocks {
-		if b.Turn == nil {
-			continue
-		}
-		for _, p := range b.Turn.Parts {
-			if p.CardID != "" {
-				out[p.CardID] = true
-			}
-		}
-	}
-	return out
-}
-
 // planPin is a chat's plan pinned on top: while it waits on his Go, and
 // while it's under way.
 type planPin struct {

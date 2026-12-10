@@ -2,7 +2,8 @@
 // Stop everything, a goal's page (Add a run, Park, Stop), a run's page
 // (Message it, Stop it, Autopilot and You fly) and the archive's Reopen;
 // and the buttons that post where they say (data-post): a track's level,
-// Undo that, the evening note's Undo and Got it. Each says what it did and
+// Undo that, the evening note's Undo and Got it, a quiet row's Not needed.
+// Each says what it did, with Undo when the answer names one (undo), and
 // tells the page (ox:changed). A goal's, a run's, the Levels page and the
 // archive redraw when Today's version moves, keeping folds open and
 // leaving a box he's typing in alone.
@@ -10,7 +11,7 @@
   'use strict';
   const tokenMeta = document.querySelector('meta[name="ox-token"]');
   const token = tokenMeta ? tokenMeta.content : '';
-  const say = (text) => { if (window.oxSay) window.oxSay(text); };
+  const say = (text, undo) => { if (window.oxSay) window.oxSay(text, undo); };
   const changed = (ver) => document.dispatchEvent(new CustomEvent('ox:changed', { detail: ver || '' }));
 
   async function post(url, data) {
@@ -42,7 +43,9 @@
     el.disabled = true;
     try {
       const r = await post(t[0], t[1]);
-      say(r.said);
+      say(r.said, r.undo ? async () => {
+        try { const u = await post(r.undo, {}); say(u.said); changed(u.ver); } catch (x) { say("Couldn't undo: " + x.message); }
+      } : null);
       if (r.url) { location.href = r.url; return; }
       const box = el.closest('details');
       if (box) box.open = false;

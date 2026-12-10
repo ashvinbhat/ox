@@ -25,7 +25,7 @@ import (
 	"unicode/utf8"
 )
 
-// Kind is what a card asks for. Every card is one of six.
+// Kind is what a card asks for. Every card is one of seven.
 type Kind string
 
 const (
@@ -35,10 +35,20 @@ const (
 	Fact   Kind = "Fact"   // something only he knows
 	Merge  Kind = "Merge"  // a PR ready to merge, on GitHub
 	Delete Kind = "Delete" // a delete, or a step with no undo
+	Do     Kind = "Do"     // a step only he can do with his own hands
 )
 
 // Kinds is every kind, in the order the stop list gives them.
-var Kinds = []Kind{Send, Delete, Merge, Call, Fact, Start}
+var Kinds = []Kind{Send, Delete, Merge, Call, Fact, Do, Start}
+
+// kindNames lists the kinds for an error.
+const kindNames = "Start, Call, Send, Fact, Merge, Delete, Do"
+
+// What a Do card's buttons say: he did it, or it isn't needed after all.
+const (
+	DoDone      = "Done"
+	DoNotNeeded = "Not needed"
+)
 
 // ParseKind reads a kind in any case.
 func ParseKind(s string) (Kind, bool) {
@@ -113,6 +123,12 @@ type Card struct {
 	// Label is the chip's words when they aren't the kind's: "Needs your
 	// OK" on a change Drover asks for, "Plan" on its plan.
 	Label string `json:"label,omitempty"`
+	// Full is the question in full when the card shows a shorter
+	// headline: a long question or a raw error, folded under it.
+	Full string `json:"full,omitempty"`
+	// App is the Mac app a Do card's step is done in, when no page is:
+	// its button opens the app.
+	App string `json:"app,omitempty"`
 	// Detail is the exact change, folded under Details: written by ox
 	// from what the tool will do, never by whoever raised the card.
 	Detail string `json:"detail,omitempty"`
@@ -211,6 +227,8 @@ func Defaults(k Kind) []string {
 		return []string{"Send"}
 	case Delete:
 		return []string{"Delete"}
+	case Do:
+		return []string{DoDone, DoNotNeeded}
 	}
 	return nil
 }
@@ -249,9 +267,13 @@ var (
 	enginePattern = regexp.MustCompile(`^(g[0-9]{1,9}(-[0-9]{1,6})?|local_[A-Za-z0-9-]{1,64})$`)
 	dayPattern    = regexp.MustCompile(`^(morning|friday|trust)-[a-z0-9-]{1,40}$`)
 	topicPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	appPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$`)
 	threadPattern = regexp.MustCompile(`^local_[A-Za-z0-9-]{1,64}$`)
 	chatPattern   = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 )
+
+// ValidApp says whether name is a Mac app's name a Do card may open.
+func ValidApp(name string) bool { return appPattern.MatchString(name) }
 
 // ValidID says whether id has the shape of a card's id.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
@@ -262,14 +284,22 @@ func (c *Card) check() error {
 	c.Pick, c.Go, c.Undo, c.Where = oneLine(c.Pick), oneLine(c.Go), oneLine(c.Undo), oneLine(c.Where)
 	c.Track, c.Goal, c.Thread, c.Link = strings.TrimSpace(c.Track), strings.TrimSpace(c.Goal), strings.TrimSpace(c.Thread), strings.TrimSpace(c.Link)
 	if _, ok := ParseKind(string(c.Kind)); !ok {
-		return fmt.Errorf("kind %q isn't one of Start, Call, Send, Fact, Merge, Delete", c.Kind)
+		return fmt.Errorf("kind %q isn't one of %s", c.Kind, kindNames)
 	}
 	c.Kind, _ = ParseKind(string(c.Kind))
 	if c.Question == "" {
 		return fmt.Errorf("a card needs its question")
 	}
+	c.fold()
 	if runes(c.Question) > questionMax {
 		return fmt.Errorf("keep the question under %d characters", questionMax)
+	}
+	if runes(c.Full) > detailMax {
+		return fmt.Errorf("keep the full question under %d characters", detailMax)
+	}
+	c.App = oneLine(c.App)
+	if c.App != "" && (c.Kind != Do || !appPattern.MatchString(c.App)) {
+		return fmt.Errorf("only a Do card names an app, by its name: Terminal, Docker Desktop")
 	}
 	for _, f := range []string{c.Pick, c.Go, c.Undo, c.Where} {
 		if runes(f) > fieldMax {
@@ -383,6 +413,15 @@ func (c *Card) check() error {
 		return fmt.Errorf("source %q isn't cli, thread:<id>, drover:<chat> or engine:<goal or run>", c.Source)
 	}
 	return nil
+}
+
+// fold keeps the question to a headline of QuestionWords words, the whole
+// question folded under it in Full.
+func (c *Card) fold() {
+	if head, full := Headline(c.Question); full != "" {
+		c.Question = head
+		c.Full = strings.TrimSpace(full + "\n\n" + c.Full)
+	}
 }
 
 // Reply is what goes back to whoever asked once he has answered: his

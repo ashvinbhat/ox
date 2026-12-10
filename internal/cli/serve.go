@@ -446,7 +446,7 @@ func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 	dropped, _ := asks.LoadDropped(oxHome)
 	markDropped(threads, dropped)
 	markLanded(threads, asks.LoadMerged(oxHome))
-	q := collectAsks(oxHome, threads, reviewsToDo(oxHome), ts, now, false)
+	q, _ := collectAsks(oxHome, threads, reviewsToDo(oxHome), ts, now, false)
 	aside := map[string]bool{}
 	for _, id := range q.Aside {
 		if th, ok := strings.CutPrefix(id, "question:"); ok {
@@ -470,12 +470,13 @@ func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 			urls[prRef(p.Repo, p.Number)] = p.URL
 		}
 	}
+	forked := forkedThreads(oxHome)
 	for _, t := range threads {
 		if t.Dropped {
 			continue
 		}
 		wt := web.Thread{ID: t.SessionID, Title: t.Title, Track: t.Track, State: t.State, Recap: t.Recap, Next: t.Next, LastActive: t.LastActive, Started: started[t.SessionID],
-			Aside: aside[t.SessionID]}
+			Aside: aside[t.SessionID], Forked: forked[t.SessionID]}
 		if t.State == desktop.StateNeedsYou {
 			wt.Ask = t.Ask
 			if wt.Ask == "" {
