@@ -1767,8 +1767,8 @@
 
 - why: a step is the call with its own id, not one whose id starts the same
   file: internal/drover/step.go
-  from: "case b.Type == \"tool_use\" && b.ID == id:"
-  to: "case b.Type == \"tool_use\" && strings.HasPrefix(b.ID, id):"
+  from: "use = use || b.ID == id"
+  to: "use = use || strings.HasPrefix(b.ID, id)"
 
 - why: a chat's step shows the whole output from Claude's transcript, not ox's clipped copy
   file: internal/drover/stepchat.go
