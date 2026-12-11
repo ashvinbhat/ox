@@ -288,6 +288,7 @@ func (c *Card) check() error {
 		return fmt.Errorf("kind %q isn't one of %s", c.Kind, kindNames)
 	}
 	c.Kind, _ = ParseKind(string(c.Kind))
+	c.Question = Unkind(c.Kind, c.Question)
 	if c.Question == "" {
 		return fmt.Errorf("a card needs its question")
 	}

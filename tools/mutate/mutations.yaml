@@ -1994,3 +1994,23 @@
   file: internal/engine/turns.go
   from: "if e.held(a) {"
   to: "if false {"
+
+- why: a card raised with its kind in the question shows the kind once
+  file: internal/cards/card.go
+  from: "c.Question = Unkind(c.Kind, c.Question)"
+  to: "_ = Unkind"
+
+- why: a stored card from before the fix shows its kind once
+  file: internal/cards/store.go
+  from: "f.Cards[i].Question = Unkind(f.Cards[i].Kind, f.Cards[i].Question)"
+  to: "_ = Unkind(f.Cards[i].Kind, f.Cards[i].Question)"
+
+- why: only the card's own kind comes off its question
+  file: internal/cards/gate.go
+  from: "if m == nil || !strings.EqualFold(q[m[2]:m[3]], string(k)) {"
+  to: "if m == nil {"
+
+- why: the kind comes off with its markdown
+  file: internal/cards/gate.go
+  from: "var kindLead = regexp.MustCompile(\"^(?:\\\\s*(?:[-*+>]|#{1,6}|[0-9]{1,3}[.)])\\\\s+)*[*_`]*([A-Za-z]+)[*_`]*\\\\s*:[*_`]*\\\\s*\")"
+  to: "var kindLead = regexp.MustCompile(\"^([A-Za-z]+)\\\\s*:\\\\s*\")"
