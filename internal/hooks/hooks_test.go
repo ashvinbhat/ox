@@ -118,11 +118,14 @@ func TestInstallReplacesOnlyOxsEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	pre := got.Hooks["PreToolUse"]
-	if got.Model != "opus" || len(pre) != 2 || pre[0].Hooks[0].Command != "guard.sh" {
-		t.Errorf("other settings lost: model=%q PreToolUse=%v", got.Model, pre)
+	if got.Model != "opus" || len(pre) != 3 || pre[0].Hooks[0].Command != "guard.sh" {
+		t.Fatalf("other settings lost: model=%q PreToolUse=%v", got.Model, pre)
 	}
-	if len(pre) == 2 && (pre[1].Matcher != AskMatcher || len(pre[1].Hooks) != 1 || pre[1].Hooks[0].Command != AskCommand) {
+	if pre[1].Matcher != AskMatcher || len(pre[1].Hooks) != 1 || pre[1].Hooks[0].Command != AskCommand {
 		t.Errorf("ox's ask hook = %+v, want %s on %s", pre[1], AskCommand, AskMatcher)
+	}
+	if pre[2].Matcher != "Bash" || len(pre[2].Hooks) != 1 || pre[2].Hooks[0].Command != ReadyCommand || pre[2].Hooks[0].Timeout != readyTimeout {
+		t.Errorf("ox's ready hook = %+v, want %s on Bash", pre[2], ReadyCommand)
 	}
 	prompt := got.Hooks["UserPromptSubmit"]
 	if len(prompt) != 2 || len(prompt[0].Hooks) != 1 || prompt[0].Hooks[0].Command != "their-prompt.sh" {
@@ -210,4 +213,35 @@ func hookNames(m *Manager) []string {
 		names = append(names, h.Name)
 	}
 	return names
+}
+
+// fakeOx puts an ox at home/go/bin, where the hook commands find it under
+// the check's bare PATH, running script.
+func fakeOx(t *testing.T, home, script string) {
+	t.Helper()
+	bin := filepath.Join(home, "go", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "ox"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckReadyWantsAPlainCommandPassedAndANoLinkPRSentBack(t *testing.T) {
+	for _, c := range []struct {
+		name, script, want string
+	}{
+		{"a hook that sends back only the ready move", `in=$(cat); case "$in" in *"gh pr create"*) echo "can't go ready: no api-automation PR" >&2; exit 2;; esac`, ""},
+		{"a hook that passes everything", `cat >/dev/null; exit 0`, "didn't send back"},
+		{"a hook that sends back everything", `cat >/dev/null; echo "api-automation" >&2; exit 2`, "didn't pass a plain command"},
+		{"a hook that speaks on a plain command", `cat >/dev/null; echo '{"decision":"x"}'`, "didn't pass a plain command"},
+	} {
+		home := t.TempDir()
+		fakeOx(t, home, c.script)
+		err := checkReady(home)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: checkReady = %v, want %q", c.name, err, c.want)
+		}
+	}
 }

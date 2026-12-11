@@ -10,6 +10,18 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- No PR goes ready without its api-automation test. On a repo
+  api-automation can call (CBX1 backend, python-backend and hermes, and
+  frontend when the PR touches `app/api/`, `agentic/` or
+  `instrumentation.ts`), a PR goes ready for review only once its body
+  links its api-automation PR, or says "API automation: not needed.
+  Covered by …" for the narrow exception. `ox hook ready`, a PreToolUse
+  hook on Bash that `ox setup` installs, sends back `gh pr ready`,
+  `gh pr edit --add-label ready-for-review` and a non-draft `gh pr create`
+  until then, saying what to add; every other command passes with no
+  network. The goal engine opens such PRs as drafts, and the frozen
+  harness's `mark_ready` and ready `ship` refuse them. The open-pr skill,
+  CLAUDE.md and the harness playbook say the same.
 - Open any step. On a chat, a desktop thread or a run, each tool call is a
   fold: open it for the exact input, the output, the diff of an edit and
   why it was allowed (your click on its card, ox's read check, the

@@ -994,6 +994,53 @@ func TestAFailedGHCommandSaysWhatRanAndWhatItSaid(t *testing.T) {
 	}
 }
 
+// A PR api-automation can call opens as a draft; any other opens ready.
+func TestPublishOpensADraftWhereTheAPIAutomationTestIsDue(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	bin, _ := filepath.Abs("testdata/fakegh")
+	opened := func(url, file string) string {
+		t.Helper()
+		log := filepath.Join(t.TempDir(), "gh.log")
+		t.Setenv("FAKE_GH_LOG", log)
+		repo := newRepo(t)
+		origin := t.TempDir()
+		git(t, origin, "init", "-q", "--bare")
+		git(t, repo, "remote", "add", "origin", url)
+		git(t, repo, "remote", "set-url", "--push", "origin", origin)
+		git(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+		git(t, repo, "checkout", "-q", "-b", "crew/r1")
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(repo, file), "x\n")
+		git(t, repo, "add", "-A")
+		git(t, repo, "commit", "-q", "-m", "change")
+		if _, err := (GH{Bin: bin}).Publish(context.Background(), PR{Repo: repo, Worktree: repo, Branch: "crew/r1", Base: "main", Title: "Fix", Body: "Fixes the planner."}); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(log)
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "pr create") {
+				return line
+			}
+		}
+		t.Fatalf("no pr create in %q", b)
+		return ""
+	}
+	if got := opened("git@github.com:CBX1/backend.git", "Planner.java"); !strings.HasSuffix(got, "--base main --draft") {
+		t.Errorf("a backend PR opened as %q, want a draft", got)
+	}
+	if got := opened("https://github.com/CBX1/frontend.git", "app/api/agentic/route.ts"); !strings.HasSuffix(got, "--draft") {
+		t.Errorf("a frontend PR touching an API route opened as %q, want a draft", got)
+	}
+	for _, c := range []struct{ url, file string }{{"git@github.com:CBX1/frontend.git", "components/button.tsx"}, {"git@github.com:ashvinbhat/ox.git", "main.go"}} {
+		if got := opened(c.url, c.file); strings.Contains(got, "--draft") {
+			t.Errorf("%s (%s) opened as %q, want ready", c.url, c.file, got)
+		}
+	}
+}
+
 type fakePub struct {
 	mu    sync.Mutex
 	prs   []PR

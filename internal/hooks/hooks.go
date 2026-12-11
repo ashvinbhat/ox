@@ -33,6 +33,18 @@ const AskCommand = `/bin/sh -c 'exec "$(command -v ox || echo "$HOME/go/bin/ox")
 // thread what he did for it in ox since it last heard.
 const PromptCommand = `/bin/sh -c 'exec "$(command -v ox || echo "$HOME/go/bin/ox")" hook prompt'`
 
+// ReadyCommand runs before every Bash call (ReadyMatcher): it sends back a
+// command that marks a PR ready for review before its api-automation test is
+// linked.
+const ReadyCommand = `/bin/sh -c 'exec "$(command -v ox || echo "$HOME/go/bin/ox")" hook ready'`
+
+// ReadyMatcher is the tool a PR goes ready through.
+const ReadyMatcher = "Bash"
+
+// readyTimeout covers two gh calls on a ready command; any other command
+// is read and passed at once.
+const readyTimeout = 30
+
 // promptTimeout is short: the prompt hook reads a few small files, and his
 // message waits on it.
 const promptTimeout = 5
@@ -191,8 +203,8 @@ func (m *Manager) Setup(settingsPath string) error {
 	return m.Init()
 }
 
-// Install writes ox's SessionStart, PreToolUse and UserPromptSubmit
-// entries into settings.json, replacing any earlier ox entry and keeping
+// Install writes ox's SessionStart, PreToolUse (ask, ready) and
+// UserPromptSubmit entries into settings.json, replacing any earlier ox entry and keeping
 // every other hook and setting.
 func (m *Manager) Install(settingsPath string) error {
 	settings := map[string]any{}
@@ -215,8 +227,11 @@ func (m *Manager) Install(settingsPath string) error {
 		ours = append(ours, handler)
 	}
 	events["SessionStart"] = append(kept, map[string]any{"matcher": "", "hooks": ours})
-	events["PreToolUse"] = append(m.withoutOurs(events["PreToolUse"]), map[string]any{"matcher": AskMatcher,
-		"hooks": []any{map[string]any{"type": "command", "command": AskCommand, "timeout": askTimeout}}})
+	events["PreToolUse"] = append(m.withoutOurs(events["PreToolUse"]),
+		map[string]any{"matcher": AskMatcher,
+			"hooks": []any{map[string]any{"type": "command", "command": AskCommand, "timeout": askTimeout}}},
+		map[string]any{"matcher": ReadyMatcher,
+			"hooks": []any{map[string]any{"type": "command", "command": ReadyCommand, "timeout": readyTimeout}}})
 	events["UserPromptSubmit"] = append(m.withoutOurs(events["UserPromptSubmit"]), map[string]any{
 		"hooks": []any{map[string]any{"type": "command", "command": PromptCommand, "timeout": promptTimeout}}})
 	settings["hooks"] = events
@@ -294,7 +309,7 @@ func (m *Manager) InstallToClaudeCode() error {
 // owns reports a hook command ox registered: the built-in, a script in the
 // hooks dir, or a pre-1.0 script under another OX_HOME.
 func (m *Manager) owns(command string) bool {
-	return command == Command || command == AskCommand || command == PromptCommand ||
+	return command == Command || command == AskCommand || command == PromptCommand || command == ReadyCommand ||
 		strings.HasPrefix(command, m.hooksDir+string(filepath.Separator)) ||
 		strings.Contains(command, "/.ox/hooks/")
 }
@@ -337,7 +352,49 @@ func Check() error {
 	if err := checkAsk(home); err != nil {
 		return err
 	}
+	if err := checkReady(home); err != nil {
+		return err
+	}
 	return checkPrompt(home)
+}
+
+// checkReady runs the ready hook on a plain command, which must pass
+// quietly, and on a backend PR opened ready with no api-automation link,
+// which must be sent back. Neither reaches the network.
+func checkReady(home string) error {
+	run := func(input string) (int, string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*askTimeout*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", ReadyCommand)
+		cmd.Env = []string{"PATH=" + checkPath, "HOME=" + home, CheckEnv + "=1"}
+		cmd.Stdin = strings.NewReader(input)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		if ctx.Err() != nil {
+			return 0, "", fmt.Errorf("the ready hook ran past %ds", 2*askTimeout)
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return exit.ExitCode(), stderr.String(), nil
+		}
+		return 0, stdout.String() + stderr.String(), err
+	}
+	code, said, err := run(`{"session_id":"ox-setup-check","tool_name":"Bash","cwd":"/","tool_input":{"command":"ls"}}`)
+	switch {
+	case err != nil:
+		return err
+	case code != 0 || strings.TrimSpace(said) != "":
+		return fmt.Errorf("the ready hook didn't pass a plain command (exit %d): %s", code, firstLine(said))
+	}
+	code, said, err = run(`{"session_id":"ox-setup-check","tool_name":"Bash","cwd":"/","tool_input":{"command":"gh pr create -R CBX1/backend --title t --body 'No link'"}}`)
+	switch {
+	case err != nil:
+		return err
+	case code != 2 || !strings.Contains(said, "api-automation"):
+		return fmt.Errorf("the ready hook didn't send back a backend PR opened ready with no api-automation link (exit %d): %s", code, firstLine(said))
+	}
+	return nil
 }
 
 // checkPrompt runs the prompt hook for a session no thread has and wants
