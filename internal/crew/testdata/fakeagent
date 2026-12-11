@@ -8,6 +8,10 @@
 # N.jsonl, makes the edit in N.edit, sleeps N.sleep seconds first and N.hold
 # seconds after (still at work, as an agent past its step is) when those
 # files exist, and keeps its args and stdin as args.N and stdin.N.
+#
+# $FAKE_PROBE, when set, is a shell script run with the agent's args before
+# the replay, its output kept as probe: a stand-in for a command the agent
+# runs.
 out=${FAKE_OUT:?}
 stream=$FAKE_STREAM
 edit=$FAKE_EDIT
@@ -32,6 +36,7 @@ if [ -n "$n" ]; then
   cp "$out/stdin" "$out/stdin.$n.part" && mv "$out/stdin.$n.part" "$out/stdin.$n"
 fi
 if [ -n "$edit" ]; then printf 'added by the crew\n' >> "$edit"; fi
+if [ -n "$FAKE_PROBE" ]; then sh -c "$FAKE_PROBE" fake "$@" > "$out/probe" 2>&1; fi
 if [ -n "$nap" ]; then sleep "$nap"; fi
 sed "s|@WORKDIR@|$PWD|g" "$stream"
 if [ -n "$hold" ]; then sleep "$hold"; fi

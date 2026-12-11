@@ -88,6 +88,10 @@ type Config struct {
 	TrackOf func(c cards.Card) (string, bool)
 	// Notify pings him, inside his hours only; nil means no pings.
 	Notify notify.Notifier
+	// Profiles are repos' profiles in ox.yaml; nil means runs go without:
+	// no profile card, the whole suite in the check, the run's title on
+	// its PR.
+	Profiles Profiles
 	// Sends checks that each send landed; nil means none are checked.
 	Sends SendChecker
 	// RetryAfter is the pause before a failed PR step tries again; zero
@@ -341,6 +345,9 @@ func (e *Engine) tickGoal(f *goals.File, g *goals.Goal, byID map[string]cards.Ca
 		return false
 	}
 	if g.Approved.IsZero() {
+		if wait, ch := e.profileWait(g, byID, now); wait {
+			return ch
+		}
 		c, ok := byID[g.Card]
 		switch {
 		case g.Card == "" || ok && c.State == cards.Withdrawn && c.Auto:
@@ -580,6 +587,8 @@ func waitCard(r goals.Run) cards.Card {
 			Options: []string{optStart}}
 	case r.Does == doesAsk && r.Wait != "":
 		return cards.Card{Kind: cards.Call, Question: r.Wait, Go: "Sends your answer to the run, which carries on.", Undo: "Message the run before it acts."}
+	case r.Does == doesTicket && r.Wait != "":
+		return ticketCard(r, "")
 	}
 	q := r.Wait
 	if q == "" {
@@ -606,6 +615,9 @@ func (e *Engine) apply(f *goals.File, c cards.Card, now time.Time) bool {
 					log.Printf("ox engine: yoke task for %s: %v", g.ID, err)
 				}
 			}
+			return true
+		case c.ID == g.ProfileCard && g.Approved.IsZero() && e.cfg.Profiles != nil:
+			e.answerProfile(g, c, now)
 			return true
 		case c.ID == g.CloseCard && g.State == goals.Active && c.Answer == optClose:
 			g.State, g.Why, g.Updated = goals.Done, "you closed it", now.UTC()
@@ -644,6 +656,12 @@ func (e *Engine) apply(f *goals.File, c cards.Card, now time.Time) bool {
 		r.State, r.Fixes = goals.Working, 0
 		r.Inbox = append(r.Inbox, fixNote(*r))
 	case doesPublish:
+		r.State = goals.Review
+	case doesTicket:
+		if t := ticketOf(c.Answer); t != "" {
+			g.Ticket = t
+			r.Logf(now, "you named its ticket: CB-%s", t)
+		}
 		r.State = goals.Review
 	default:
 		r.State = goals.Working

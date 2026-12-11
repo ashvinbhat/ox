@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/goals"
 )
 
@@ -21,6 +22,9 @@ type CheckInput struct {
 	RunBrief string
 	Steps    []string
 	Base     string // the commit the run started from
+	// Profile is the repo's profile: the check runs its recipe, not the
+	// whole suite. Nil for a repo with none.
+	Profile *crew.Profile
 }
 
 // checkInput takes a checker's input from the goal and the run's brief.
@@ -66,19 +70,29 @@ func CheckPrompt(in CheckInput) string {
 	if b := strings.TrimSpace(in.Brief); b != "" {
 		fmt.Fprintf(&s, "The goal's brief:\n%s\n", b)
 	}
-	fmt.Fprintf(&s, `
-How to check:
-- The current directory is a git worktree at the change. Read it with: git diff %s..HEAD
-- Run the repo's whole test suite the way CI would, with no filter (for Go: go test ./... without -run). A test that fails anywhere fails the change, even one it didn't touch: name it.
+	fmt.Fprintf(&s, "\nHow to check:\n- The current directory is a git worktree at the change. Read it with: git diff %s..HEAD\n", in.Base)
+	if p := in.Profile; p != nil {
+		s.WriteString(p.Rules("the change"))
+		s.WriteString(`- A test that fails fails the change: name it.
+- Then, where it can run here with no secrets and no services, a live check: run what the change touched the way its user would and see it do what its steps say. Where it can't, say so under unsure, and don't fail the change for that.
+`)
+	} else {
+		s.WriteString(`- Run the repo's whole test suite the way CI would, with no filter (for Go: go test ./... without -run). A test that fails anywhere fails the change, even one it didn't touch: name it.
 - Then a live check: run what the change touched the way its user would (the command, the page, the endpoint) and see it do what its steps say.
-- Don't fix anything, commit or push. You only judge.
+`)
+	}
+	report := `{"status": "done", "summary": "the test command you ran and its result, then the live check and what you saw, in a sentence or two", "unsure": ["anything you couldn't check"]}`
+	if in.Profile != nil {
+		report = `{"status": "done", "summary": "the test command you ran and its result, then the live check and what you saw, in a sentence or two", "unsure": ["anything you couldn't check"], "his": ["a command or test only Ashvin can run, and why"]}`
+	}
+	fmt.Fprintf(&s, `- Don't fix anything, commit or push. You only judge.
 - Judge the code against done when. Fail it when a test fails, the code doesn't do what done when asks of it, the live check doesn't show what its steps say, or the diff leaves out one of its steps. Code it touched outside its steps doesn't fail it: name it in the summary.
 - ox commits, pushes and opens the PR itself, and only once this check passes. A commit, a push, a PR or the PR's CI is never part of what you judge: where done when, the end state or a brief asks for one, skip that part and never fail the change for it.
 - End your last message with this block, JSON inside:
 <ox-report>
-{"status": "done", "summary": "the test command you ran and its result, then the live check and what you saw, in a sentence or two", "unsure": ["anything you couldn't check"]}
+%s
 </ox-report>
 Use "status": "done" when the change passes, "failed" when it doesn't, and say in the summary what failed.
-`, in.Base)
+`, report)
 	return s.String()
 }

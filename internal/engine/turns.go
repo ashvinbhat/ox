@@ -120,6 +120,7 @@ func (e *Engine) launchBuild(g *goals.Goal, r *goals.Run, now time.Time) {
 	var ent crew.Entry
 	if r.Crew == "" {
 		b := runBrief(*g, *r)
+		b.Profile = e.profile(g.Repo)
 		b.BaseBranch = freshBase(g.Repo, g.Base)
 		ent, err = crew.Prepare(crew.Job{Store: e.store(), Agent: agent, Policy: e.cfg.Policy, Brief: b})
 		if err == nil {
@@ -162,6 +163,7 @@ func (e *Engine) built(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Run,
 	if rep.Session != "" {
 		r.Session = rep.Session
 	}
+	r.His = addHis(r.His, rep.His)
 	switch a.why {
 	case whyStop, whyFly:
 		return
@@ -314,9 +316,10 @@ func (e *Engine) launchCheck(g *goals.Goal, r *goals.Run, now time.Time) {
 		agent, err = e.cfg.Agent(name)
 	}
 	var ent crew.Entry
+	p := e.profile(g.Repo)
 	if err == nil {
 		ent, err = crew.Prepare(crew.Job{Store: e.store(), Agent: agent, Policy: e.cfg.Policy,
-			Brief: crew.Brief{Goal: "Fresh check: " + r.Title, Repo: builder.Repo, BaseBranch: builder.Branch, DoneWhen: []string{g.DoneWhen}}})
+			Brief: crew.Brief{Goal: "Fresh check: " + r.Title, Repo: builder.Repo, BaseBranch: builder.Branch, DoneWhen: []string{g.DoneWhen}, Profile: p}})
 	}
 	if err != nil {
 		e.wait(g, r, now, doesFailed, fmt.Sprintf("Run %d's fresh check can't start. Try again?", r.N), err.Error(), optRetry, optStop)
@@ -324,19 +327,31 @@ func (e *Engine) launchCheck(g *goals.Goal, r *goals.Run, now time.Time) {
 	}
 	r.Checks = append(r.Checks, goals.Check{Agent: name, Crew: ent.ID, Started: now.UTC()})
 	r.Logf(now, "fresh check started on %s, which never sees the builder's notes", agentName(name))
-	prompt := CheckPrompt(checkInput(*g, *r, builder.BaseSHA))
+	in := checkInput(*g, *r, builder.BaseSHA)
+	in.Profile = p
+	prompt := CheckPrompt(in)
 	e.start(r.ID, kindCheck, func(ctx context.Context, a *attempt) {
 		rep, err := crew.Attempt(ctx, ent, crew.Turn{Agent: agent, Prompt: prompt, NoCommit: true, OnEvent: func(ev crew.Event) { e.event(a, ev) }})
 		if err != nil && rep.Error == "" {
 			rep.Status, rep.Error = crew.StatusFailed, err.Error()
 		}
-		e.settle(a, func(g *goals.Goal, r *goals.Run, now time.Time) { e.checked(a, rep, g, r, now) })
+		e.settle(a, func(g *goals.Goal, r *goals.Run, now time.Time) { e.checked(a, rep, passLine(p), g, r, now) })
 	})
 }
 
+// passLine is the profile's pass line, or "".
+func passLine(p *crew.Profile) string {
+	if p == nil {
+		return ""
+	}
+	return p.Pass
+}
+
 // checked is how a fresh check ended: passed, the PR goes up; failed, the
-// builder gets what it found, twice at most, then he does.
-func (e *Engine) checked(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Run, now time.Time) {
+// builder gets what it found, twice at most, then he does. With a pass
+// line, the check passes only when its last test output held that line,
+// whatever the checker said or the exit code was.
+func (e *Engine) checked(a *attempt, rep crew.Report, pass string, g *goals.Goal, r *goals.Run, now time.Time) {
 	if len(r.Checks) == 0 || a.why == whyStop || a.why == whyFly {
 		return
 	}
@@ -353,7 +368,12 @@ func (e *Engine) checked(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Ru
 		}
 		return
 	}
+	r.His = addHis(r.His, rep.His)
 	c.Passed = rep.Status == crew.StatusDone
+	if c.Passed && pass != "" && !rep.PassLine {
+		c.Passed = false
+		c.Summary = strings.TrimSpace(fmt.Sprintf("No test output held the line %q, so the tests didn't pass. %s", pass, c.Summary))
+	}
 	if c.Passed {
 		r.Logf(now, "fresh check passed on %s", agentName(c.Agent))
 		r.Step = len(r.Steps) + 1
@@ -389,7 +409,19 @@ func (e *Engine) launchPublish(g *goals.Goal, r *goals.Run, now time.Time) {
 		e.publishFailed(g, r, now, 0, err)
 		return
 	}
-	pr := PR{Repo: ent.Repo, Worktree: ent.Worktree, Branch: ent.Branch, Base: strings.TrimPrefix(ent.Base, "origin/"), Title: r.Title, Body: prBody(*g, *r)}
+	p := e.profile(g.Repo)
+	title := r.Title
+	if p != nil && p.PRTitle != "" {
+		if strings.Contains(p.PRTitle, "{ticket}") && g.Ticket == "" {
+			g.Ticket = ticketIn(*g)
+		}
+		if strings.Contains(p.PRTitle, "{ticket}") && g.Ticket == "" {
+			e.askTicket(g, r, p.PRTitle, now)
+			return
+		}
+		title = prTitle(p.PRTitle, g.Ticket, r.Title)
+	}
+	pr := PR{Repo: ent.Repo, Worktree: ent.Worktree, Branch: ent.Branch, Base: strings.TrimPrefix(ent.Base, "origin/"), Title: title, Body: prBody(*g, *r, p)}
 	e.start(r.ID, kindPublish, func(ctx context.Context, a *attempt) {
 		url, errs, held := e.publish(ctx, a, pr)
 		e.settle(a, func(g *goals.Goal, r *goals.Run, now time.Time) {
@@ -486,8 +518,9 @@ func mergeCard(r goals.Run) cards.Card {
 		Go: "Opens the PR on GitHub, where you merge. ox never merges.", Undo: "Nothing to undo until you merge."}
 }
 
-// prBody is a run's PR description.
-func prBody(g goals.Goal, r goals.Run) string {
+// prBody is a run's PR description: what it does, the check, and what's
+// his to run before he merges.
+func prBody(g goals.Goal, r goals.Run, p *crew.Profile) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Run %d of the goal **%s**.\n\n**End state:** %s\n\n", r.N, g.Title, g.EndState)
 	if r.Brief != "" {
@@ -500,6 +533,12 @@ func prBody(g goals.Goal, r goals.Run) string {
 	if n := len(r.Checks); n > 0 {
 		c := r.Checks[n-1]
 		fmt.Fprintf(&b, "\n**Fresh check** (%s, which never saw the builder's notes): %s\n", agentName(c.Agent), c.Summary)
+	}
+	if his := yours(p, r); len(his) > 0 {
+		b.WriteString("\n**Yours to run** (ox never runs these):\n")
+		for _, h := range his {
+			fmt.Fprintf(&b, "- %s\n", h)
+		}
 	}
 	b.WriteString("\nPut up by ox's engine. ox never merges: you do, here.\n")
 	return b.String()

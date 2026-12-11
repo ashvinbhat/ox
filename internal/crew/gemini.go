@@ -25,7 +25,7 @@ func (a geminiAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 		bin:   a.bin("gemini"),
 		args:  args,
 		env:   childEnv(os.Environ(), a.Secrets, a.Keys),
-		parse: &geminiParser{tracker: newTracker(s.Workdir)},
+		parse: &geminiParser{tracker: newTracker(s)},
 	}, s)
 }
 

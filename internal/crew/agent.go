@@ -105,6 +105,8 @@ type outcome struct {
 	failed   bool
 	errText  string
 	testTail string
+	passLine bool     // the last test command's output held the pass line
+	ranHis   []string // commands of his it ran
 }
 
 // command is one agent process to run.
@@ -115,6 +117,9 @@ type command struct {
 	env   []string
 	stdin string
 	parse parser
+	// proxy is the run's own proxy, closed when the agent ends; its
+	// refusals go in the report. Nil when the agent has none.
+	proxy *hostProxy
 }
 
 // killGrace is how long a stopped agent gets between SIGTERM and SIGKILL.
@@ -122,7 +127,14 @@ var killGrace = 10 * time.Second
 
 // start runs c in s.Workdir and streams its events. The agent's stdout is
 // kept verbatim in stream.jsonl and its stderr in stderr.log.
-func start(ctx context.Context, c command, s Spec) (*Run, error) {
+func start(ctx context.Context, c command, s Spec) (run *Run, err error) {
+	if c.proxy != nil {
+		defer func() {
+			if err != nil {
+				c.proxy.Close()
+			}
+		}()
+	}
 	stream, err := os.Create(filepath.Join(s.Dir, "stream.jsonl"))
 	if err != nil {
 		return nil, err
@@ -193,8 +205,17 @@ func start(ctx context.Context, c command, s Spec) (*Run, error) {
 		stderr.Close()
 
 		o := c.parse.outcome()
-		rep := Report{Agent: c.name, Session: o.session, TestTail: o.testTail, Started: started, Finished: time.Now()}
+		rep := Report{Agent: c.name, Session: o.session, TestTail: o.testTail, PassLine: o.passLine, Started: started, Finished: time.Now()}
 		agentFailed := fillFromFinal(&rep, o.final)
+		for _, h := range o.ranHis {
+			rep.Unsure = append(rep.Unsure, fmt.Sprintf("it ran %s, which is Ashvin's to run", h))
+		}
+		if c.proxy != nil {
+			for _, host := range c.proxy.Close() {
+				rep.Unsure = append(rep.Unsure, fmt.Sprintf("the sandbox refused %s: not one of the repo's hosts", host))
+				r.events <- Event{Time: time.Now(), Kind: KindBlocked, Text: "network · " + host + ": not one of the repo's hosts"}
+			}
+		}
 		switch {
 		case ctx.Err() != nil:
 			rep.Status, rep.Error = StatusStopped, "stopped before it finished"
@@ -234,6 +255,7 @@ type agentReport struct {
 	Status  string   `json:"status"`
 	Summary string   `json:"summary"`
 	Unsure  []string `json:"unsure"`
+	His     []string `json:"his"`
 }
 
 // fillFromFinal takes the summary and unsure list from the agent's last
@@ -260,6 +282,7 @@ func fillFromFinal(rep *Report, final string) (failed bool) {
 					rep.Unsure = append(rep.Unsure, u)
 				}
 			}
+			rep.His = clean(ar.His)
 			return ar.Status == string(StatusFailed)
 		}
 	}

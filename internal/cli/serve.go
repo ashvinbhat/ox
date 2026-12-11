@@ -269,6 +269,7 @@ func goalEngine(ctx context.Context, cfg *config.Config, chats *drover.Manager, 
 		TrackOf:  day.trackOf,
 		Notify:   day.notify,
 		Sends:    day.sends,
+		Profiles: crew.ConfigProfiles{Home: cfg.Home},
 	}), nil
 }
 
