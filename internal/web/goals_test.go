@@ -2,7 +2,11 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -313,5 +317,160 @@ func TestWhatARunTouched(t *testing.T) {
 	}
 	if want := "What it touched · 2 files, 1 command, 1 write outside its worktree"; got.Line() != want {
 		t.Errorf("line = %q, want %q", got.Line(), want)
+	}
+}
+
+// A quick's page says it's a quick and the track ox picked, "on Delight ·
+// change": change moves it and its open cards to another track, with Undo
+// back. A track that isn't one is refused.
+func TestAQuicksPageShowsItsTrackWithChange(t *testing.T) {
+	s, home := goalServer(t)
+	if err := os.WriteFile(filepath.Join(home, "tracks.yaml"), []byte("tracks:\n  - name: Delight\n    match: [delight]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	q, err := s.Engine.NewQuick(goals.QuickAsk{Line: "Add delight to the merge toast", Repo: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Changed()
+	s.refreshNow(time.Now())
+	path := "/goals/" + q.ID
+	page := get(t, s.Handler(), path).Body.String()
+	for _, want := range []string{`<span class="chip lavender">Quick</span>`, `on <b>Delight</b>`, `id="move-track"`, `>change</summary>`,
+		`data-post="/goals/` + q.ID + `/track/onboarding">Onboarding</button>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the quick's page lacks %s", want)
+		}
+	}
+	if strings.Contains(page, `/track/delight"`) {
+		t.Error("change offers the track it's on")
+	}
+	if strings.Contains(page, `id="add-run"`) {
+		t.Error("a quick offers Add a run")
+	}
+	deadEnds(t, s, path, page)
+
+	rec := postJSON(t, s, path+"/track/onboarding", map[string]string{})
+	var out struct{ Said, Undo string }
+	_ = json.NewDecoder(rec.Body).Decode(&out)
+	if rec.Code != http.StatusOK || out.Said != "Moved to Onboarding, with its open cards." || out.Undo != path+"/track/delight" {
+		t.Fatalf("change = %d %+v", rec.Code, out)
+	}
+	if g, _ := goals.Get(home, q.ID); g.Track != "onboarding" || mustCard(t, home, q.Card).Track != "onboarding" {
+		t.Errorf("moved, the quick is on %q and its card on %q", g.Track, mustCard(t, home, q.Card).Track)
+	}
+	if rec := postJSON(t, s, out.Undo, map[string]string{}); rec.Code != http.StatusOK {
+		t.Fatalf("Undo = %d %s", rec.Code, rec.Body)
+	}
+	if g, _ := goals.Get(home, q.ID); g.Track != "delight" {
+		t.Errorf("undone, the quick is on %q", g.Track)
+	}
+	if rec := postJSON(t, s, path+"/track/nope", map[string]string{}); rec.Code != http.StatusBadRequest {
+		t.Errorf("a track that isn't one = %d", rec.Code)
+	}
+}
+
+// Discard is his click: on a Merge card and its run's page, it closes the
+// PR and deletes its branch through ClosePR, then the run ends and its
+// card goes. A run whose PR isn't up can't be discarded, and a PR that
+// didn't close leaves the run waiting.
+func TestDiscardClosesThePROnHisClick(t *testing.T) {
+	s, home := goalServer(t)
+	var closed []string
+	fail := false
+	s.ClosePR = func(_ context.Context, url string) error {
+		if fail {
+			return errors.New("gh pr close: GraphQL: Could not resolve to a PullRequest")
+		}
+		closed = append(closed, url)
+		return nil
+	}
+	all, _ := cards.Load(home)
+	for _, c := range all {
+		if c.Source == cards.SourceEngine+"g1-1" {
+			// the goal's one open card: the Merge card waits behind it
+			if _, err := cards.Answer(home, c.ID, "Keep them", "", cards.InToday, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s.Changed()
+	s.refreshNow(time.Now())
+	for _, path := range []string{"/", "/runs/g1-3"} {
+		page := get(t, s.Handler(), path).Body.String()
+		if !strings.Contains(page, `data-run-do="discard" data-run="g1-3"`) {
+			t.Errorf("%s has no Discard for g1-3", path)
+		}
+		deadEnds(t, s, path, page)
+	}
+	if page := get(t, s.Handler(), "/runs/g1-1").Body.String(); strings.Contains(page, `data-run-do="discard"`) {
+		t.Error("a run with no PR offers Discard")
+	}
+	if rec := postJSON(t, s, "/runs/g1-1/discard", map[string]string{}); rec.Code != http.StatusBadRequest || len(closed) != 0 {
+		t.Errorf("Discard on a run with no PR = %d, closed %q", rec.Code, closed)
+	}
+	fail = true
+	if rec := postJSON(t, s, "/runs/g1-3/discard", map[string]string{}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "The PR didn't close") {
+		t.Errorf("a PR that didn't close = %d %s", rec.Code, rec.Body)
+	}
+	if f, _ := goals.Load(home); f.Goals[0].Runs[2].State != goals.Review {
+		t.Errorf("the run moved though its PR didn't close: %s", f.Goals[0].Runs[2].State)
+	}
+	fail = false
+	rec := postJSON(t, s, "/runs/g1-3/discard", map[string]string{})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Discarded: scratch#7 is closed and its branch deleted.") {
+		t.Fatalf("Discard = %d %s", rec.Code, rec.Body)
+	}
+	if !slices.Equal(closed, []string{"https://github.com/example/scratch/pull/7"}) {
+		t.Errorf("closed %q", closed)
+	}
+	f, _ := goals.Load(home)
+	if r := f.Goals[0].Runs[2]; r.State != goals.Ended {
+		t.Errorf("discarded, the run is %s", r.State)
+	}
+	if page := get(t, s.Handler(), "/runs/g1-3").Body.String(); !strings.Contains(page, "Closed, not merged.") || strings.Contains(page, "Its PR is up") {
+		t.Error("the discarded run's page still says its PR is up")
+	}
+	all, _ = cards.Load(home)
+	for _, c := range all {
+		if c.Kind == cards.Merge && c.State == cards.Open {
+			t.Errorf("the Merge card %s is still open", c.ID)
+		}
+	}
+}
+
+// ClosePR on gh runs exactly gh pr close <url> --delete-branch, outside
+// any checkout, and nothing for a URL that isn't a PR.
+func TestCloseWithGHRunsOnlyPRClose(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "gh.log")
+	bin := filepath.Join(dir, "gh")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + log + "\npwd >> " + log + "\n[ \"$FAKE_GH_FAIL\" = 1 ] && { echo 'GraphQL: Pull request is already merged'; exit 1; }\nexit 0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	close := CloseWithGH(bin)
+	url := "https://github.com/example/scratch/pull/7"
+	if err := close(context.Background(), url); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(log)
+	got := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(got) != 5 || !slices.Equal(got[:4], []string{"pr", "close", url, "--delete-branch"}) || strings.Contains(got[4], "scratch") {
+		t.Errorf("gh ran %q", got)
+	}
+	for _, bad := range []string{"https://github.com/example/scratch/issues/7", "7", "https://github.com/a/b/pull/7; rm -rf ~"} {
+		_ = os.Remove(log)
+		if err := close(context.Background(), bad); err == nil {
+			t.Errorf("closed %q", bad)
+		}
+		if _, err := os.Stat(log); err == nil {
+			t.Errorf("gh ran for %q", bad)
+		}
+	}
+	t.Setenv("FAKE_GH_FAIL", "1")
+	if err := close(context.Background(), url); err == nil || !strings.Contains(err.Error(), "already merged") {
+		t.Errorf("a failed close = %v", err)
 	}
 }

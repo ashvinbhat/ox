@@ -231,7 +231,10 @@ It sits here so threads that aren't about ox don't load it.
   `stepLinks` gives each call in a chat's blocks its URL.
   `goals.go`: a goal's page `/goals/<id>` and a
   goal run's (`/runs/<g1-2>`), with `POST /goals/{id}/brief|runs|park|
-  unpark|stop`, `POST /runs/{id}/message|stop|fly|autopilot` and `POST
+  unpark|stop`, `POST /goals/{id}/track/{label}` (a quick's "change", with
+  Undo), `POST /runs/{id}/message|stop|fly|autopilot|discard` (Discard: a
+  run in review with a PR; `Server.ClosePR`, `CloseWithGH`, runs only `gh
+  pr close <url> --delete-branch`, then `Engine.Discarded`) and `POST
   /engine/stop|on` (registered only when `Server.Engine` is set); "stop
   everything" said to Drover (`stopWords`) turns the off switch on.
   `dock.go`: the dock. On Today it's Drover's chat (`Manager.Main`); on a
@@ -242,8 +245,9 @@ It sits here so threads that aren't about ox don't load it.
   words reach a chat from a page (the dock and Today's Start box,
   `startOf`): a track's page goes to its chat (`Manager.SayIn` →
   `SayTrack`); Today goes to Drover with the track he picked, if any
-  (`trackContext`), and Drover hands it over (`hand_to_track`), asks him
-  (a Fact card) or offers + New track. `POST /drover/say` answers with
+  (`trackContext`): one line of repo work is a quick (`quick`), anything
+  else Drover hands over (`hand_to_track`, the closest track when none
+  fits) or offers + New track. `POST /drover/say` answers with
   the chat and its name ("Sent to the Bugs chat").
   `drover.go`: `POST /drover/acts/{id}/undo` (a ✓ line's Undo), the cards
   a tool raised shown in its chat (`fillRaised`) and the plan pin
@@ -303,6 +307,9 @@ It sits here so threads that aren't about ox don't load it.
     Any other chat gets `DroverRules` alone. `allowedFor` splits the
     tools: `hand_to_track`, `ask_track` and `move_goal` (`aboveOnly`)
     need `Meta.Main`; `crew` and `keep_note` (`trackOnly`) a track chat.
+    `quick` (any Drover-class chat) is `Engine.NewQuick`: his one line,
+    the track he named (a track chat's own) or Drover's `closest`, logged
+    as a `KindQuick` ✓ line that opens the goal and its "change".
     `hiddenTools` takes what a chat can't call off its process.
     A hand-over logs `KindHand` in Drover's chat and sends to the track
     chat with `From: FromDrover` and `handFrame`, shown as "Drover's
@@ -496,7 +503,11 @@ It sits here so threads that aren't about ox don't load it.
   is open at a time. A goal starts unapproved; `ChangeBrief` works until
   his Go. A step, end state or done-when that asks for a commit, push or
   PR is refused (`AsksForPR`, `noPR`): ox does those after the check. Run states: queued, working, waiting, checking, paused, flying,
-  review, done, stopped; modes autopilot and fly.
+  review, done, stopped; modes autopilot and fly. A quick (`Goal.Quick`,
+  `NewQuick`) is his one line as title, brief and end state (`QuickEndState`
+  when the line also asks for the PR), `QuickDoneWhen`, one run; `Grow`
+  makes it a goal (`Goal.Grew`): the run ends, a new run builds on its
+  branch, his Go is wanted again, and `StartsOnGo` lets that Go start it.
 - `internal/engine` — moves goals' runs along inside ox serve (`New`,
   `Run`, `Tick` every 5s), with no model. The rules: every start is a Start
   card (`raiseStart`, `waitCard`); a quiet run (`Quiet`, 20 minutes)
@@ -533,7 +544,16 @@ It sits here so threads that aren't about ox don't load it.
   `Message`, `DroverNote`, `StopRun`, `StopGoal`, `Park`, `Unpark`, `StopEverything`,
   `TurnOn` (his click only), `Fly`, `Autopilot`, `Answered`, `UndoAuto`
   (stops what ox started on its own), `Reopen` (a goal closed on Friday,
-  with its cards). `day.go` runs after the goals each tick: `applyLevels`
+  with its cards). `quick.go`: `NewQuick` picks the track (`PickTrack`:
+  named, the tracks' words in the line or repo name, Drover's closest,
+  the last goal on that repo, the first track; never a card) and runs its
+  Start card past the level at once (`levelNow`, `applyLevels`'s rule), so
+  an `after` quick starts with no card waiting. A quick's builder ending
+  "status": "more" (`Report.More`), or a second failed check
+  (`QuickFixes`), grows it (`grow`): its Start card is labelled
+  `cards.BriefLabel` and always asks. A merged quick is done with no close
+  card. `Discarded` ends the run (and a quick) once his click closed the
+  PR: the engine never closes one. `day.go` runs after the goals each tick: `applyLevels`
   (rule, then the track's level; a countdown starts only inside his
   hours; a card Today hasn't filed yet, `TrackOf` false, waits), `dayCards` (morning within `MorningFor` of his start, evening at
   his end with a ping, Friday from 17:00; `sweepDay` withdraws stale

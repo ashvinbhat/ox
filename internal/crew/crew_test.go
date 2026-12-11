@@ -525,6 +525,30 @@ func TestReportBlock(t *testing.T) {
 	}
 }
 
+// A quick's builder that says the ask needs a second run reports "more":
+// the run isn't failed, and More says what the second run must do.
+func TestAQuicksBuilderCanSayItNeedsMore(t *testing.T) {
+	var r Report
+	if failed := fillFromFinal(&r, "Did the first page.\n<ox-report>{\"status\": \"more\", \"summary\": \"Did the first page.\", \"more\": \"the list page  needs\\n its own change\"}</ox-report>"); failed || r.More != "the list page needs its own change" {
+		t.Errorf("more: failed=%v %+v", failed, r)
+	}
+	r = Report{}
+	if fillFromFinal(&r, `<ox-report>{"status": "more", "summary": "Only half fits."}</ox-report>`); r.More != "Only half fits." {
+		t.Errorf("more with no words falls back to the summary: %+v", r)
+	}
+	r = Report{}
+	if fillFromFinal(&r, `<ox-report>{"status": "done", "summary": "s", "more": "x"}</ox-report>`); r.More != "" {
+		t.Errorf("a done report carried More: %+v", r)
+	}
+	quick := Brief{Goal: "g", DoneWhen: []string{"d"}, Quick: true}.Prompt()
+	if !strings.Contains(quick, "This is a quick") || !strings.Contains(quick, `"status": "more"`) {
+		t.Errorf("a quick's prompt doesn't say how to ask for more:\n%s", quick)
+	}
+	if goal := (Brief{Goal: "g", DoneWhen: []string{"d"}}).Prompt(); strings.Contains(goal, "This is a quick") {
+		t.Error("a goal's run was told it's a quick")
+	}
+}
+
 func TestGithubOwner(t *testing.T) {
 	for remote, want := range map[string]string{
 		"git@github.com:CBX1/backend.git":       "CBX1",

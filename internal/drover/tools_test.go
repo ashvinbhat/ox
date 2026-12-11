@@ -28,6 +28,28 @@ type fakeEngine struct {
 	off     string
 	said    []string
 	moved   []string
+	quicks  []goals.QuickAsk
+	// after says the quick's track tells him after: it starts at once.
+	after bool
+}
+
+// NewQuick files the quick under the track he named, else Drover's
+// closest, else ox.
+func (e *fakeEngine) NewQuick(q goals.QuickAsk) (goals.Goal, error) {
+	e.quicks = append(e.quicks, q)
+	track := q.Track
+	if track == "" {
+		track = q.Closest
+	}
+	if track == "" {
+		track = "ox"
+	}
+	g := goals.Goal{ID: fmt.Sprintf("g%d", len(e.goals)+1), Card: "c901", Track: track, Title: q.Line, Brief: q.Line, Repo: q.Repo, Quick: true}
+	if e.after {
+		g.Approved = time.Now()
+	}
+	e.goals = append(e.goals, g)
+	return g, nil
 }
 
 func (e *fakeEngine) NewGoal(g goals.Goal, runs []goals.RunSpec) (goals.Goal, error) {
@@ -690,6 +712,7 @@ func TestNothingChangesBeforeGoOnAPlan(t *testing.T) {
 		toolDecision: map[string]any{"decided": "a", "over": "b", "why": "c"},
 		toolMemory:   map[string]any{"name": "x", "type": "user", "title": "x", "description": "x", "body": "x", "hook": "x"},
 		toolCrew:     map[string]any{"title": "x", "repo": "x", "end_state": "a", "done_when": "b", "brief": "c"},
+		toolQuick:    map[string]any{"text": "x", "repo": "x"},
 		toolStep:     map[string]any{"step": 1, "state": "done"},
 		toolStopRun:  map[string]any{"run": "g1-1"},
 	} {

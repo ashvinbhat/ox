@@ -187,6 +187,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	srv.Engine = eng
+	srv.ClosePR = web.CloseWithGH("")
 	chats.SetEngine(eng)
 	go eng.Run()
 	go sweepChats(ctx, chats)

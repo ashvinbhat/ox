@@ -27,6 +27,7 @@ func TestStopsAlwaysAskAtEveryLevel(t *testing.T) {
 		{Kind: Start, Question: "Go with this plan?", Options: []string{"Go"}, Label: "Plan"},
 		{Kind: Call, Question: "Make these your top 3 today?", Options: []string{"Go"}, Source: SourceDay + "morning-2026-12-07"},
 		{Kind: Call, Question: "The run broke twice: look?", Options: []string{"Look"}, Source: SourceEngine + "g1-1"},
+		{Kind: Start, Question: "Start the goal: keep the role?", Options: []string{"Start", "Change the brief first"}, Label: BriefLabel, Source: SourceEngine + "g4-2"},
 	}
 	for _, c := range always {
 		if c.Thread == "" && c.Source == "" {
@@ -47,6 +48,9 @@ func TestStopsAlwaysAskAtEveryLevel(t *testing.T) {
 		if got := mustGet(t, home, c.ID); got.State != Open {
 			t.Errorf("%q = %s, want open", c.Question, got.State)
 		}
+	}
+	if why := AlwaysAsks(Card{Kind: Start, Question: "Start the quick: keep the role?", Options: []string{"Start"}, Source: SourceEngine + "g4-1"}); why != "" {
+		t.Errorf("a run's plain Start card always asks: %s", why)
 	}
 	plain := mustAdd(t, home, Card{Kind: Call, Question: "Re-run the flaky spec?", Options: []string{"Re-run it", "Leave it"}, Source: SourceCLI}, now)
 	if why := AlwaysAsks(plain); why != "" {

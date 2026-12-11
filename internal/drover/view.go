@@ -87,6 +87,9 @@ type ActLine struct {
 	ID     string // the act, for Undo; "" when there's nothing to undo
 	Line   string
 	Undone bool
+	// Goal is the quick the line started: it opens there, where its
+	// track can change.
+	Goal string
 }
 
 // Tools is a run of tool calls folded into one quiet line. Yours counts
@@ -230,6 +233,9 @@ func View(evs []Event, state State, draft string) []Block {
 			}
 			t := open()
 			t.Parts = append(t.Parts, Part{Act: a})
+		case KindQuick:
+			t := open()
+			t.Parts = append(t.Parts, Part{Act: &ActLine{Line: ev.Text, Goal: ev.ID}})
 		case KindUndone:
 			if a := acts[ev.ID]; a != nil {
 				a.Undone = true

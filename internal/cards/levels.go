@@ -25,6 +25,10 @@ const (
 	changeLabel = "Needs your OK"
 )
 
+// BriefLabel is on the Start card of a quick that grew into a goal: it
+// asks him for the brief one line wasn't enough for.
+const BriefLabel = "Needs a brief"
+
 // Words that put a card on prod or on money, wherever they appear in it.
 var (
 	prodWords  = regexp.MustCompile(`(?i)\b(prod|production|prd|live (customers?|traffic|data))\b`)
@@ -61,7 +65,7 @@ func AlwaysAsks(c Card) string {
 		return "it's Drover's own plan or settings"
 	case strings.HasPrefix(c.Source, SourceDay):
 		return "it's about your day"
-	case strings.HasPrefix(c.Source, SourceEngine) && c.Kind != Start:
+	case strings.HasPrefix(c.Source, SourceEngine) && (c.Kind != Start || c.Label == BriefLabel):
 		return "a run needs you to look at it"
 	}
 	text := strings.Join([]string{c.Question, c.Pick, c.Go, c.Note, c.Detail, c.Where, strings.Join(c.Options, " ")}, "\n")

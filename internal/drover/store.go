@@ -142,6 +142,7 @@ const (
 	KindFresh   Kind = "fresh"   // the chat started fresh: Text says when, Context links the chat before
 	KindHand    Kind = "hand"    // Drover handed his ask to a track's chat (ID), or asked it (Tool "ask")
 	KindHeard   Kind = "heard"   // what that track's chat (ID) put up, or its answer (Context)
+	KindQuick   Kind = "quick"   // a quick a tool started (ID: its goal), on the track Text names
 )
 
 // FromDrover marks a message in a track's chat that Drover handed over or

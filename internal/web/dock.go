@@ -128,13 +128,13 @@ func (s *Server) trackName(label string) string {
 func trackContext(track, pick, name string, start bool) string {
 	switch {
 	case track != "" && start:
-		return "He typed this in the Start box on this track's page: new work to start here. Answer as you do for new work: a plan for a multi-step ask, crew for a PR. Nothing runs before his Go."
+		return "He typed this in the Start box on this track's page: new work to start here. One line asking for a change to a repo is a quick: quick with his line, which starts as this track's level says. A fuller ask: a plan for a multi-step ask, crew for a brief he wrote."
 	case track != "":
 		return ""
 	case start && pick != "":
-		return fmt.Sprintf("He typed this in Today's Start box and picked the %s track (short name %s): new work for it. Hand it to that track's chat with hand_to_track; you don't start work yourself.", name, pick)
+		return fmt.Sprintf("He typed this in Today's Start box and picked the %s track (short name %s): new work for it. One line asking for a change to a repo is a quick: quick with his line and track %s. Anything else goes to that track's chat with hand_to_track.", name, pick, pick)
 	case start:
-		return "He typed this in Today's Start box, on no track: new work. Hand it to the chat of the track it belongs to with hand_to_track. If you can't tell which track, ask him with ask (a Fact card), or offer + New track."
+		return "He typed this in Today's Start box, on no track: new work. One line asking for a change to a repo is a quick: quick with his line; ox picks the track, so never ask him which. Anything else goes to the chat of the track it belongs to with hand_to_track, the closest when none fits."
 	}
 	return ""
 }

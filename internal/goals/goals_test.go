@@ -217,3 +217,68 @@ func TestBefore(t *testing.T) {
 		t.Error("id shapes")
 	}
 }
+
+// A quick is his one line: it's the title, the brief and the end state,
+// with one run; a line that also asks for the PR still starts, the PR
+// being ox's part, and two lines or none don't.
+func TestAQuickIsHisOneLine(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	q, err := NewQuick(home, "  Keep the role on the list page  ", repo, "bugs", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !q.Quick || q.Title != "Keep the role on the list page" || q.Brief != q.Title || q.EndState != q.Title || q.DoneWhen != QuickDoneWhen || len(q.Runs) != 1 || q.Track != "bugs" || q.Agent != "claude" {
+		t.Errorf("quick = %+v", q)
+	}
+	pr, err := NewQuick(home, "Fix the null check in Foo and open a PR", repo, "bugs", "", now)
+	if err != nil || pr.EndState != QuickEndState || pr.Brief != "Fix the null check in Foo and open a PR" {
+		t.Errorf("a line asking for the PR = %+v, %v", pr, err)
+	}
+	long := strings.Repeat("word ", 30)
+	if l, err := NewQuick(home, long, repo, "", "", now); err != nil || len([]rune(l.Title)) > titleMax || l.Brief != strings.TrimSpace(long) {
+		t.Errorf("a long line = %q / %q, %v", l.Title, l.Brief, err)
+	}
+	if _, err := AddRun(home, q.ID, RunSpec{Title: "a second run"}, now); err == nil {
+		t.Error("a quick took a second run")
+	}
+	for _, bad := range []string{"", "   ", strings.Repeat("x", lineMax+1)} {
+		if _, err := NewQuick(home, bad, repo, "", "", now); err == nil {
+			t.Errorf("NewQuick(%q) passed", bad[:min(len(bad), 10)])
+		}
+	}
+}
+
+// A quick grows into a goal: its run ends with its work on its branch, the
+// next run starts from there and waits on his Go, the brief says what
+// happened, and only a quick grows.
+func TestAQuickGrowsIntoAGoal(t *testing.T) {
+	home := t.TempDir()
+	q, err := NewQuick(home, "Keep the role on the list page", t.TempDir(), "bugs", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Approved, q.Card = now, "c7"
+	later := now.Add(time.Hour)
+	if err := q.Grow(&q.Runs[0], "the fresh check failed 2 times", "The list page reads a second store.", "ox/g1-1", later); err != nil {
+		t.Fatal(err)
+	}
+	r1 := q.Runs[0]
+	if r1.State != Ended || !r1.Ended.Equal(later) || !strings.Contains(r1.Log[len(r1.Log)-1].Text, "grew into a goal") {
+		t.Errorf("run 1 = %+v", r1)
+	}
+	if q.Quick || q.Grew == nil || q.Grew.Run != 2 || q.Grew.Why != "the fresh check failed 2 times" || !q.Approved.IsZero() || q.Card != "" {
+		t.Errorf("grown = %+v", q)
+	}
+	if len(q.Runs) != 2 || q.Runs[1].State != Queued || !strings.Contains(q.Runs[1].Brief, "on branch ox/g1-1") {
+		t.Fatalf("runs = %+v", q.Runs)
+	}
+	if want := "Keep the role on the list page\n\nRun 1 tried this as a quick and stopped: the fresh check failed 2 times\nIt said: The list page reads a second store."; q.Brief != want {
+		t.Errorf("brief = %q", q.Brief)
+	}
+	if !q.StartsOnGo(q.Runs[1]) || !q.StartsOnGo(q.Runs[0]) {
+		t.Error("the grown goal's next run doesn't start on his Go")
+	}
+	if err := q.Grow(&q.Runs[1], "again", "", "", later); err == nil {
+		t.Error("a goal grew again")
+	}
+}

@@ -40,7 +40,7 @@ func allowedFor(meta Meta, tool string) error {
 	case !meta.Main && contains(aboveOnly, tool):
 		return errors.New("this is Drover's own tool, for its chat on Today: this chat isn't Drover's")
 	case meta.OnTrack() == "" && tool == toolCrew:
-		return errors.New("Drover doesn't start work itself. Hand it to a track's chat with " + toolHand + "(track, text); if you can't tell the track, ask him with ask (a Fact card) or offer + New track")
+		return errors.New("Drover doesn't start crew work itself. His one-line ask for a change to a repo is a quick (" + toolQuick + "); a full brief goes to a track's chat with " + toolHand + "(track, text), the closest track when none fits")
 	case meta.OnTrack() == "" && contains(trackOnly, tool):
 		return errors.New("this is a track chat's own tool")
 	}

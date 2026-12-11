@@ -35,6 +35,8 @@ import (
 // Engine is the part of ox's engine Drover's tools call.
 type Engine interface {
 	NewGoal(g goals.Goal, runs []goals.RunSpec) (goals.Goal, error)
+	// NewQuick starts his one line as a quick on the track ox picks.
+	NewQuick(q goals.QuickAsk) (goals.Goal, error)
 	StartRun(goalID string, rs goals.RunSpec) (goals.Run, error)
 	DroverNote(runID, text string) (string, error)
 	StopRun(runID string) error
@@ -70,6 +72,7 @@ const (
 	toolTask     = "add_task"
 	toolDecision = "log_decision"
 	toolCrew     = "crew"
+	toolQuick    = "quick"
 	toolSend     = "send"
 	toolDelete   = "delete"
 	toolMerge    = "merge"
@@ -83,7 +86,7 @@ const (
 
 // ToolNames are every typed tool. There's no tool that turns Stop
 // everything back off: that's his click only.
-var ToolNames = []string{toolPlan, toolStep, toolChange, toolMemory, toolSnooze, toolDrop, toolTask, toolDecision, toolCrew, toolSend, toolDelete, toolMerge, toolCall, toolAsk, toolMessage, toolStopRun, toolStopAll, toolLook, toolHand, toolAskT, toolMove, toolNote}
+var ToolNames = []string{toolPlan, toolStep, toolChange, toolMemory, toolSnooze, toolDrop, toolTask, toolDecision, toolCrew, toolQuick, toolSend, toolDelete, toolMerge, toolCall, toolAsk, toolMessage, toolStopRun, toolStopAll, toolLook, toolHand, toolAskT, toolMove, toolNote}
 
 // beforeGo are the tools that work while a plan waits on his Go: reading,
 // asking him, the plan itself, and Stop everything. Everything else changes
@@ -185,7 +188,8 @@ func (m *Manager) addTools(srv *mcp.Server) {
 	addTool(m, srv, toolDrop, "Drop one of Ashvin's asks (until it changes) or withdraw a card a thread or Drover raised, saying why. Not for the engine's cards: stop the run instead. It just happens, with Undo.", m.toolDrop)
 	addTool(m, srv, toolTask, "Add a yoke task (a finding, a follow-up). It just happens, with Undo.", m.toolTask)
 	addTool(m, srv, toolDecision, "Log a real decision in today's journal: what was decided, over what, and why. It just happens, with Undo.", m.toolDecision)
-	addTool(m, srv, toolCrew, "A track's chat only: start crew work on this track. Any change to a repo goes here as a brief. Raises a Start card with the repo, what done looks like and the brief; it comes back as a PR he reviews. ox commits, pushes and opens that PR itself once a fresh check passes, so no step, end state or done_when asks for a commit, a push or a PR: ox refuses one that does. Nothing runs before his Go, and he can change the brief first. With goal, adds a run to that goal instead.", m.toolCrew)
+	addTool(m, srv, toolQuick, "Start his one-line ask for a change to a repo as a quick: his line as he wrote it is the whole brief, and it gets one run and a PR he reviews. ox picks the track from the line and the repo, and starts it as that track's level says. Never ask him which track: give track only when he picked or named one, and closest as your guess for when no track's words fit.", m.toolQuick)
+	addTool(m, srv, toolCrew, "A track's chat only: start crew work on this track from a full brief he wrote, or work that plainly takes several runs; his one-line ask is a quick. Any change to a repo goes here as a brief. Raises a Start card with the repo, what done looks like and the brief; it comes back as a PR he reviews. ox commits, pushes and opens that PR itself once a fresh check passes, so no step, end state or done_when asks for a commit, a push or a PR: ox refuses one that does. Nothing runs before his Go, and he can change the brief first. With goal, adds a run to that goal instead.", m.toolCrew)
 	addTool(m, srv, toolSend, "Ask to send something as Ashvin (Slack, a PR comment, an email). Give where it goes, the exact text, and the exact call that sends it. Go lets exactly that call through once, and a gh comment the same send again within the hour if it has to retry; the text on the card is what goes out.", m.toolSend)
 	addTool(m, srv, toolDelete, "Ask to delete something that has no undo. Give what, the items, why, and the exact call that deletes them. Go lets exactly that call through once.", m.toolDelete)
 	addTool(m, srv, toolMerge, "Ask Ashvin to merge a PR. The card opens it on GitHub, where he merges; ox never merges.", m.toolMerge)
@@ -1141,16 +1145,9 @@ func (m *Manager) toolCrew(_ context.Context, chat Meta, in crewIn) (string, err
 		m.log(chat.ID, Event{Kind: KindAct, Text: fmt.Sprintf("Added run %s to goal %s: %s. It waits on its Start card.", r.ID, in.Goal, title)})
 		return fmt.Sprintf("Run %s waits on its Start card. Nothing runs before his Go.", r.ID), nil
 	}
-	repo := strings.TrimSpace(in.Repo)
-	if repoName.MatchString(repo) {
-		repo = filepath.Join(m.Home(), "repos", repo)
-	}
-	if !filepath.IsAbs(repo) {
-		return "", fmt.Errorf("repo %q: a name under ~/.ox/repos or a full path", in.Repo)
-	}
-	repo = filepath.Clean(repo)
-	if fi, err := os.Stat(filepath.Join(repo, ".git")); err != nil || fi == nil {
-		return "", fmt.Errorf("%s isn't a git checkout", tilde(repo))
+	repo, err := m.repoPath(in.Repo)
+	if err != nil {
+		return "", err
 	}
 	g, err := e.NewGoal(goals.Goal{Track: chat.OnTrack(), Title: title, EndState: in.EndState, DoneWhen: in.DoneWhen, Brief: in.Brief, Repo: repo, Agent: in.Agent}, []goals.RunSpec{{Title: title, Steps: in.Steps}})
 	if err != nil {
@@ -1158,6 +1155,85 @@ func (m *Manager) toolCrew(_ context.Context, chat Meta, in crewIn) (string, err
 	}
 	m.log(chat.ID, Event{Kind: KindCard, ID: g.Card, Text: "Crew"})
 	return fmt.Sprintf("Goal %s's Start card %s is up: the repo, done when, and a PR back. Nothing runs before his Go; he can change the brief first. End your turn unless other steps don't wait on it.", g.ID, g.Card), nil
+}
+
+// ---- quick ----
+
+type quickIn struct {
+	Text    string `json:"text" jsonschema:"his one line, as he wrote it"`
+	Repo    string `json:"repo" jsonschema:"the repo: a name under ~/.ox/repos, or a full path to a git checkout"`
+	Track   string `json:"track,omitempty" jsonschema:"the track he picked or named; leave out when he didn't"`
+	Closest string `json:"closest,omitempty" jsonschema:"your guess at the closest track, used only when no track's match words fit the line or repo"`
+	Agent   string `json:"agent,omitempty" jsonschema:"claude or codex; claude when left out"`
+}
+
+// toolQuick starts his one line as a quick. ox picks the track (a track's
+// chat's own, else the one he named, else by the tracks' words): Drover
+// never asks him which.
+func (m *Manager) toolQuick(_ context.Context, chat Meta, in quickIn) (string, error) {
+	e := m.eng()
+	if e == nil {
+		return "", errors.New("goals don't run here")
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		return "", errors.New("give his line")
+	}
+	repo, err := m.repoPath(in.Repo)
+	if err != nil {
+		return "", err
+	}
+	named, err := trackFor(chat, m.trackLabel(in.Track))
+	if err != nil {
+		return "", err
+	}
+	if named != "" {
+		if _, err := m.findTrack(named); err != nil {
+			return "", err
+		}
+	}
+	g, err := e.NewQuick(goals.QuickAsk{Line: in.Text, Repo: repo, Agent: in.Agent, Track: named, Closest: m.trackLabel(in.Closest)})
+	if err != nil {
+		return "", err
+	}
+	on := "no track"
+	if tr, err := m.findTrack(g.Track); err == nil {
+		on = tr.Name
+	}
+	m.log(chat.ID, Event{Kind: KindQuick, ID: g.ID, Text: fmt.Sprintf("Quick %s on %s: %s", g.ID, on, clipRunes(g.Title, 80))})
+	if !g.Approved.IsZero() {
+		return fmt.Sprintf("Quick %s is on %s and started: %s tells him after. Its PR comes back with a Merge card. Tell him in a line; he can change the track on its page.", g.ID, on, on), nil
+	}
+	m.log(chat.ID, Event{Kind: KindCard, ID: g.Card, Text: "Quick"})
+	return fmt.Sprintf("Quick %s is on %s. Its Start card %s is up, as %s's level says. Tell him in a line; he can change the track on its page. End your turn unless other steps don't wait on it.", g.ID, on, g.Card, on), nil
+}
+
+// trackLabel is a track's label from its label or name, or s as given.
+func (m *Manager) trackLabel(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if tr, err := m.findTrack(s); err == nil {
+		return tr.Label
+	}
+	return s
+}
+
+// repoPath is a repo a tool names: a name under ~/.ox/repos, or a full
+// path to a git checkout.
+func (m *Manager) repoPath(in string) (string, error) {
+	repo := strings.TrimSpace(in)
+	if repoName.MatchString(repo) {
+		repo = filepath.Join(m.Home(), "repos", repo)
+	}
+	if !filepath.IsAbs(repo) {
+		return "", fmt.Errorf("repo %q: a name under ~/.ox/repos or a full path", in)
+	}
+	repo = filepath.Clean(repo)
+	if fi, err := os.Stat(filepath.Join(repo, ".git")); err != nil || fi == nil {
+		return "", fmt.Errorf("%s isn't a git checkout", tilde(repo))
+	}
+	return repo, nil
 }
 
 // ---- stops ----
