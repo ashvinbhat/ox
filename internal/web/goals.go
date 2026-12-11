@@ -1,10 +1,14 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +32,7 @@ func (s *Server) goalRoutes(mux *http.ServeMux) {
 		return
 	}
 	mux.HandleFunc("POST /goals/{id}/{action}", s.mutating(s.goalAction))
+	mux.HandleFunc("POST /goals/{id}/track/{label}", s.mutating(s.moveGoal))
 	mux.HandleFunc("POST /runs/{id}/{action}", s.mutating(s.runAction))
 	mux.HandleFunc("POST /engine/{action}", s.mutating(s.engineAction))
 }
@@ -192,6 +197,124 @@ func goalCrew(gs []goals.Goal) map[string]bool {
 	return out
 }
 
+// moveGoal is "change" by a goal's track: the goal and its open cards go
+// to another track, with Undo back to the one it was on.
+func (s *Server) moveGoal(w http.ResponseWriter, r *http.Request) {
+	id, label := r.PathValue("id"), r.PathValue("label")
+	if !goals.ValidID(id) {
+		http.Error(w, "There's no such goal.", http.StatusNotFound)
+		return
+	}
+	name := s.trackName(label)
+	if name == "" {
+		http.Error(w, fmt.Sprintf("There's no track %q.", label), http.StatusBadRequest)
+		return
+	}
+	from, err := s.Engine.MoveGoal(id, label)
+	if err != nil {
+		engineErr(w, err)
+		return
+	}
+	s.Changed()
+	out := map[string]string{"said": "Moved to " + name + ", with its open cards.", "ver": s.refreshNow(s.Now())}
+	if from != "" {
+		out["undo"] = "/goals/" + id + "/track/" + from
+	}
+	writeJSON(w, out)
+}
+
+// discardFor bounds closing a PR on GitHub.
+const discardFor = 30 * time.Second
+
+// discard is his Discard on a run whose PR waits on Merge: the PR closes
+// and its branch goes, through ClosePR, then the engine ends the run, and
+// a quick with it. Only his click here does it: the engine can't.
+func (s *Server) discard(ctx context.Context, id string) (string, error) {
+	f, err := goals.Load(s.OxHome)
+	if err != nil {
+		return "", err
+	}
+	_, run := f.Run(id)
+	switch {
+	case run == nil:
+		return "", engine.ErrNotFound
+	case run.State != goals.Review || run.PR == "":
+		return "", engine.ErrNotInReview
+	case s.ClosePR == nil:
+		return "", errors.New("Discard needs gh, which ox serve doesn't have here. Close the PR on GitHub.")
+	}
+	ctx, cancel := context.WithTimeout(ctx, discardFor)
+	defer cancel()
+	if err := s.ClosePR(ctx, run.PR); err != nil {
+		return "", fmt.Errorf("The PR didn't close: %w", err)
+	}
+	if err := s.Engine.Discarded(id); err != nil {
+		return "", err
+	}
+	said := "Discarded: " + prName(run.PR) + " is closed and its branch deleted."
+	if wt := s.Engine.Worktree(*run); wt != "" {
+		said += " Its commit stays in " + tilde(wt) + "."
+	}
+	return said, nil
+}
+
+// prURL is a PR on GitHub, as a run keeps it.
+var prURL = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]{1,9}$`)
+
+// CloseWithGH is ClosePR on the gh CLI and his sign-in: gh pr close <url>
+// --delete-branch, and nothing else. It runs outside any checkout, so
+// only the PR's branch on GitHub goes; the run's worktree keeps its
+// commit. bin "" means gh on PATH.
+func CloseWithGH(bin string) func(ctx context.Context, url string) error {
+	if bin == "" {
+		bin = "gh"
+	}
+	return func(ctx context.Context, url string) error {
+		if !prURL.MatchString(url) {
+			return fmt.Errorf("%q isn't a PR on GitHub", url)
+		}
+		cmd := exec.CommandContext(ctx, bin, "pr", "close", url, "--delete-branch")
+		cmd.Dir = os.TempDir()
+		cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			said := strings.TrimSpace(string(out))
+			if said == "" {
+				said = err.Error()
+			}
+			line, _, _ := strings.Cut(said, "\n")
+			return fmt.Errorf("gh pr close: %s", clip(line, 200))
+		}
+		return nil
+	}
+}
+
+// prName is a PR's URL as a page names it: repo#7.
+func prName(url string) string {
+	parts := strings.Split(strings.TrimPrefix(url, "https://github.com/"), "/")
+	if len(parts) == 4 && parts[2] == "pull" {
+		return parts[1] + "#" + parts[3]
+	}
+	return url
+}
+
+// discardOf is the run a Merge card's Discard ends: an engine run whose PR
+// is up and waiting, or "".
+func discardOf(c cards.Card, gs []goals.Goal) string {
+	id, ok := strings.CutPrefix(c.Source, cards.SourceEngine)
+	if !ok || c.Kind != cards.Merge || !goals.ValidRunID(id) {
+		return ""
+	}
+	for _, g := range gs {
+		for _, r := range g.Runs {
+			if r.ID == id && r.State == goals.Review && r.PR != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
 // goalCard fills a goal's Start card: the brief it holds, and whether he
 // can still change it.
 func goalCard(v *CardView, src string, gs []goals.Goal) {
@@ -206,6 +329,9 @@ func goalCard(v *CardView, src string, gs []goals.Goal) {
 				v.BriefGoal = g.ID
 			}
 			v.Facts = []Fact{{"Repo", tilde(g.Repo)}, {"Done when", g.DoneWhen}, {"Comes back as", "a PR you review"}}
+			if g.Quick {
+				v.Facts = []Fact{{"Repo", tilde(g.Repo)}, {"Runs", "one, from your line"}, {"Comes back as", "a PR you review"}}
+			}
 		}
 	}
 }
@@ -226,6 +352,8 @@ type goalData struct {
 	Act       bool // the engine runs here, so the buttons work
 	Open      bool // active or parked: there's something to do
 	Agents    []string
+	// Moves are the tracks "change" moves it to: every track but its own.
+	Moves []Track
 }
 
 // goalRunRow is a run on its goal's page.
@@ -255,6 +383,11 @@ func (s *Server) goalPage(w http.ResponseWriter, r *http.Request) {
 		Open: g.State == goals.Active || g.State == goals.Parked, Agents: goals.Agents}
 	if gd.TrackName != "" {
 		gd.TrackURL = trackURL(g.Track)
+	}
+	for _, t := range sh.in.Tracks {
+		if t.Label != g.Track && gd.Act && gd.Open {
+			gd.Moves = append(gd.Moves, t)
+		}
 	}
 	var parts []string
 	if g.Task > 0 {
@@ -511,6 +644,8 @@ func timeline(r goals.Run, working bool, now time.Time) []stepRow {
 	switch {
 	case r.State == goals.RunDone:
 		pr.Mark, pr.Note, pr.Link = markDone, "Merged on GitHub.", web(r.PR)
+	case r.PR != "" && r.State == goals.Ended:
+		pr.Mark, pr.Note, pr.Link = markStopped, "Closed, not merged.", web(r.PR)
 	case r.PR != "":
 		pr.Mark, pr.Note, pr.Link = markWaiting, "Its PR is up. Merge it on GitHub.", web(r.PR)
 	}
@@ -713,6 +848,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request) {
 		said, to = "You have the controls. Its chat opens.", "/chats/"+chat
 	case "autopilot":
 		err, said = s.Engine.Autopilot(id), "Back on autopilot. It carries on from where you left it."
+	case "discard":
+		said, err = s.discard(r.Context(), id)
 	default:
 		http.NotFound(w, r)
 		return

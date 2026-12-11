@@ -10,6 +10,21 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- Quick tasks. One line asking for a change to a repo, in the Start box or
+  to Drover, is a quick: the line is the whole brief, one run, one PR.
+  ox picks the track from the line and the repo (the one you picked or
+  named, the tracks' words, Drover's closest guess, the last goal on that
+  repo, the first track) and never asks which; it shows as "on Bugs ·
+  change", and change moves it, its cards with it, with Undo. The track's
+  level starts it as it starts a goal: Asks you raises one Start card,
+  Goes ahead counts down 15 minutes, Tells you after starts at once with
+  no card before it. Same sandbox, repo profile and fresh check as a goal;
+  it ends with its PR up and a Merge card, and ox never merges. Discard on
+  that Merge card or the run's page closes the PR and deletes its branch:
+  only your click, through `gh pr close --delete-branch` in ox serve,
+  never the engine. When the builder says the ask needs a second run, or
+  the fresh check fails twice, the quick grows into a goal: its work stays
+  on its branch, and its Start card asks you for a brief at every level.
 - Open any step. On a chat, a desktop thread or a run, each tool call is a
   fold: open it for the exact input, the output, the diff of an edit and
   why it was allowed (your click on its card, ox's read check, the

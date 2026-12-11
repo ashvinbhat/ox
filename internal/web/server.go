@@ -79,6 +79,10 @@ type Server struct {
 	// Engine, when set, runs goals: the buttons on goals' and runs' pages,
 	// the off switch, and his answers to the engine's cards.
 	Engine *engine.Engine
+	// ClosePR closes a run's PR and deletes its branch, on his Discard
+	// only; nil means Discard says it can't here. The engine never closes
+	// a PR.
+	ClosePR func(ctx context.Context, url string) error
 
 	logCache
 

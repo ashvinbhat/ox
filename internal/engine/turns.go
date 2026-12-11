@@ -212,6 +212,10 @@ func (e *Engine) built(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Run,
 			e.launchBuild(g, r, now)
 			return
 		}
+		if g.Quick && rep.More != "" {
+			e.grow(g, r, "the builder said it needs a second run: "+strings.TrimSuffix(clipText(rep.More, 300), "."), rep.Summary, now)
+			return
+		}
 		r.Step = len(r.Steps)
 		if a.pause {
 			r.State = goals.Paused
@@ -285,8 +289,13 @@ func fixNote(r goals.Run) string {
 }
 
 // runBrief is a run's brief as its agent reads it: what the run does, its
-// steps, and the goal around it.
+// steps, and the goal around it. A quick's is his line, and its builder
+// may say the ask needs a second run.
 func runBrief(g goals.Goal, r goals.Run) crew.Brief {
+	if g.Quick {
+		return crew.Brief{Goal: r.Title, DoneWhen: []string{goals.QuickDoneWhen}, Steps: r.Steps, Asks: true, Quick: true,
+			Context: "Ashvin wrote one line, and it is the whole brief:\n" + g.Brief, Repo: g.Repo, BaseBranch: g.Base}
+	}
 	ctx := fmt.Sprintf("This is run %d of the goal %q. Do only this run's steps: earlier runs did other parts of the goal, and later runs will do the rest.\nThe goal's end state: %s\nDone when: %s\n\nThe goal's brief, for background:\n%s", r.N, g.Title, g.EndState, g.DoneWhen, g.Brief)
 	if r.Brief != "" {
 		ctx += "\n\nThis run's brief:\n" + r.Brief
@@ -367,6 +376,10 @@ func (e *Engine) checked(a *attempt, rep crew.Report, g *goals.Goal, r *goals.Ru
 		return
 	}
 	r.Logf(now, "fresh check failed on %s: %s", agentName(c.Agent), clipText(c.Summary, 200))
+	if g.Quick && r.Fixes >= QuickFixes {
+		e.grow(g, r, fmt.Sprintf("the fresh check failed %d times", r.Fixes+1), c.Summary, now)
+		return
+	}
 	if r.Fixes < MaxFixes {
 		r.Fixes++
 		r.State = goals.Working
@@ -412,7 +425,7 @@ func (e *Engine) launchPublish(g *goals.Goal, r *goals.Run, now time.Time) {
 			}
 			r.PR, r.Does, r.Wait = url, doesMerge, "Merge it on GitHub"
 			r.Logf(now, "PR up: %s", url)
-			r.Card = e.raise(g, r, mergeCard(*r), now)
+			r.Card = e.raise(g, r, mergeCard(*g, *r), now)
 		})
 	})
 }
@@ -476,20 +489,28 @@ func failDetail(err error) string {
 }
 
 // mergeCard is a run's Merge card. Its Go opens the PR on GitHub, where he
-// merges: ox never merges.
-func mergeCard(r goals.Run) cards.Card {
+// merges: ox never merges. Discard, on the card, is his to click.
+func mergeCard(g goals.Goal, r goals.Run) cards.Card {
 	pick := "Merge: the fresh check passed."
 	if n := len(r.Checks); n > 0 && r.Checks[n-1].Passed {
 		pick = fmt.Sprintf("Merge: the fresh check passed on %s.", agentName(r.Checks[n-1].Agent))
 	}
-	return cards.Card{Kind: cards.Merge, Question: fmt.Sprintf("Merge run %d: %s?", r.N, r.Title), Link: r.PR, Pick: pick,
-		Go: "Opens the PR on GitHub, where you merge. ox never merges.", Undo: "Nothing to undo until you merge."}
+	q := fmt.Sprintf("Merge run %d: %s?", r.N, r.Title)
+	if g.Quick {
+		q = "Merge the quick: " + r.Title + "?"
+	}
+	return cards.Card{Kind: cards.Merge, Question: q, Link: r.PR, Pick: pick,
+		Go: "Opens the PR on GitHub, where you merge. ox never merges.", Undo: "Nothing to undo until you merge. Discard closes the PR and deletes its branch."}
 }
 
 // prBody is a run's PR description.
 func prBody(g goals.Goal, r goals.Run) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Run %d of the goal **%s**.\n\n**End state:** %s\n\n", r.N, g.Title, g.EndState)
+	if g.Quick {
+		fmt.Fprintf(&b, "A quick: Ashvin's one line was the brief.\n\n> %s\n\n", g.Brief)
+	} else {
+		fmt.Fprintf(&b, "Run %d of the goal **%s**.\n\n**End state:** %s\n\n", r.N, g.Title, g.EndState)
+	}
 	if r.Brief != "" {
 		fmt.Fprintf(&b, "%s\n\n", r.Brief)
 	}

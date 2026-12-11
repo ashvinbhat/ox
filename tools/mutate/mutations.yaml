@@ -1994,3 +1994,143 @@
   file: internal/engine/turns.go
   from: "if e.held(a) {"
   to: "if false {"
+
+- why: a quick goes on the track he named
+  file: internal/engine/quick.go
+  from: "if named != \"\" {"
+  to: "if false && named != \"\" {"
+
+- why: a quick's track can come from its repo's name
+  file: internal/engine/quick.go
+  from: "tracks.Of(ts, line, filepath.Base(repo))"
+  to: "tracks.Of(ts, line, filepath.Base(\"\"))"
+
+- why: with no track's words in the line, a quick takes Drover's closest guess
+  file: internal/engine/quick.go
+  from: "if closest != \"\" && tracks.ByLabel(ts, closest) != nil {"
+  to: "if false {"
+
+- why: a quick on a track that tells him after starts with no card waiting on him
+  file: internal/engine/quick.go
+  from: "e.levelNow(out.Card, now)"
+  to: "_ = out.Card"
+
+- why: ox carries out its own answer to a quick's Start card at once
+  file: internal/engine/quick.go
+  from: "if !e.apply(f, c, now) {"
+  to: "if true {"
+
+- why: a quick's Start card says it's a quick, for its own "Didn't need to ask me"
+  file: internal/engine/engine.go
+  from: "c.Topic, c.Question = levels.TopicStartQuick, \"Start the quick: \"+g.Title+\"?\""
+  to: "c.Question = \"Start the quick: \"+g.Title+\"?\""
+
+- why: a merged quick is done, with no card to close it
+  file: internal/engine/engine.go
+  from: "if g.State == goals.Active && g.Quick && allDone(*g) {"
+  to: "if false {"
+
+- why: a quick grows into a goal when its builder says it needs a second run
+  file: internal/engine/turns.go
+  from: "if g.Quick && rep.More != \"\" {"
+  to: "if false {"
+
+- why: a quick grows into a goal when its fresh check fails twice
+  file: internal/engine/turns.go
+  from: "if g.Quick && r.Fixes >= QuickFixes {"
+  to: "if false {"
+
+- why: a grown goal's Start card asks for a brief
+  file: internal/engine/engine.go
+  from: "c.Label = cards.BriefLabel"
+  to: "_ = cards.BriefLabel"
+
+- why: Discard ends a quick with its PR
+  file: internal/engine/quick.go
+  from: "if g.Quick && !g.State.Ended() {"
+  to: "if false {"
+
+- why: a grown goal's Start card asks at every level
+  file: internal/cards/levels.go
+  from: "(c.Kind != Start || c.Label == BriefLabel)"
+  to: "c.Kind != Start"
+
+- why: his Go on a grown goal starts its next run
+  file: internal/goals/goals.go
+  from: "return r.N == 1 || g.Grew != nil && r.N == g.Grew.Run"
+  to: "return r.N == 1"
+
+- why: a grown goal waits on his Go again
+  file: internal/goals/goals.go
+  from: "g.Approved, g.Card, g.CloseCard, g.Updated = time.Time{}, \"\", \"\", now.UTC()"
+  to: "g.Card, g.CloseCard, g.Updated = \"\", \"\", now.UTC()"
+
+- why: a quick's line that also asks for the PR still starts
+  file: internal/goals/goals.go
+  from: "if AsksForPR(line) {"
+  to: "if false {"
+
+- why: a quick's builder can say the ask needs a second run
+  file: internal/crew/agent.go
+  from: "if ar.Status == statusMore {"
+  to: "if false {"
+
+- why: a quick's builder is told how to say it needs a second run
+  file: internal/crew/brief.go
+  from: "if b.Quick {"
+  to: "if false {"
+
+- why: a track's chat files a quick under its own track
+  file: internal/drover/tools.go
+  from: "named, err := trackFor(chat, m.trackLabel(in.Track))"
+  to: "named, err := m.trackLabel(in.Track), error(nil)"
+
+- why: a quick that started at once logs no card line in the chat
+  file: internal/drover/tools.go
+  from: "if !g.Approved.IsZero() {\n\t\treturn fmt.Sprintf(\"Quick %s is on %s and started"
+  to: "if false {\n\t\treturn fmt.Sprintf(\"Quick %s is on %s and started"
+
+- why: Discard works only on a run whose PR waits on Merge
+  file: internal/web/goals.go
+  from: "case run.State != goals.Review || run.PR == \"\":"
+  to: "case run == nil:"
+
+- why: a PR that didn't close leaves its run waiting
+  file: internal/web/goals.go
+  from: "return \"\", fmt.Errorf(\"The PR didn't close: %w\", err)"
+  to: "_ = err"
+
+- why: Discard deletes the PR's branch too
+  file: internal/web/goals.go
+  from: "\"pr\", \"close\", url, \"--delete-branch\")"
+  to: "\"pr\", \"close\", url)"
+
+- why: Discard closes only a PR on GitHub
+  file: internal/web/goals.go
+  from: "if !prURL.MatchString(url) {"
+  to: "if false {"
+
+- why: changing a quick's track has an Undo
+  file: internal/web/goals.go
+  from: "out[\"undo\"] = \"/goals/\" + id + \"/track/\" + from"
+  to: "_ = from"
+
+- why: a quick's ✓ line in the chat opens it and moves it
+  file: internal/drover/view.go
+  from: "Part{Act: &ActLine{Line: ev.Text, Goal: ev.ID}}"
+  to: "Part{Act: &ActLine{Line: ev.Text}}"
+
+- why: a discarded run's page says its PR closed, not that it's up
+  file: internal/web/goals.go
+  from: "case r.PR != \"\" && r.State == goals.Ended:"
+  to: "case false:"
+
+- why: a discarded run's Merge card says you discarded it
+  file: internal/engine/quick.go
+  from: "_, _ = cards.Withdraw(e.cfg.Home, r.Card, \"you discarded it\", now)"
+  to: "_ = r.Card"
+
+- why: a quick takes no second run, and grows into a goal instead
+  file: internal/goals/goals.go
+  from: "return errors.New(\"a quick is one run: it becomes a goal, asking for a brief, when one run isn't enough\")"
+  to: "_ = errors.New(\"\")"

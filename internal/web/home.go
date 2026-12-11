@@ -170,6 +170,9 @@ type CardView struct {
 	// whose brief he can still change, before his Go.
 	Brief     string `json:"brief,omitempty"`
 	BriefGoal string `json:"briefGoal,omitempty"`
+	// Discard is the run a Merge card's Discard ends: it closes the PR and
+	// deletes its branch, on his click only.
+	Discard string `json:"discard,omitempty"`
 	// Full is the question in full under its headline; App the Mac app a
 	// Do card's step is done in.
 	Full string `json:"full,omitempty"`
@@ -324,6 +327,9 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 		if keep(c.Track) {
 			v := cardView(c, in.Cards, names, now)
 			goalCard(&v, c.Source, in.Goals)
+			if in.Engine {
+				v.Discard = discardOf(c, in.Goals)
+			}
 			views = append(views, v)
 		}
 	}
@@ -855,7 +861,7 @@ func runURL(id string) string {
 // pagePath is every page of ox's own a link may go to: Today, a track,
 // either at a card, the archive, levels, connections, a run's page and a
 // goal's.
-var pagePath = regexp.MustCompile(`^/((\?track=[A-Za-z0-9%._~+-]{1,120})?(#card-c[0-9]{1,9})?|archive(\?track=[A-Za-z0-9%._~+-]{1,120})?|levels|connections|runs/[A-Za-z0-9-]{1,64}|goals/g[0-9]{1,9})$`)
+var pagePath = regexp.MustCompile(`^/((\?track=[A-Za-z0-9%._~+-]{1,120})?(#card-c[0-9]{1,9})?|archive(\?track=[A-Za-z0-9%._~+-]{1,120})?|levels|connections|runs/[A-Za-z0-9-]{1,64}|goals/g[0-9]{1,9}(#move-track)?)$`)
 
 // isLink says whether a URL is one ox links to: an https page, a chat's,
 // a thread's or a run's page here, or Today, a track, the archive, levels

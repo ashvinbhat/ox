@@ -84,6 +84,10 @@
     }
   });
 
+  // A link to a fold (a quick's "change": #move-track) opens it.
+  const fold = location.hash && document.getElementById(location.hash.slice(1));
+  if (fold && fold.tagName === 'DETAILS') fold.open = true;
+
   // A goal's or a run's page follows Today's version.
   const live = document.getElementById('live');
   if (!live) return;

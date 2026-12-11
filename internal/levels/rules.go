@@ -12,8 +12,9 @@ import (
 
 // Topics the engine gives its own cards.
 const (
-	TopicStartGoal = "start-goal"
-	TopicStartRun  = "start-run"
+	TopicStartGoal  = "start-goal"
+	TopicStartRun   = "start-run"
+	TopicStartQuick = "start-quick"
 )
 
 // shapeRe masks what changes from one card of a kind to the next: refs
@@ -48,6 +49,8 @@ func nowWords(c cards.Card, trackName string) string {
 		return "a run on " + trackName + " starts without a card, and shows in the evening note"
 	case TopicStartGoal:
 		return "a goal on " + trackName + " starts without a card, and shows in the evening note"
+	case TopicStartQuick:
+		return "a quick on " + trackName + " starts without a card, and shows in the evening note"
 	}
 	return fmt.Sprintf("ox goes with Drover's pick (%q) on this kind of card, and tells you in the evening note", c.Options[0])
 }

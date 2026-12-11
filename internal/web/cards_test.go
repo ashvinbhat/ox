@@ -406,7 +406,7 @@ func TestTheStartBoxHandsNewWorkToDrover(t *testing.T) {
 		return meta, you, out.To
 	}
 	meta, you, to := said(map[string]any{"text": "hello", "track": "onboarding", "start": true})
-	if meta.Main || meta.OnTrack() != "onboarding" || to != "the Onboarding chat" || !strings.Contains(you.Context, "Start box on this track's page") || !strings.Contains(you.Context, "Nothing runs before his Go") {
+	if meta.Main || meta.OnTrack() != "onboarding" || to != "the Onboarding chat" || !strings.Contains(you.Context, "Start box on this track's page") || !strings.Contains(you.Context, "is a quick") || !strings.Contains(you.Context, "as this track's level says") {
 		t.Errorf("from the Onboarding box: %s on %q, to %q, context %q", meta.ID, meta.OnTrack(), to, you.Context)
 	}
 	ob := meta.ID
@@ -419,7 +419,7 @@ func TestTheStartBoxHandsNewWorkToDrover(t *testing.T) {
 		t.Errorf("from Today's box with On-call picked: main %v, to %q, context %q", meta.Main, to, you.Context)
 	}
 	meta, you, _ = said(map[string]any{"text": "hello", "start": true})
-	if !meta.Main || !strings.Contains(you.Context, "on no track") {
+	if !meta.Main || !strings.Contains(you.Context, "on no track") || !strings.Contains(you.Context, "ox picks the track, so never ask him which") || strings.Contains(you.Context, "Fact card") {
 		t.Errorf("from Today's box: main %v, context %q", meta.Main, you.Context)
 	}
 	meta, you, _ = said(map[string]any{"text": "hello"})

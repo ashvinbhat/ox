@@ -188,6 +188,7 @@
 {{- if eq $v.Day "morning"}}{{if gt (len $v.Items) 1}}<button type="button" class="btn soft sm" data-items-mode="reorder" aria-pressed="false">Reorder</button>{{end}}{{if $v.Folded}}<button type="button" class="btn soft sm" data-items-mode="swap" aria-pressed="false">Swap one</button>{{end}}{{end}}
 {{- end}}
 {{- if $v.Edit}}<button type="button" class="btn soft sm" data-card-do="edit">Edit</button>{{end}}
+{{- with $v.Discard}}<details class="inline-form confirm discard"><summary class="btn soft sm">Discard</summary><div class="confirm-body"><p>Close the PR and delete its branch? Nothing merges. The run's commit stays in its worktree.</p><button type="button" class="btn primary sm" data-run-do="discard" data-run="{{.}}">Discard it</button></div></details>{{end}}
 {{- with $v.BriefGoal}}<button type="button" class="btn soft sm" data-card-do="brief" data-goal="{{.}}">Change the brief</button>{{end}}
 {{- with $v.PlanChat}}<button type="button" class="btn soft sm" data-card-do="plan" data-chat="{{.}}">Change the plan</button>{{end}}
 {{- with $v.Snooze}}<button type="button" class="btn soft sm" data-card-do="snooze">{{.}}</button>{{end}}
@@ -443,7 +444,9 @@
 <nav aria-label="Breadcrumb" class="crumbs"><a href="/">Today</a>{{if $d.TrackURL}}<span class="slash" aria-hidden="true">/</span><a href="{{href $d.TrackURL}}">{{$d.TrackName}}</a>{{end}}<span class="slash" aria-hidden="true">/</span><b>{{$g.Title}}</b></nav>
 {{- if $d.Off}}{{template "offbanner" (offIn $d.Off $d.Act)}}{{end}}
 <section class="card pad goal-head">
-<div class="goal-title"><span class="chip lavender">Goal</span><h1>{{$g.Title}}</h1><span class="sub">{{$d.Line}}</span></div>
+<div class="goal-title"><span class="chip lavender">{{if $g.Quick}}Quick{{else}}Goal{{end}}</span><h1>{{$g.Title}}</h1><span class="sub">{{$d.Line}}</span></div>
+<div class="goal-on"><span>on <b>{{with $d.TrackName}}{{.}}{{else}}no track{{end}}</b></span>
+{{- with $d.Moves}}<span class="sub" aria-hidden="true">·</span><details class="inline-form move-track" id="move-track"><summary class="linkish">change</summary><div class="move-body"><span class="sub">Move it, with its open cards, to</span>{{range .}}<button type="button" class="btn soft sm" data-post="/goals/{{$g.ID}}/track/{{.Label}}">{{.Name}}</button>{{end}}</div></details>{{end}}</div>
 <dl class="facts endstate"><dt>End state</dt><dd>{{$g.EndState}}</dd><dt>Done when</dt><dd>{{$g.DoneWhen}}</dd>{{with $g.Repo}}<dt>Repo</dt><dd class="mono">{{.}}</dd>{{end}}</dl>
 <details class="fold" id="goal-brief"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span>The brief{{with $d.Approved}} · {{.}}{{else}} · waiting on your Go{{end}}</span></summary><div class="fold-body brief-text">{{$g.Brief}}</div></details>
 </section>
@@ -468,6 +471,7 @@
 </section>
 {{- if and $d.Act $d.Open}}
 <div class="actions goal-actions">
+{{- if not $g.Quick}}
 <details class="inline-form" id="add-run"><summary class="btn soft sm">Add a run</summary>
 <form class="pform" data-post="/goals/{{$g.ID}}/runs" autocomplete="off">
 <label for="ar-title">What it does</label><input id="ar-title" name="title" type="text" maxlength="200" required placeholder="Frontend: show each page's role">
@@ -479,6 +483,7 @@
 <p class="sub">It starts on your Go on its Start card.</p>
 </form>
 </details>
+{{- end}}
 {{- if eq $g.State "parked"}}<button type="button" class="btn soft sm" data-goal-do="unpark" data-goal="{{$g.ID}}">Carry on</button>{{else}}<button type="button" class="btn soft sm" data-goal-do="park" data-goal="{{$g.ID}}">Park the goal</button>{{end}}
 <details class="inline-form confirm"><summary class="btn soft sm">Stop it</summary><div class="confirm-body"><p>Stop the goal? Its runs end, its cards are withdrawn and nothing merges.</p><button type="button" class="btn primary sm" data-goal-do="stop" data-goal="{{$g.ID}}">Stop the goal</button></div></details>
 {{- if not $d.Off}}<button type="button" class="btn soft sm stop-all" data-engine-do="stop" data-where="goal">Stop everything</button>{{end}}
@@ -511,6 +516,7 @@
 <details class="inline-form" id="msg-run"><summary class="btn soft sm">Message it</summary>
 <form class="pform" data-post="/runs/{{$r.ID}}/message" autocomplete="off"><label for="mr-text" class="sr">Your message</label><textarea id="mr-text" name="text" rows="3" maxlength="4000" required placeholder="Try the other way first"></textarea><p class="say-error" role="alert" hidden></p><div class="actions"><button type="submit" class="btn primary sm">Send</button></div></form>
 </details>
+{{- if and (eq $r.State "review") $r.PR}}<details class="inline-form confirm"><summary class="btn soft sm">Discard</summary><div class="confirm-body"><p>Close the PR and delete its branch? Nothing merges. The run's commit stays in its worktree.</p><button type="button" class="btn primary sm" data-run-do="discard" data-run="{{$r.ID}}">Discard it</button></div></details>{{end}}
 <details class="inline-form confirm"><summary class="btn soft sm">Stop it</summary><div class="confirm-body"><p>Stop this run? Its agent ends, its card goes, and nothing merges. Its worktree stays.</p><button type="button" class="btn primary sm" data-run-do="stop" data-run="{{$r.ID}}">Stop the run</button></div></details>
 {{- if not $d.Off}}<button type="button" class="btn soft sm stop-all" data-engine-do="stop" data-where="run">Stop everything</button>{{end}}
 </div>

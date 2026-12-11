@@ -476,6 +476,9 @@ a:hover { color: #352c99; }
 .goal-title { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
 .goal-title h1 { margin: 0; font-size: 22px; line-height: 30px; overflow-wrap: anywhere; }
 .endstate { grid-template-columns: 96px minmax(0, 1fr); }
+.goal-on { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 14px; line-height: 21px; }
+.linkish { cursor: pointer; color: #4a3fc4; text-decoration: underline; text-underline-offset: 2px; }
+.move-body { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 10px 12px; border-radius: 14px; background: var(--soft); }
 .fold-body { padding: 0 0 14px 22px; font-size: 14px; line-height: 21px; color: #3b4163; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 .fold-body b { margin-top: 4px; }
 .fold-body .outside { color: #a3243a; }

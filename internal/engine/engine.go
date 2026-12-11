@@ -362,8 +362,8 @@ func (e *Engine) tickGoal(f *goals.File, g *goals.Goal, byID map[string]cards.Ca
 		switch r.State {
 		case goals.Queued:
 			if r.Go.IsZero() {
-				if r.N == 1 {
-					r.Go = g.Approved // the goal's Go starts its first run
+				if g.StartsOnGo(*r) {
+					r.Go = g.Approved // the goal's Go starts its first run, or the run a quick grew into
 					ch = true
 				} else if !r.After || g.Before(*r) {
 					if e.ensureCard(g, r, byID, now) {
@@ -448,6 +448,14 @@ func (e *Engine) tickGoal(f *goals.File, g *goals.Goal, byID map[string]cards.Ca
 			}
 		}
 	}
+	if g.State == goals.Active && g.Quick && allDone(*g) {
+		// a quick is its one run: merged, it's done, with no card to close it
+		g.State, g.Why, g.Updated = goals.Done, "its PR merged", now.UTC()
+		if e.cfg.Tasks != nil && g.Task > 0 {
+			_ = e.cfg.Tasks.Done(g.Task, "Quick merged: "+g.EndState)
+		}
+		return true
+	}
 	if g.State == goals.Active && g.CloseCard == "" && allDone(*g) {
 		c := e.raise(g, nil, cards.Card{Kind: cards.Call,
 			Question: fmt.Sprintf("Every run of %q is done. Close the goal?", g.Title),
@@ -525,18 +533,31 @@ func (e *Engine) raise(g *goals.Goal, r *goals.Run, c cards.Card, now time.Time)
 	return out.ID
 }
 
-// raiseStart raises a goal's Start card: the brief, for his Go.
+// raiseStart raises a goal's Start card: the brief, for his Go. A quick's
+// is its one line; a quick that grew asks for a brief at every level.
 func (e *Engine) raiseStart(g *goals.Goal, now time.Time) {
+	c := cards.Card{Kind: cards.Start, Topic: levels.TopicStartGoal,
+		Question: "Start the goal: " + g.Title + "?",
+		Pick:     "Start: " + g.EndState,
+		Undo:     "Stop the goal from its page: its runs end and nothing merges without you.",
+		Options:  []string{optStart}}
 	first := "its first run"
 	if len(g.Runs) > 0 {
 		first = fmt.Sprintf("run 1, %q,", g.Runs[0].Title)
 	}
-	g.Card = e.raise(g, nil, cards.Card{Kind: cards.Start, Topic: levels.TopicStartGoal,
-		Question: "Start the goal: " + g.Title + "?",
-		Pick:     "Start: " + g.EndState,
-		Go:       fmt.Sprintf("Approves the brief and starts %s on %s in its own worktree.", first, agentName(g.Agent)),
-		Undo:     "Stop the goal from its page: its runs end and nothing merges without you.",
-		Options:  []string{optStart}}, now)
+	switch {
+	case g.Quick:
+		c.Topic, c.Question = levels.TopicStartQuick, "Start the quick: "+g.Title+"?"
+		c.Pick = "Start: one run, then a PR you review."
+		first = "its one run"
+	case g.Grew != nil:
+		c.Label = cards.BriefLabel
+		c.Note = "It began as a quick and needs more than one run: " + g.Grew.Why + ". Change the brief, then start it."
+		c.Pick = "Change the brief first: one line wasn't enough."
+		first = fmt.Sprintf("run %d", g.Grew.Run)
+	}
+	c.Go = fmt.Sprintf("Approves the brief and starts %s on %s in its own worktree.", first, agentName(g.Agent))
+	g.Card = e.raise(g, nil, c, now)
 	g.Updated = now.UTC()
 }
 
@@ -563,7 +584,7 @@ func (e *Engine) ensureCard(g *goals.Goal, r *goals.Run, byID map[string]cards.C
 		r.Does = doesWait
 	}
 	if r.State == goals.Review && r.PR != "" {
-		r.Card = e.raise(g, r, mergeCard(*r), now)
+		r.Card = e.raise(g, r, mergeCard(*g, *r), now)
 		return true
 	}
 	r.Card = e.raise(g, r, waitCard(*r), now)

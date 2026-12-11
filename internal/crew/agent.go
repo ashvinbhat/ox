@@ -234,7 +234,11 @@ type agentReport struct {
 	Status  string   `json:"status"`
 	Summary string   `json:"summary"`
 	Unsure  []string `json:"unsure"`
+	More    string   `json:"more"`
 }
+
+// statusMore is a quick's builder saying the ask needs a second run.
+const statusMore = "more"
 
 // fillFromFinal takes the summary and unsure list from the agent's last
 // message, and says whether the agent reported it failed. Without a block,
@@ -255,6 +259,15 @@ func fillFromFinal(rep *Report, final string) (failed bool) {
 		var ar agentReport
 		if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &ar); err == nil {
 			rep.Summary = ar.Summary
+			if ar.Status == statusMore {
+				rep.More = clip(strings.Join(strings.Fields(ar.More), " "), 500)
+				if rep.More == "" {
+					rep.More = clip(strings.Join(strings.Fields(ar.Summary), " "), 500)
+				}
+				if rep.More == "" {
+					rep.More = "it said the ask needs a second run"
+				}
+			}
 			for _, u := range ar.Unsure {
 				if u = strings.TrimSpace(u); u != "" {
 					rep.Unsure = append(rep.Unsure, u)

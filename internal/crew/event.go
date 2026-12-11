@@ -55,16 +55,19 @@ type Ask struct {
 // its <ox-report> block; ox fills the rest from what it saw: the test output,
 // the files changed against the base, and the commit it made.
 type Report struct {
-	Status   Status    `json:"status"`
-	Summary  string    `json:"summary"`
-	Changed  []string  `json:"changed_files"`
-	TestTail string    `json:"test_tail,omitempty"`
-	Unsure   []string  `json:"unsure"`
-	Agent    string    `json:"agent"`
-	Session  string    `json:"session,omitempty"`
-	Commit   string    `json:"commit,omitempty"`
-	Error    string    `json:"error,omitempty"`
-	Ask      *Ask      `json:"ask,omitempty"`
+	Status   Status   `json:"status"`
+	Summary  string   `json:"summary"`
+	Changed  []string `json:"changed_files"`
+	TestTail string   `json:"test_tail,omitempty"`
+	Unsure   []string `json:"unsure"`
+	Agent    string   `json:"agent"`
+	Session  string   `json:"session,omitempty"`
+	Commit   string   `json:"commit,omitempty"`
+	Error    string   `json:"error,omitempty"`
+	Ask      *Ask     `json:"ask,omitempty"`
+	// More is a quick's builder saying the ask needs a second run, and
+	// what that run must do.
+	More     string    `json:"more,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished"`
 }

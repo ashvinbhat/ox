@@ -520,3 +520,74 @@ func TestModelTextStaysOutOfTheRules(t *testing.T) {
 		t.Errorf("the note closed its own tag: %s", got)
 	}
 }
+
+// His one line of repo work is a quick: Drover gives the track he named
+// or its closest guess and never raises a card to ask which; a track's
+// chat files it under its own track. The chat logs a ✓ line for it, and a
+// card line only when the quick's level raised its Start card.
+func TestAQuickGoesOnATrackWithoutAskingWhich(t *testing.T) {
+	tr := newToolRig(t, withTracks)
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := "Keep the role on the list page"
+	main := tr.droverChat()
+	text, isErr := tr.callIn(main, toolQuick, map[string]any{"text": line, "repo": repo, "closest": "Bugs"})
+	if isErr || !strings.Contains(text, "on Bugs") || !strings.Contains(text, "c901") {
+		t.Fatalf("quick = %q", text)
+	}
+	if got := tr.eng.quicks[0]; got != (goals.QuickAsk{Line: line, Repo: repo, Track: "", Closest: "bugs"}) {
+		t.Errorf("the quick asked = %+v", got)
+	}
+	evs, _ := tr.store.Events(main)
+	quick := slices.IndexFunc(evs, func(ev Event) bool { return ev.Kind == KindQuick })
+	if quick < 0 || evs[quick].ID != "g1" || evs[quick].Text != "Quick g1 on Bugs: "+line {
+		t.Fatalf("no ✓ line for the quick: %+v", evs)
+	}
+	if !slices.ContainsFunc(evs, func(ev Event) bool { return ev.Kind == KindCard && ev.ID == "c901" }) {
+		t.Error("the quick's Start card isn't in the chat")
+	}
+	if all, _ := cards.Load(tr.home()); len(all) > 0 {
+		t.Errorf("a quick raised a card of Drover's: %+v", all)
+	}
+	var act *ActLine
+	for _, b := range Blocks(evs, StateYours) {
+		for _, p := range b.Turn.parts() {
+			if p.Act != nil && strings.HasPrefix(p.Act.Line, "Quick g1") {
+				act = p.Act
+			}
+		}
+	}
+	if act == nil || act.Goal != "g1" {
+		t.Errorf("the quick's ✓ line doesn't open it: %+v", act)
+	}
+
+	if _, isErr := tr.callIn(main, toolQuick, map[string]any{"text": line, "repo": repo, "track": "Onboarding"}); isErr || tr.eng.quicks[1].Track != "onboarding" {
+		t.Errorf("the track he named = %+v", tr.eng.quicks[1])
+	}
+	if _, isErr := tr.callIn(main, toolQuick, map[string]any{"text": line, "repo": repo, "track": "nope"}); !isErr {
+		t.Error("a quick went on a track that isn't one")
+	}
+
+	ob := tr.trackChat("onboarding")
+	tr.eng.after = true
+	text, isErr = tr.callIn(ob, toolQuick, map[string]any{"text": line, "repo": repo, "closest": "bugs"})
+	if isErr || tr.eng.quicks[2].Track != "onboarding" || !strings.Contains(text, "started") {
+		t.Errorf("the Onboarding chat's quick = %+v (%s)", tr.eng.quicks[2], text)
+	}
+	evs, _ = tr.store.Events(ob)
+	if slices.ContainsFunc(evs, func(ev Event) bool { return ev.Kind == KindCard }) || !slices.ContainsFunc(evs, func(ev Event) bool { return ev.Kind == KindQuick }) {
+		t.Errorf("a quick that started at once = %+v", evs)
+	}
+	if _, isErr := tr.callIn(ob, toolQuick, map[string]any{"text": line, "repo": repo, "track": "bugs"}); !isErr {
+		t.Error("the Onboarding chat filed a quick under Bugs")
+	}
+}
+
+func (t *Turn) parts() []Part {
+	if t == nil {
+		return nil
+	}
+	return t.Parts
+}

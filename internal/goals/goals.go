@@ -93,9 +93,27 @@ type Goal struct {
 	// withdrew, which Reopen puts back.
 	Parked      time.Time `json:"parked,omitzero"`
 	ClosedCards []string  `json:"closedCards,omitempty"`
-	Runs        []Run     `json:"runs"`
-	Created     time.Time `json:"created"`
-	Updated     time.Time `json:"updated"`
+	// Quick marks a quick: his one line is its brief, and it gets one run.
+	// Grew is a quick that became a goal.
+	Quick   bool      `json:"quick,omitempty"`
+	Grew    *Grew     `json:"grew,omitempty"`
+	Runs    []Run     `json:"runs"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+}
+
+// Grew is a quick that became a goal: when, why, and the run his Go on its
+// new Start card starts.
+type Grew struct {
+	At  time.Time `json:"at"`
+	Why string    `json:"why"`
+	Run int       `json:"run"`
+}
+
+// StartsOnGo says whether his Go on the goal's Start card starts run r: its
+// first run, or the run a quick that grew waits to start.
+func (g Goal) StartsOnGo(r Run) bool {
+	return r.N == 1 || g.Grew != nil && r.N == g.Grew.Run
 }
 
 // Key is the goal's key on its cards: one open card per key.
@@ -431,6 +449,84 @@ func (g *Goal) check() error {
 	return nil
 }
 
+// Quick limits: his line is a line.
+const lineMax = 500
+
+// QuickDoneWhen is a quick's done-when: his line has nothing more.
+const QuickDoneWhen = "The change the line asks for is in the code, with a test that covers it, and the repo's tests pass."
+
+// QuickEndState stands in for a line that also asks for the PR: the PR is
+// ox's part of every quick, and the brief keeps his words.
+const QuickEndState = "The change the line asks for is in the code."
+
+// QuickAsk is his one line of repo work, as Drover or a track's chat
+// passes it on.
+type QuickAsk struct {
+	Line  string
+	Repo  string // a git checkout, as an absolute path
+	Agent string // claude or codex; claude when empty
+	// Track is the track he picked or named, which wins; Closest is
+	// Drover's guess, taken only when no track's match words fit.
+	Track   string
+	Closest string
+}
+
+// NewQuick makes a quick from his one line: a goal whose brief and end
+// state are the line, with one run. It starts unapproved, like any goal:
+// its Start card goes as its track's level says.
+func NewQuick(oxHome, line, repo, track, agent string, now time.Time) (Goal, error) {
+	line = oneLine(line)
+	switch {
+	case line == "":
+		return Goal{}, errors.New("a quick needs his line")
+	case runes(line) > lineMax:
+		return Goal{}, fmt.Errorf("a quick is one line: keep it under %d characters, or write a goal's brief", lineMax)
+	}
+	title := line
+	if runes(title) > titleMax {
+		title = string([]rune(title)[:titleMax-1]) + "…"
+	}
+	end, run := line, RunSpec{Title: title}
+	if AsksForPR(line) {
+		end, run.Steps = QuickEndState, []string{"Make the change the line asks for."}
+	}
+	return New(oxHome, Goal{Track: track, Title: title, EndState: end, DoneWhen: QuickDoneWhen, Brief: line, Repo: repo, Agent: agent, Quick: true},
+		[]RunSpec{run}, now)
+}
+
+// Grow makes a quick a goal: run r ends, its work kept on its branch, and
+// a new run waits for the brief he writes on the goal's Start card. why
+// says what outgrew one run, found what the run said it did, and branch
+// where its work is.
+func (g *Goal) Grow(r *Run, why, found, branch string, now time.Time) error {
+	if !g.Quick {
+		return errors.New("only a quick grows into a goal")
+	}
+	if len(g.Runs) >= runsMax {
+		return fmt.Errorf("a goal holds at most %d runs", runsMax)
+	}
+	r.State, r.Ended, r.Card, r.Wait, r.Does, r.Inbox = Ended, now.UTC(), "", "", "", nil
+	r.Logf(now, "grew into a goal: %s", why)
+	brief := fmt.Sprintf("%s\n\nRun %d tried this as a quick and stopped: %s", g.Brief, r.N, why)
+	if found = strings.TrimSpace(found); found != "" {
+		brief += "\nIt said: " + found
+	}
+	where := "Its work so far is on its own branch in this repo"
+	if branch != "" {
+		where = "Its work so far is on branch " + branch + " in this repo"
+	}
+	next, err := g.addRun(RunSpec{Title: g.Title, Brief: fmt.Sprintf("Run %d tried this as a quick and stopped: %s. %s: look at it first and build on what holds.", r.N, why, where)}, now)
+	if err != nil {
+		return err
+	}
+	if b := strings.TrimSpace(brief); runes(b) <= briefMax {
+		g.Brief = b
+	}
+	g.Quick, g.Grew = false, &Grew{At: now.UTC(), Why: why, Run: next.N}
+	g.Approved, g.Card, g.CloseCard, g.Updated = time.Time{}, "", "", now.UTC()
+	return nil
+}
+
 // AddRun adds a run to a goal: queued, so the engine starts it with a
 // Start card once the goal allows.
 func AddRun(oxHome, goalID string, rs RunSpec, now time.Time) (Run, error) {
@@ -442,6 +538,9 @@ func AddRun(oxHome, goalID string, rs RunSpec, now time.Time) (Run, error) {
 		}
 		if g.State == Done || g.State == Stopped {
 			return fmt.Errorf("the goal is %s: start a new one", g.State)
+		}
+		if g.Quick {
+			return errors.New("a quick is one run: it becomes a goal, asking for a brief, when one run isn't enough")
 		}
 		if len(g.Runs) >= runsMax {
 			return fmt.Errorf("a goal holds at most %d runs", runsMax)

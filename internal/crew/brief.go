@@ -32,6 +32,9 @@ type Brief struct {
 	Asks bool `json:"asks,omitempty"`
 	// Context is what the run is part of: its goal's end state and brief.
 	Context string `json:"context,omitempty"`
+	// Quick is a quick's one run: the agent says so in its report when the
+	// ask needs more than one run, and the quick grows into a goal.
+	Quick bool `json:"quick,omitempty"`
 }
 
 // LoadBrief reads a brief from a JSON file.
@@ -91,6 +94,11 @@ When a choice is Ashvin's (a direction, a trade-off, something only he knows), s
 {"kind": "Call", "question": "the question, in a line", "pick": "what you'd pick, and why", "options": ["your pick first", "the other"]}
 </ox-ask>
 "kind" is Call for a choice, Fact for something only he knows (then leave out options). His answer comes back as your next message.
+`)
+	}
+	if b.Quick {
+		s.WriteString(`
+This is a quick: his one line is the whole brief, and it gets one run and one PR. When the ask needs more than one run (a second change after this one, a design he should see first, work in another repo), do what fits in this run, then end with "status": "more" and say in "more" what a second run must do. ox then makes it a goal and asks him for a brief.
 `)
 	}
 	s.WriteString(`

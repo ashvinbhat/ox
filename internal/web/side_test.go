@@ -234,7 +234,7 @@ var (
 	// cards.js changes a day card's list with these.
 	itemDoes = map[string][]string{"data-items-mode": {"reorder", "swap"}, "data-item-do": {"up", "out", "in"}}
 	// pages.js posts these to the engine.
-	engineDoes = map[string][]string{"data-engine-do": {"stop", "on"}, "data-goal-do": {"park", "unpark", "stop", "reopen"}, "data-run-do": {"stop", "fly", "autopilot"}}
+	engineDoes = map[string][]string{"data-engine-do": {"stop", "on"}, "data-goal-do": {"park", "unpark", "stop", "reopen"}, "data-run-do": {"stop", "fly", "autopilot", "discard"}}
 	// pages.js posts a data-post button where it says: one of these.
 	postRoutes = []*regexp.Regexp{
 		regexp.MustCompile(`^/levels/tracks/[a-z0-9-]+$`),
@@ -243,6 +243,7 @@ var (
 		regexp.MustCompile(`^/cards/c[0-9]+/(undo|keep)$`),
 		regexp.MustCompile(`^/drover/acts/[a-z0-9]+/undo$`),
 		regexp.MustCompile(`^/thread/local_[A-Za-z0-9_-]+/(unneeded|needed)$`),
+		regexp.MustCompile(`^/goals/g[0-9]+/track/[a-z0-9-]+$`),
 	}
 	chatActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings", "close", "reopen", "stop", "unqueue", "fresh"}
 	dockActions = []string{"allow", "always", "deny", "why", "retry", "continue", "open-settings"}
@@ -325,6 +326,9 @@ func TestNoDeadEnds(t *testing.T) {
 		}
 		if (docked || path == "/chats/"+mainID(c) || path == "/chats/"+ob) && (!strings.Contains(page, `data-card-do="plan"`) || !strings.Contains(page, `class="planpin"`)) {
 			dead("the plan isn't there to Go or change")
+		}
+		if path == "/chats/"+mainID(c) && !strings.Contains(page, `<a href="/goals/g1">Quick g1 on Onboarding: Fix the hello flow</a> · <a href="/goals/g1#move-track">change</a>`) {
+			dead("the quick's ✓ line doesn't open it or move it")
 		}
 	}
 }
@@ -632,7 +636,8 @@ func droverToolsIn(t *testing.T, c *chatServer, main drover.Meta) {
 		t.Fatal(err)
 	}
 	if _, err := c.m.Store().Append(main.ID, drover.Event{Time: time.Now(), Kind: drover.KindAct, ID: "a1", Text: "Snoozed \"Re-review backend#12\" until 09:00 tomorrow"},
-		drover.Event{Time: time.Now(), Kind: drover.KindPlan, ID: plan.ID}); err != nil {
+		drover.Event{Time: time.Now(), Kind: drover.KindPlan, ID: plan.ID},
+		drover.Event{Time: time.Now(), Kind: drover.KindQuick, ID: "g1", Text: "Quick g1 on Onboarding: Fix the hello flow"}); err != nil {
 		t.Fatal(err)
 	}
 	c.s.Changed()
