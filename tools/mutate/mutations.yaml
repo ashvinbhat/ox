@@ -2017,53 +2017,173 @@
 
 - why: a hermes PR needs its api-automation test before ready
   file: internal/readygate/readygate.go
-  from: "var always = []string{\"cbx1/backend\", \"cbx1/python-backend\", \"cbx1/hermes\"}"
-  to: "var always = []string{\"cbx1/backend\", \"cbx1/python-backend\"}"
+  from: "case \"cbx1/python-backend\", \"cbx1/hermes\":"
+  to: "case \"cbx1/python-backend\":"
 
-- why: a frontend PR is in scope when it touches typescript-backend code
+- why: a backend PR gets no exception line
   file: internal/readygate/readygate.go
-  from: "case r == frontend:"
-  to: "case false:"
+  from: "case \"cbx1/backend\":\n\t\treturn Backend"
+  to: "case \"cbx1/backend\":\n\t\treturn In"
+
+- why: a frontend PR needs its own e2e spec
+  file: internal/readygate/readygate.go
+  from: "case \"cbx1/frontend\":\n\t\treturn Frontend"
+  to: "case \"cbx1/frontend\":\n\t\treturn Out"
+
+- why: only CBX1's repos are checked for the draft label
+  file: internal/readygate/readygate.go
+  from: "return ok && strings.EqualFold(owner, \"cbx1\")"
+  to: "return ok || strings.EqualFold(owner, \"cbx1\")"
+
+- why: docs, tests and CI folders are plain
+  file: internal/readygate/readygate.go
+  from: "case nested && slices.Contains(plainTop, top),"
+  to: "case nested && false && slices.Contains(plainTop, top),"
+
+- why: a Java module's src/test is plain
+  file: internal/readygate/readygate.go
+  from: "strings.Contains(\"/\"+p, \"/src/test/\"), strings.Contains(p, \"/__tests__/\"),"
+  to: "strings.Contains(p, \"/__tests__/\"),"
+
+- why: a test file is plain by its name
+  file: internal/readygate/readygate.go
+  from: "\t\ttestName.MatchString(base),\n"
+  to: "\t\tfalse,\n"
+
+- why: a folder named test under src/main is production code
+  file: internal/readygate/readygate.go
+  from: "\t\ttestName.MatchString(base),\n"
+  to: "\t\ttestName.MatchString(base), strings.Contains(p, \"/test/\"),\n"
+
+- why: text under src/main or agentic/ is read at runtime, not docs
+  file: internal/readygate/readygate.go
+  from: "slices.Contains(docsExt, path.Ext(lower)) && !runtime,"
+  to: "slices.Contains(docsExt, path.Ext(lower)) && (!runtime || true),"
+
+- why: the frontend's agentic text is read at runtime
+  file: internal/readygate/readygate.go
+  from: " || strings.HasPrefix(p, \"agentic/\")"
+  to: ""
+
+- why: config files are plain
+  file: internal/readygate/readygate.go
+  from: "slices.Contains(configExt, path.Ext(lower)),"
+  to: "false,"
+
+- why: README and CHANGELOG are plain wherever they sit
+  file: internal/readygate/readygate.go
+  from: "docNames.MatchString(lower),"
+  to: "false,"
+
+- why: a PR of only plain files skips the test
+  file: internal/readygate/readygate.go
+  from: "return !slices.ContainsFunc(files, func(f File) bool { return !Plain(f.Path) })"
+  to: "return false"
 
 - why: the frontend's agentic code is typescript-backend code
   file: internal/readygate/readygate.go
   from: "var serverCode = []string{\"app/api/\", \"agentic/\", \"instrumentation.ts\"}"
   to: "var serverCode = []string{\"app/api/\", \"instrumentation.ts\"}"
 
-- why: a UI-only frontend PR goes ready without an api-automation test
+- why: a route's test isn't typescript-backend code
   file: internal/readygate/readygate.go
-  from: "if f == \"\" {"
-  to: "if false {"
+  from: "if Plain(f) {\n\t\t\tcontinue"
+  to: "if false {\n\t\t\tcontinue"
+
+- why: a removed spec isn't a spec the PR adds
+  file: internal/readygate/readygate.go
+  from: "if !f.Removed && strings.HasPrefix"
+  to: "if strings.HasPrefix"
+
+- why: only a Playwright spec under tests/ counts
+  file: internal/readygate/readygate.go
+  from: "strings.HasPrefix(f.Path, \"tests/\") && strings.HasSuffix"
+  to: "strings.HasSuffix"
 
 - why: a placeholder api-automation link doesn't count
   file: internal/readygate/readygate.go
-  from: "api-automation/pull/[0-9]+`)"
-  to: "api-automation/pull/.+`)"
+  from: "api-automation/pull/[0-9]+|"
+  to: "api-automation/pull/.+|"
+
+- why: a CBX1/api-automation#<n> reference is a link
+  file: internal/readygate/readygate.go
+  from: "|\\bCBX1/api-automation#[0-9]+`)"
+  to: "`)"
 
 - why: the "not needed" line must name the tests that cover the path
   file: internal/readygate/readygate.go
   from: "m != nil && covered.MatchString(m[1])"
   to: "m != nil"
 
-- why: gh failing on an in-scope PR refuses the ready move
+- why: python-backend and hermes need the link or the exception line
   file: internal/readygate/readygate.go
-  from: "return &Denied{PR: name, Why: \"ox couldn't read its body (gh: \" + err.Error() + \")\"}"
-  to: "return nil"
+  from: "if !Linked(body) && !Excepted(body) {\n\t\t\treturn noLink"
+  to: "if !Linked(body) && false {\n\t\t\treturn noLink"
+
+- why: on backend only the link passes
+  file: internal/readygate/readygate.go
+  from: "if !allPlain(files) && !Linked(body) {"
+  to: "if !allPlain(files) && !Linked(body) && !Excepted(body) {"
+
+- why: a backend PR of only plain files goes ready without a link
+  file: internal/readygate/readygate.go
+  from: "if !allPlain(files) && !Linked(body) {"
+  to: "if !Linked(body) {"
+
+- why: a frontend PR of only plain files needs no spec
+  file: internal/readygate/readygate.go
+  from: "if allPlain(files) {\n\t\t\treturn \"\""
+  to: "if false {\n\t\t\treturn \"\""
+
+- why: a frontend PR with no spec is refused
+  file: internal/readygate/readygate.go
+  from: "if Spec(files) == \"\" {"
+  to: "if false {"
+
+- why: frontend typescript-backend code also needs the link or the exception
+  file: internal/readygate/readygate.go
+  from: "f != \"\" && !Linked(body) && !Excepted(body) {"
+  to: "f != \"\" && false {"
+
+- why: a label on a draft is refused
+  file: internal/readygate/readygate.go
+  from: "case draftCheck && v.IsDraft:"
+  to: "case false:"
+
+- why: gh pr ready takes a draft out of draft, so it may
+  file: internal/readygate/readygate.go
+  from: "draftCheck := p.Labels && CBX1(p.Repo)"
+  to: "draftCheck := CBX1(p.Repo)"
 
 - why: a PR out of scope is never asked about
   file: internal/readygate/readygate.go
-  from: "if scope == Out {"
+  from: "if scope == Out && !draftCheck {"
   to: "if false {"
 
-- why: a new PR whose body has the link may open ready
+- why: gh failing on an in-scope PR refuses the ready move
   file: internal/readygate/readygate.go
-  from: "if scope == Out || Linked(body) {"
-  to: "if scope == Out {"
+  from: "return &Denied{PR: name, Why: \"ox couldn't read it (gh: \" + err.Error() + \")\"}"
+  to: "return nil"
 
-- why: a frontend diff git can't read counts as server code
+- why: gh failing to list an in-scope PR's files refuses the ready move
   file: internal/readygate/readygate.go
-  from: "case err != nil:"
-  to: "case err != nil && false:"
+  from: "return &Denied{PR: name, Why: \"ox couldn't read its files (gh: \" + err.Error() + \")\"}"
+  to: "return nil"
+
+- why: a file gh lists as removed is removed
+  file: internal/readygate/readygate.go
+  from: "Removed: status == \"removed\""
+  to: "Removed: status == \"never\""
+
+- why: a diff git can't read refuses a new PR
+  file: internal/readygate/readygate.go
+  from: "return &Denied{PR: name, Why: \"ox couldn't read its diff from git to see what it changes\"}"
+  to: "return nil"
+
+- why: a file git lists as deleted is removed
+  file: internal/readygate/readygate.go
+  from: "Removed: status == \"D\""
+  to: "Removed: status == \"never\""
 
 - why: the repo is the remote gh takes, upstream before origin
   file: internal/readygate/readygate.go
@@ -2130,19 +2250,44 @@
   from: "if !rest[0].known {"
   to: "if false {"
 
-- why: an unknown repo or one out of scope passes the hook
+- why: a CBX1 repo out of scope is still checked for the draft label
   file: internal/readygate/command.go
-  from: "if ScopeOf(repo) == Out {"
-  to: "if false {"
+  from: "if ScopeOf(repo) == Out && !CBX1(repo) {"
+  to: "if ScopeOf(repo) == Out {"
 
 - why: an in-scope PR ox can't read is refused
   file: internal/readygate/command.go
-  from: "if m.Unread != \"\" {"
-  to: "if false {"
+  from: "case m.Unread != \"\" && ScopeOf(repo) != Out:"
+  to: "case false:"
 
 - why: gh pr create is judged by the body it opens with
   file: internal/readygate/command.go
-  from: "if m.Verb == \"create\" {"
+  from: "case m.Verb == \"create\":"
+  to: "case false:"
+
+- why: a new draft with the ready-for-review label is refused
+  file: internal/readygate/command.go
+  from: "case m.Verb == \"create\" && m.Draft:"
+  to: "case false:"
+
+- why: gh pr create --draft with the label is a move
+  file: internal/readygate/command.go
+  from: "draft && !labels(\"-l\", \"--label\")"
+  to: "draft"
+
+- why: a label after gh pr ready of the same PR lands out of draft
+  file: internal/readygate/command.go
+  from: "return r.Verb == \"ready\" && r.PR == m.PR && r.Repo == m.Repo && r.Dir == m.Dir"
+  to: "return false"
+
+- why: gh pr ready of another PR doesn't take this one out of draft
+  file: internal/readygate/command.go
+  from: "return r.Verb == \"ready\" && r.PR == m.PR && r.Repo == m.Repo && r.Dir == m.Dir"
+  to: "return r.Verb == \"ready\""
+
+- why: the ready hook checks gh pr ready then its label as one move
+  file: internal/cli/hookready.go
+  from: "if key.Verb == \"edit\" && key.Readied {"
   to: "if false {"
 
 - why: the ready hook reads only Bash calls
@@ -2192,8 +2337,8 @@
 
 - why: the harness's mark_ready waits for the api-automation link
   file: internal/harness/ship.go
-  from: "readygate.RepoOf(ctx, worktree), \"\"); err != nil {"
-  to: "readygate.RepoOf(ctx, worktree), \"\"); err != nil && false {"
+  from: "readygate.PR{Dir: worktree, Repo: readygate.RepoOf(ctx, worktree)}); err != nil {"
+  to: "readygate.PR{Dir: worktree, Repo: readygate.RepoOf(ctx, worktree)}); err != nil && false {"
 
 - why: the harness's ready ship waits for the api-automation link
   file: internal/harness/ship.go

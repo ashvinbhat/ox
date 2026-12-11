@@ -689,6 +689,22 @@ mission harness is frozen.
   (`internal/version.Version`); the release workflow and Makefile both set it.
 
 ### Changed
+- The ready gate asks each repo for its own tests. A CBX1/backend PR goes
+  ready only once its body links its api-automation PR (a
+  `github.com/CBX1/api-automation/pull/<n>` URL or
+  `CBX1/api-automation#<n>`): the "API automation: not needed" line no
+  longer passes there, since DARS posts every backend PR without the link
+  in #dev. A CBX1/frontend PR needs a Playwright spec under `tests/` in its
+  own diff; a typescript-backend change still also needs the link or the
+  line. A backend or frontend PR of only docs, config, CI and tests skips
+  it, as DARS does. On any CBX1 repo a draft never carries the
+  ready-for-review label: `ox hook ready` sends back the label on a draft
+  and a draft opened with it, and lets `gh pr ready N && gh pr edit N
+  --add-label ready-for-review` through. The goal engine opens every
+  backend, python-backend, hermes and frontend PR as a draft. A PR's files
+  come from GitHub's files API, so a PR of more than 100 files is read
+  whole. The open-pr skill, CLAUDE.md and the harness playbook say the
+  same.
 - One count of what needs you. `ox asks`, `ox now`, the brief, Today and
   the side list take it from one place (`internal/needs`): the open cards
   as Today shows them, plus chats waiting on your Allow. Each item shows

@@ -19,7 +19,8 @@ also read "Building ox".
   - "check my memory" → memory-check; "any review asks?" → review-asks;
     "review <PR>" → review-pr; "park this" / "I'll come back to this" → park
   - "open the PR" / "put it up" → open-pr: draft first, ready once the
-    targeted tests pass locally and the PR's api-automation test is linked
+    targeted tests pass locally and the PR's tests are in (the
+    api-automation link on backend, an e2e spec on frontend)
   - "stop everything" → `ox goal stop-everything`: every goal's run pauses
     at its next step and nothing new starts; only his click in ox serve
     turns it back on

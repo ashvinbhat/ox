@@ -16,14 +16,21 @@ import (
 
 var hookReadyCmd = &cobra.Command{
 	Use:   "ready",
-	Short: "The PreToolUse hook: no PR goes ready for review without its api-automation test",
+	Short: "The PreToolUse hook: no PR goes ready for review without its tests",
 	Long: `Claude Code runs this before every Bash call. A command that marks a PR ready
 for review (gh pr ready, gh pr edit --add-label ready-for-review, or gh pr create
-without --draft or with that label) on a repo api-automation can call passes
-only when the PR's body links its api-automation PR or has the line
-"API automation: not needed. Covered by …". In scope: CBX1/backend,
-python-backend and hermes, and CBX1/frontend when the PR touches its
-typescript-backend code (app/api/, agentic/, instrumentation.ts). Anything else
+without --draft) passes only once the PR's tests are in:
+- CBX1/backend: the body links its api-automation PR (a
+  github.com/CBX1/api-automation/pull/<n> URL or CBX1/api-automation#<n>);
+  no exception line.
+- CBX1/python-backend and hermes: that link, or the line
+  "API automation: not needed. Covered by …".
+- CBX1/frontend: the PR's own diff adds or changes a Playwright spec under
+  tests/; typescript-backend code (app/api/, agentic/, instrumentation.ts)
+  also needs the link or the line.
+A backend or frontend PR whose every file is docs, config, CI or tests skips
+the test. A draft never carries the ready-for-review label on a CBX1 repo:
+adding it to a draft, or opening a draft with it, is sent back. Anything else
 is sent back saying what to add.
 
 The repo comes from -R/--repo, GH_REPO, a PR URL, or the git remote where the
@@ -75,8 +82,8 @@ func readyHook(stdin io.Reader, stderr io.Writer) (code int) {
 			m.Repo = os.Getenv("GH_REPO")
 		}
 		key := m // gh pr ready N && gh pr edit N --add-label …: one check
-		if key.Verb == "edit" {
-			key.Verb = "ready"
+		if key.Verb == "edit" && key.Readied {
+			key.Verb, key.Readied = "ready", false
 		}
 		if seen[key] {
 			continue

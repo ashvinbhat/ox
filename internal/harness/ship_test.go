@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +22,8 @@ func shipRepo(t *testing.T, url string) string {
 }
 
 // fakeShipGH puts a gh first on PATH that logs each call, answers pr view
-// with $FAKE_GH_BODY and pr create with a URL, and passes the rest.
+// with $FAKE_GH_VIEW, gh api's files with $FAKE_GH_FILES and pr create with
+// a URL, and passes the rest.
 func fakeShipGH(t *testing.T) (calls func() []string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -29,7 +31,8 @@ func fakeShipGH(t *testing.T) (calls func() []string) {
 	script := `#!/bin/sh
 printf '%s\n' "$1 $2 $3" >> "$FAKE_GH_LOG"
 case "$1 $2" in
-"pr view") printf '%s\n' "$FAKE_GH_BODY" ;;
+"pr view") printf '%s\n' "$FAKE_GH_VIEW" ;;
+"api repos/"*) printf '%s\n' "$FAKE_GH_FILES" ;;
 "pr create") echo "https://github.com/CBX1/backend/pull/9" ;;
 esac
 `
@@ -49,20 +52,26 @@ func TestMarkReadyWaitsForTheAPIAutomationLink(t *testing.T) {
 	calls := fakeShipGH(t)
 	backend := shipRepo(t, "git@github.com:CBX1/backend.git")
 
-	t.Setenv("FAKE_GH_BODY", "## Summary\nFix the planner.")
-	msg, err := ghReady(backend)
-	if err == nil || !strings.Contains(msg, "CBX1/backend (the branch's PR) can't go ready") || !strings.Contains(msg, "API automation: not needed") {
-		t.Errorf("ghReady on a backend PR with no link = %q, %v", msg, err)
+	view := func(body string) {
+		b, _ := json.Marshal(map[string]any{"url": "https://github.com/CBX1/backend/pull/9", "isDraft": true, "body": body})
+		t.Setenv("FAKE_GH_VIEW", string(b))
 	}
-	if got := calls(); len(got) != 1 || got[0] != "pr view --json" {
-		t.Errorf("gh calls = %q, want only the body read", got)
+	t.Setenv("FAKE_GH_FILES", "modified application/src/main/java/ai/cbx1/Planner.java")
+
+	view("## Summary\nFix the planner.\nAPI automation: not needed. Covered by PlannerApiTest.")
+	msg, err := ghReady(backend)
+	if err == nil || !strings.Contains(msg, "CBX1/backend#9 can't go ready") || !strings.Contains(msg, "only the link passes") {
+		t.Errorf("ghReady on a backend PR with only the exception line = %q, %v", msg, err)
+	}
+	if got := strings.Join(calls(), "|"); got != "pr view --json|api repos/CBX1/backend/pulls/9/files --paginate" {
+		t.Errorf("gh calls = %q, want only the reads", got)
 	}
 
-	t.Setenv("FAKE_GH_BODY", "API automation: https://github.com/CBX1/api-automation/pull/812")
+	view("API automation: https://github.com/CBX1/api-automation/pull/812")
 	if msg, err := ghReady(backend); err != nil {
 		t.Errorf("ghReady on a linked backend PR = %q, %v", msg, err)
 	}
-	if got := strings.Join(calls(), "|"); got != "pr view --json|pr ready |pr edit --add-label" {
+	if got := strings.Join(calls(), "|"); got != "pr view --json|api repos/CBX1/backend/pulls/9/files --paginate|pr ready |pr edit --add-label" {
 		t.Errorf("gh calls = %q", got)
 	}
 

@@ -359,7 +359,7 @@ func Check() error {
 }
 
 // checkReady runs the ready hook on a plain command, which must pass
-// quietly, and on a backend PR opened ready with no api-automation link,
+// quietly, and on a python-backend PR opened ready with no api-automation link,
 // which must be sent back. Neither reaches the network.
 func checkReady(home string) error {
 	run := func(input string) (int, string, error) {
@@ -387,12 +387,12 @@ func checkReady(home string) error {
 	case code != 0 || strings.TrimSpace(said) != "":
 		return fmt.Errorf("the ready hook didn't pass a plain command (exit %d): %s", code, firstLine(said))
 	}
-	code, said, err = run(`{"session_id":"ox-setup-check","tool_name":"Bash","cwd":"/","tool_input":{"command":"gh pr create -R CBX1/backend --title t --body 'No link'"}}`)
+	code, said, err = run(`{"session_id":"ox-setup-check","tool_name":"Bash","cwd":"/","tool_input":{"command":"gh pr create -R CBX1/python-backend --title t --body 'No link'"}}`)
 	switch {
 	case err != nil:
 		return err
 	case code != 2 || !strings.Contains(said, "api-automation"):
-		return fmt.Errorf("the ready hook didn't send back a backend PR opened ready with no api-automation link (exit %d): %s", code, firstLine(said))
+		return fmt.Errorf("the ready hook didn't send back a python-backend PR opened ready with no api-automation link (exit %d): %s", code, firstLine(said))
 	}
 	return nil
 }

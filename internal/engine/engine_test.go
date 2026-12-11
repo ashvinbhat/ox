@@ -994,7 +994,7 @@ func TestAFailedGHCommandSaysWhatRanAndWhatItSaid(t *testing.T) {
 	}
 }
 
-// A PR api-automation can call opens as a draft; any other opens ready.
+// A PR on a repo readygate covers opens as a draft; any other opens ready.
 func TestPublishOpensADraftWhereTheAPIAutomationTestIsDue(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -1031,13 +1031,13 @@ func TestPublishOpensADraftWhereTheAPIAutomationTestIsDue(t *testing.T) {
 	if got := opened("git@github.com:CBX1/backend.git", "Planner.java"); !strings.HasSuffix(got, "--base main --draft") {
 		t.Errorf("a backend PR opened as %q, want a draft", got)
 	}
-	if got := opened("https://github.com/CBX1/frontend.git", "app/api/agentic/route.ts"); !strings.HasSuffix(got, "--draft") {
-		t.Errorf("a frontend PR touching an API route opened as %q, want a draft", got)
-	}
-	for _, c := range []struct{ url, file string }{{"git@github.com:CBX1/frontend.git", "components/button.tsx"}, {"git@github.com:ashvinbhat/ox.git", "main.go"}} {
-		if got := opened(c.url, c.file); strings.Contains(got, "--draft") {
-			t.Errorf("%s (%s) opened as %q, want ready", c.url, c.file, got)
+	for _, c := range []struct{ url, file string }{{"https://github.com/CBX1/frontend.git", "app/api/agentic/route.ts"}, {"git@github.com:CBX1/frontend.git", "components/button.tsx"}, {"git@github.com:CBX1/hermes.git", "README.md"}} {
+		if got := opened(c.url, c.file); !strings.HasSuffix(got, "--draft") {
+			t.Errorf("%s (%s) opened as %q, want a draft", c.url, c.file, got)
 		}
+	}
+	if got := opened("git@github.com:ashvinbhat/ox.git", "main.go"); strings.Contains(got, "--draft") {
+		t.Errorf("an ox PR opened as %q, want ready", got)
 	}
 }
 

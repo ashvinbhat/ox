@@ -1,6 +1,6 @@
 ---
 name: open-pr
-description: Open a PR for the change in this thread. Format, start the targeted tests in the background, open the PR as a draft while they run, and mark it ready for review on its own once they pass locally and its api-automation test is linked. Use when Ashvin says "open the PR", "raise a PR", "put it up", "ship it", or a change built in this thread is ready to go out.
+description: Open a PR for the change in this thread. Format, start the targeted tests in the background, open the PR as a draft while they run, and mark it ready for review on its own once they pass locally and its api-automation or e2e test is in. Use when Ashvin says "open the PR", "raise a PR", "put it up", "ship it", or a change built in this thread is ready to go out.
 metadata:
   owner: ox
 ---
@@ -9,7 +9,7 @@ metadata:
 
 Ashvin wants the PR up early so he can start reading, and out of draft only
 once the tests this change wrote or touched pass locally and its
-api-automation test is written and linked. On CBX1 repos CI
+api-automation test is linked, or its e2e spec is in the diff. On CBX1 repos CI
 runs off the `ready-for-review` label and skips drafts, so it starts when the
 PR goes ready and gets the label.
 
@@ -66,39 +66,47 @@ One build per checkout: no formatter or second build while it compiles.
   comments.
 - Bind it to the thread: `get_status`, then `bind_pr` if it isn't bound.
 
-## Before ready: the api-automation test
+## Before ready: the tests, linked
 
-No PR goes ready until its api-automation test is written and linked. This
-holds for every change api-automation can call through an API: backend,
-python-backend, hermes, and the frontend's typescript-backend (server
-routes, agentic-worker). Out: UI-only frontend changes and tooling repos
-(ox, skills, dars, infra-configurations, api-automation itself).
+No PR goes ready until its tests are in. DARS reviews a PR when it gets the
+`ready-for-review` label and again on every push after that, so a draft
+never carries the label.
 
-- Write the test in its own `api-automation` worktree, on the same CB
-  ticket, in the shape step 2 gives. This thread opens and owns that PR
-  along with the change.
-- It compiles, and its PR is open. It may stay a draft until the change
-  reaches QA.
-- Link both ways: the change's body says `API automation: <PR url>` under
-  Testing, and the api-automation PR links the change's PR.
+- **CBX1/backend:** the body links its api-automation PR as
+  `API automation: https://github.com/CBX1/api-automation/pull/<n>`. There is
+  no exception. DARS makes a missing link a Blocking finding and posts it
+  once in #dev, tagging the author and cc'ing Abhinav. A reply that no test
+  is needed doesn't count; only the link does. The one skip: every changed
+  file is docs, config, CI or tests.
+- **python-backend, hermes, and frontend typescript-backend routes:** the
+  same link. The one exception needs all four:
+  1. The fix is trivial.
+  2. api-automation tests on main already cover the path it touches.
+  3. The PR adds real integration tests for the change.
+  4. An api-automation test would add nothing.
 
-The one exception needs all four:
+  Then the body says `API automation: not needed. Covered by <tests>;
+  integration tests: <tests>.`
+- **CBX1/frontend:** the PR's own diff adds or changes its Playwright e2e
+  spec under `tests/`, in the shape the e2e rules give. Skip only when every
+  changed file is docs, config, CI or tests.
 
-1. The fix is trivial.
-2. api-automation tests on main already cover the path it touches.
-3. The PR adds real integration tests for the change.
-4. An api-automation test would add nothing.
+The api-automation test:
 
-Then the body says `API automation: not needed. Covered by <tests>;
-integration tests: <tests>.` Unsure means write the test.
+- Write it in its own `api-automation` worktree, on the same CB ticket, in
+  the shape step 2 gives. This thread opens and owns that PR along with the
+  change.
+- It compiles, and its PR is open and links the change's PR. It may stay a
+  draft until the change reaches QA.
+
+Unsure means write the test.
 
 ## 4. When the tests finish
 
 Read the log (`Tests run:`, `BUILD SUCCESS`), not the exit code alone.
 
 - **Green:** update the body's testing section with the classes and counts.
-  If the api-automation link or the exception line isn't in the body yet,
-  it stays a draft until it is. Then `gh pr ready <number>` and, on CBX1 repos,
+  If "Before ready" isn't met yet, it stays a draft until it is. Then `gh pr ready <number>` and, on CBX1 repos,
   `gh pr edit <number> --add-label ready-for-review` (CI and Auto-fix key off
   it). Tell him in one line.
 - **Red from this change:** fix, push, run again. It stays a draft until a
@@ -119,8 +127,8 @@ Read the log (`Tests run:`, `BUILD SUCCESS`), not the exit code alone.
 ## Rules
 
 - Never mark ready on a partial run, a skipped run or an assumption.
-- Never mark ready without the api-automation link or the exception line,
-  on any PR "Before ready" covers.
+- Never mark ready until "Before ready" is met. On backend that means the
+  link, always.
 - Never label a draft.
 - The wider suite (whole module, full reactor) is his to start: name it in
   the report, don't run it or ask about it.
