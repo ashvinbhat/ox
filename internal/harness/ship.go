@@ -87,8 +87,8 @@ func Ship(cfg *config.Config, m *mission.Mission, repos []string, draft bool, ti
 // MarkReady flips the mission's draft PRs to ready-for-review: it takes each
 // bound repo's PR out of draft and adds the ready-for-review label. Called once
 // the wider test suite is green, after ship(draft:true) opened the PR early so
-// the user could test in parallel. A PR api-automation can call stays a draft
-// until its body links its api-automation test (readygate).
+// the user could test in parallel. A PR stays a draft until its tests are in
+// (readygate).
 func MarkReady(m *mission.Mission, repos []string) []ShipResult {
 	targets := repos
 	if len(targets) == 0 {
@@ -119,7 +119,7 @@ func MarkReady(m *mission.Mission, repos []string) []ShipResult {
 func ghReady(worktree string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), readyWait)
 	defer cancel()
-	if err := readygate.Check(ctx, readygate.GH(""), worktree, readygate.RepoOf(ctx, worktree), ""); err != nil {
+	if err := readygate.Check(ctx, readygate.GH(""), readygate.PR{Dir: worktree, Repo: readygate.RepoOf(ctx, worktree)}); err != nil {
 		return readygate.Explain(err), err
 	}
 	ready := exec.Command("gh", "pr", "ready")
@@ -177,8 +177,7 @@ func LinkPR(m *mission.Mission, repo, prURL string) {
 // CreatePR opens a PR via gh from the given worktree, or returns the existing
 // one for the branch. A draft opens without the ready-for-review label — it is
 // not ready by definition; mark_ready adds the label once the wider suite is
-// green. A ready PR api-automation can call is refused until body links its
-// api-automation test (readygate).
+// green. A ready PR is refused until its tests are in (readygate).
 func CreatePR(worktree, title, body string, draft bool) (string, error) {
 	args := []string{"pr", "create", "--title", title, "--body", body}
 	if draft {

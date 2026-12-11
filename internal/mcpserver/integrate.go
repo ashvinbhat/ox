@@ -61,7 +61,7 @@ func (s *Server) registerIntegrateTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "ship",
-		Description: "Push integration branches and open PRs. Open a DRAFT (draft=true) the moment the task's targeted tests pass — that is standing-authorized so the user can test in parallel; opening a NON-draft (ready) PR still needs the user's explicit approval, and on a repo api-automation can call (CBX1 backend, python-backend, hermes; frontend touching app/api/, agentic/ or instrumentation.ts) it is refused until the body links the api-automation PR or says \"API automation: not needed. Covered by <tests>; integration tests: <tests>.\" Phase-gated to reviewing/shipping. Runs a blocking comment-polish gate per repo first (removes WHAT-comments and redundant javadocs the branch added; may add a chore commit and take a few minutes).",
+		Description: "Push integration branches and open PRs. Open a DRAFT (draft=true) the moment the task's targeted tests pass — that is standing-authorized so the user can test in parallel; opening a NON-draft (ready) PR still needs the user's explicit approval, and on CBX1 backend it is refused until the body links the api-automation PR; on python-backend and hermes until it links it or says \"API automation: not needed. Covered by <tests>; integration tests: <tests>.\"; on frontend until its diff adds or changes a Playwright spec under tests/ (and, touching app/api/, agentic/ or instrumentation.ts, the link or that line). Phase-gated to reviewing/shipping. Runs a blocking comment-polish gate per repo first (removes WHAT-comments and redundant javadocs the branch added; may add a chore commit and take a few minutes).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in shipIn) (*mcp.CallToolResult, shipOut, error) {
 		if !in.Confirm {
 			return nil, shipOut{}, fmt.Errorf("set confirm=true after the user approves shipping")
@@ -82,7 +82,7 @@ func (s *Server) registerIntegrateTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "mark_ready",
-		Description: "Take the mission's draft PRs out of draft and label them ready-for-review. Call this once the WIDER/full test suite and the review gates pass, after ship(draft:true) opened the PR early for parallel manual testing. On a repo api-automation can call (CBX1 backend, python-backend, hermes; frontend touching app/api/, agentic/ or instrumentation.ts) a PR is refused until its body links its api-automation PR (https://github.com/CBX1/api-automation/pull/<n>) or says \"API automation: not needed. Covered by <tests>; integration tests: <tests>.\"",
+		Description: "Take the mission's draft PRs out of draft and label them ready-for-review. Call this once the WIDER/full test suite and the review gates pass, after ship(draft:true) opened the PR early for parallel manual testing. A PR is refused until its tests are in: on CBX1 backend its body links its api-automation PR (https://github.com/CBX1/api-automation/pull/<n>); on python-backend and hermes that link or \"API automation: not needed. Covered by <tests>; integration tests: <tests>.\"; on frontend a Playwright spec under tests/ in its own diff (and, touching app/api/, agentic/ or instrumentation.ts, the link or that line).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in markReadyIn) (*mcp.CallToolResult, shipOut, error) {
 		m, err := s.openMission()
 		if err != nil {

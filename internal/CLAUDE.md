@@ -51,11 +51,15 @@ It sits here so threads that aren't about ox don't load it.
   counts today's
 - `ox hook ready` — PreToolUse on Bash (`hookready.go`): `gh pr ready`,
   `gh pr edit --add-label ready-for-review` and a `gh pr create` without
-  `--draft` or with that label, on a repo api-automation can call
-  (`readygate.ScopeOf`: CBX1 backend, python-backend, hermes; frontend when
-  the diff touches `app/api/`, `agentic/` or `instrumentation.ts`), pass
-  only when the PR's body links a `CBX1/api-automation/pull/<n>` or has
-  the line "API automation: not needed. Covered by …"; else sent back
+  `--draft` pass only once the PR's tests are in (`readygate.ScopeOf`):
+  CBX1/backend links its api-automation PR (a `CBX1/api-automation/pull/<n>`
+  URL or `CBX1/api-automation#<n>`), no exception line; python-backend and
+  hermes link it or have "API automation: not needed. Covered by …";
+  frontend's own diff adds or changes a `tests/**/*.spec.ts`, and a change
+  to `app/api/`, `agentic/` or `instrumentation.ts` also needs the link or
+  the line. A backend or frontend PR of only docs, config, CI and tests
+  (`readygate.Plain`, DARS's skip) passes. On any CBX1 repo the label on a
+  draft, or `gh pr create --draft` with it, is sent back. Else sent back
   (exit 2) with what to add. The repo comes from `-R`, `GH_REPO`, a PR
   URL, or the git remote where it runs (a `cd` before it followed); gh
   failing on an in-scope repo sends it back, an unknown repo passes. Every
@@ -166,14 +170,19 @@ It sits here so threads that aren't about ox don't load it.
 - `internal/hooks` — registers the start hook (`ox hook session-start`, in
   `internal/cli/hook.go`) and any custom scripts in `~/.ox/hooks/` in
   `~/.claude/settings.json`, and runs setup's check with rollback.
-- `internal/readygate` — Ashvin's 2026-12-11 rule: no PR api-automation can
-  call goes ready without its api-automation test linked. `ScopeOf` and
-  `Server` (which repos and frontend paths), `Linked` (the body's link or
-  exception line), `Check` (an open PR, from `gh pr view|diff`),
-  `MayOpenReady` (a new PR, the frontend's diff from git), `Moves` (the
-  ready moves in a Bash command, mvdan.cc/sh) and `Judge`. The ready hook,
-  the engine's `GH.Publish` (`--draft` when `MayOpenReady` refuses) and the
-  harness's `ghReady`/`CreatePR` all use it.
+- `internal/readygate` — Ashvin's 2026-12-11 rule: no PR goes ready for
+  review until its tests are in. `ScopeOf` (Backend: the link only; In:
+  link or exception line; Frontend: an e2e spec, plus the link or line for
+  `Server` code), `Plain` (docs, config, CI, tests: the skip; text under
+  `src/main/` or `agentic/` is runtime, `service/test/` and `app/api/test/`
+  are code), `Spec`, `Linked` and `Excepted`, `Check` (an open PR: `gh pr
+  view --json url,isDraft,body`, then the files from `gh api …/files
+  --paginate`, since `--json files` stops at 100; a label on a CBX1 draft
+  is refused), `MayOpenReady` (a new PR, its files from `git diff
+  --name-status`), `Moves` (the ready moves in a Bash command, mvdan.cc/sh;
+  `Readied` when a `gh pr ready` of the same PR comes first) and `Judge`.
+  The ready hook, the engine's `GH.Publish` (`--draft` on every in-scope
+  repo) and the harness's `ghReady`/`CreatePR` all use it.
 - `internal/backup` — `ox backup`: the plan (which files, secrets left out,
   YAML secret keys blanked), `VACUUM INTO` snapshots, tar.gz, rclone (crypt
   remotes only), restore with `.bak`. Tests drive `testdata/rclone`, a fake;

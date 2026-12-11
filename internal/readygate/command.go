@@ -23,9 +23,13 @@ type Move struct {
 	Dir  string // where it runs: the last cd before it, else the cwd; "" after a cd ox can't follow
 	// Unread says what ox couldn't read that it needs (a PR given as $N).
 	Unread string
-	// For create: the branches and the body it opens with, as written
-	// when it isn't plain text.
+	// Readied: an edit after a gh pr ready of the same PR in the same
+	// command, so the PR is out of draft when the label lands.
+	Readied bool
+	// For create: the branches, the body it opens with (as written when it
+	// isn't plain text), and whether it opens as a draft (with the label).
 	Base, Head, Body string
+	Draft            bool
 }
 
 // ErrUnread is a command that may mark a PR ready but doesn't parse.
@@ -49,6 +53,13 @@ func Moves(command, cwd, home string) ([]Move, error) {
 			return nil, ErrUnread
 		}
 		return nil, nil
+	}
+	for i, m := range s.moves {
+		if m.Verb == "edit" {
+			s.moves[i].Readied = slices.ContainsFunc(s.moves[:i], func(r Move) bool {
+				return r.Verb == "ready" && r.PR == m.PR && r.Repo == m.Repo && r.Dir == m.Dir
+			})
+		}
 	}
 	return s.moves, nil
 }
@@ -265,6 +276,7 @@ func (s *scan) gh(args []word, env map[string]string) (Move, bool) {
 		if has("--dry-run", "-w", "--web") || draft && !labels("-l", "--label") {
 			return Move{}, false
 		}
+		m.Draft = draft
 		return m, true
 	}
 	if len(rest) > 0 {
@@ -376,21 +388,25 @@ func unescape(s, only string) string {
 }
 
 // Judge says whether move may run: nil when it may. The repo is the one
-// the command names, else where it runs; an unknown repo or one out of
-// scope may.
+// the command names, else where it runs; an unknown repo passes, and so
+// does one out of scope, but for the ready-for-review label on a CBX1 draft.
 func Judge(ctx context.Context, run Run, m Move) error {
 	repo := m.Repo
 	if repo == "" {
 		repo = RepoOf(ctx, m.Dir)
 	}
-	if ScopeOf(repo) == Out {
+	if ScopeOf(repo) == Out && !CBX1(repo) {
 		return nil
 	}
-	if m.Unread != "" {
+	switch {
+	case m.Verb == "create" && m.Draft:
+		return &Denied{PR: "A new " + repo + " draft", Why: newDraftWhy}
+	case m.Unread != "" && ScopeOf(repo) != Out:
 		return &Denied{PR: label(repo, ""), Why: m.Unread}
-	}
-	if m.Verb == "create" {
+	case m.Unread != "":
+		return nil
+	case m.Verb == "create":
 		return MayOpenReady(ctx, m.Dir, repo, m.Base, m.Head, m.Body)
 	}
-	return Check(ctx, run, m.Dir, repo, m.PR)
+	return Check(ctx, run, PR{Dir: m.Dir, Repo: repo, Sel: m.PR, Labels: m.Verb == "edit" && !m.Readied})
 }
