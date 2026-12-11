@@ -815,7 +815,7 @@
 
 - why: no dead ends, so a goal's page is a page ox serves
   file: internal/web/home.go
-  from: "|goals/g[0-9]{1,9})$"
+  from: "|goals/g[0-9]{1,9}(#move-track)?)$"
   to: ")$"
 
 - why: a thread whose question he set aside gets no engine card
