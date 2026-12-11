@@ -169,7 +169,9 @@ It sits here so threads that aren't about ox don't load it.
   kind once markdown is stripped (`StripMarkdown`) and doesn't point at an
   open card (`Points`); every question is `QuestionWords` (20) words or
   fewer, a longer one or a raw error folded under a `Headline` with the
-  rest in `Full` (`fold`, on every `check`). One file, `~/.ox/cards/cards.json`,
+  rest in `Full` (`fold`, on every `check`). A question shows its kind
+  once: `Unkind` takes a leading kind matching the card's own off it, in
+  `check` and on every `read`. One file, `~/.ox/cards/cards.json`,
   changed under `filelock.With`. The rules live in `store.go`: one open
   card per goal (`Behind`: the rest wait), the first answer wins (`Answer`
   refuses a card that isn't open with `*Taken`, saying where it was

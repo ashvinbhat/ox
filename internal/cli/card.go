@@ -80,7 +80,7 @@ Done or Not needed. Ask the question in 20 words or fewer.`,
 			}
 			in.Text = text
 		}
-		if err := tooLong(in.Question); err != nil {
+		if err := tooLong(cards.Unkind(in.Kind, in.Question)); err != nil {
 			return err
 		}
 		in.Source = ""
