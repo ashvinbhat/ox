@@ -83,6 +83,11 @@ func read(oxHome string) (file, error) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return f, fmt.Errorf("read %s: %w", path(oxHome), err)
 	}
+	// A card raised before check took the kind off keeps it in its
+	// question: every reader gets it off here, never "Call: Call: …".
+	for i := range f.Cards {
+		f.Cards[i].Question = Unkind(f.Cards[i].Kind, f.Cards[i].Question)
+	}
 	return f, nil
 }
 

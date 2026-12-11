@@ -3,6 +3,8 @@ package cards
 import (
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ashvinbhat/ox/internal/stops"
 )
@@ -91,6 +93,27 @@ var (
 	mdEmphKind = regexp.MustCompile(`^([A-Za-z][A-Za-z ]{0,30})[*_]+:`)
 	mdLink     = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 )
+
+// kindLead is a question's leading word and colon, markdown and all, as a
+// thread writes it: "Call: …", "- **Call:** …", "**Call**: …".
+var kindLead = regexp.MustCompile("^(?:\\s*(?:[-*+>]|#{1,6}|[0-9]{1,3}[.)])\\s+)*[*_`]*([A-Za-z]+)[*_`]*\\s*:[*_`]*\\s*")
+
+// Unkind is a card's question without a leading kind that repeats the
+// card's own: every page shows the kind beside the question, so a Call
+// card asking "**Call:** which page?" asks "Which page?". A question that
+// opens with another kind, or has nothing past its kind, stays as it is.
+func Unkind(k Kind, q string) string {
+	m := kindLead.FindStringSubmatchIndex(q)
+	if m == nil || !strings.EqualFold(q[m[2]:m[3]], string(k)) {
+		return q
+	}
+	rest := strings.TrimSpace(q[m[1]:])
+	r, n := utf8.DecodeRuneInString(rest)
+	if n == 0 {
+		return q
+	}
+	return string(unicode.ToUpper(r)) + rest[n:]
+}
 
 // StripMarkdown takes the markdown off a line of text, so "- **Call:**
 // which?" reads "Call: which?": list and quote marks, headings, bold,

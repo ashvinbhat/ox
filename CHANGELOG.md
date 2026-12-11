@@ -618,6 +618,13 @@ mission harness is frozen.
   backup is an "ox problem:" line.
 
 ### Fixed
+- A card shows its kind once. A thread that raised a card with its kind in
+  the question too (`ox card add --kind Call --question "Call: …"`) showed
+  "Call: Call: …" in `ox asks`, the brief, Today and the dock. A leading
+  kind that matches the card's own, markdown and all, now comes off when
+  the card is raised and when a stored card is read, so cards from before
+  show it once too. A question opening with another kind keeps it, and the
+  20-word limit no longer counts the kind.
 - The goal engine no longer trips itself on a PR. A brief whose step, end
   state or done-when asks for a commit, a push or a PR ("Open a PR", "a PR
   is open") is refused with what to write instead: ox does those itself

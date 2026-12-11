@@ -249,6 +249,62 @@ func TestOldCardsAreDropped(t *testing.T) {
 	}
 }
 
+// A card shows its kind once: a question that opens with its own card's
+// kind, markdown and all, loses it, whether a thread raises it now or it
+// sits in the store from before (c104, "Call: Call: …" in `ox asks`). A
+// question that opens with another kind keeps it.
+func TestACardShowsItsKindOnce(t *testing.T) {
+	cases := []struct {
+		kind Kind
+		q    string
+		want string
+	}{
+		{Call, "Call: keep the Rubrik rows?", "Keep the Rubrik rows?"},
+		{Call, "- **Call:** which page first?", "Which page first?"},
+		{Call, "**call**: which page first?", "Which page first?"},
+		{Fact, "> *Fact*: which org gets the deck?", "Which org gets the deck?"},
+		{Merge, "Merge: merge CBX1/skills#2246?", "Merge CBX1/skills#2246?"},
+		{Send, "`Send`: post this reply on backend#7529?", "Post this reply on backend#7529?"},
+		{Call, "Fact: which org gets the deck?", "Fact: which org gets the deck?"},
+		{Do, "Do you want the deck in PDF?", "Do you want the deck in PDF?"},
+		{Call, "Note: the deploy is done, what next?", "Note: the deploy is done, what next?"},
+		{Call, "Call:", "Call:"},
+	}
+	for _, tc := range cases {
+		if got := Unkind(tc.kind, tc.q); got != tc.want {
+			t.Errorf("Unkind(%s, %q) = %q, want %q", tc.kind, tc.q, got, tc.want)
+		}
+	}
+
+	home := t.TempDir()
+	twenty := strings.TrimSpace(strings.Repeat("word ", 20)) + "?"
+	added := mustAdd(t, home, Card{Kind: Call, Question: "Call: " + twenty}, now)
+	if added.Question != "Word"+twenty[4:] || added.Full != "" {
+		t.Errorf("a raised card asks %q (full %q), want its 20 words without the kind", added.Question, added.Full)
+	}
+
+	home = t.TempDir()
+	if err := os.MkdirAll(Dir(home), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stored := `{"next": 2, "cards": [
+		{"id": "c1", "kind": "Call", "state": "open", "source": "thread:local_a", "question": "Call: my QA runs wrote rows into Rubrik. Get a token so I can rerun?"},
+		{"id": "c2", "kind": "Call", "state": "open", "source": "thread:local_b", "question": "Fact: which org gets the deck?"}]}`
+	if err := os.WriteFile(path(home), []byte(stored), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := all[0].Question; got != "My QA runs wrote rows into Rubrik. Get a token so I can rerun?" {
+		t.Errorf("a card from before asks %q, still with its kind", got)
+	}
+	if got := all[1].Question; got != "Fact: which org gets the deck?" {
+		t.Errorf("a Call card opening with another kind asks %q", got)
+	}
+}
+
 var list = stops.Parse("- Send: x\n- Delete: x\n- Merge: x\n- Call: x\n- Fact: x\n- Do: x\n")
 
 func question(id, what string, since time.Time) asks.Ask {
