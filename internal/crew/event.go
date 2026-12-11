@@ -29,6 +29,9 @@ type Event struct {
 	Kind Kind            `json:"kind"`
 	Text string          `json:"text"`
 	Raw  json.RawMessage `json:"raw,omitempty"`
+	// Cost is what the turn a done or error line ends cost, in USD, from
+	// Claude's total_cost_usd; none when the agent printed none.
+	Cost float64 `json:"cost,omitempty"`
 }
 
 // Status is how a run ended.

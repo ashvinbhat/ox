@@ -195,10 +195,13 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 		if !c.Ended.IsZero() {
 			d.Run.Ended = waited(now.Sub(c.Ended))
 		}
+		var cost spent
 		if e, ok := s.crewRun(c.ID); ok {
 			evs, _ := e.Events()
 			d.Run.Steps, d.Run.left = runSteps(evs, c.ID, now.Location())
+			cost.crew(c.Agent, evs)
 		}
+		d.Run.Cost = cost.line()
 		d.Run.StepsLine = stepsLine(d.Run.Steps, d.Run.left)
 		s.render(w, "page", d)
 		return
@@ -214,6 +217,7 @@ type runData struct {
 	Ended     string
 	Steps     []runStepRow
 	StepsLine string
+	Cost      string // what its turns cost
 	left      int
 }
 

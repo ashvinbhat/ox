@@ -486,6 +486,22 @@ It sits here so threads that aren't about ox don't load it.
   answers, undone ones, cards closed when a PR merged, and quiet-run
   restarts). Day cards carry `day:morning-<date>`, `day:friday-<week>`,
   `day:trust-<track>` sources; their answers go to `Engine.Answered`.
+- `internal/usage` — what the agent CLIs print about his plans, in
+  `~/.ox/usage/usage.json` under `filelock` (30 days kept): each window's
+  latest reading (`Seen`, from Claude's `rate_limit_event` via
+  `ClaudeWindows`: `unifiedWindows` plus the event's own `rateLimitType`
+  window, overage), what each run and chat cost each day (`Spends`, `On`)
+  and each Claude session's running total. A `Meter` follows one claude
+  process: a turn's cost is the rise in `total_cost_usd` since the
+  process's last result; a resumed process counts from the session's last
+  total only when its output tokens or API time show Claude carried it
+  over (`turn`), and an unknown carried base isn't counted. Drover's
+  `Manager` (`Config.Usage`) and crew's Claude parser (`Spec.Usage`, from
+  `Turn`/`Job`) feed it; the turn's cost also goes on its end line
+  (`drover.Event.Cost`, `crew.Event.Cost`). Today's capacity line is
+  `capacityOf` in `internal/web/capacity.go` (amber at `amberAt`, "as of"
+  past `staleAfter`, never a card); run pages sum their turns' costs
+  (`spent`). Codex's `exec --json` prints neither.
 - `internal/notify` — pings: `Notifier`, `Mac` (osascript, words as argv),
   `Log` (`~/.ox/logs/pings.jsonl`), `Many`. Slice 4 adds the phone and
   Slack behind the same interface.
@@ -573,6 +589,7 @@ It sits here so threads that aren't about ox don't load it.
 ├── drover-mcp/      # each chat's MCP config with its token, where no read rule of Drover's reaches
 ├── drover/          # settings.json (his to edit), offered.json, acts.json: what Drover did, for Undo; allowed.json: what he always allows
 ├── levels/          # levels.json: his hours, rules, trust suggestions, the day's cards
+├── usage/           # usage.json: each plan window's latest reading, cost per run and chat per day
 ├── heard/           # <thread>.json: what ox hook prompt already told each thread
 ├── missions/        # Frozen mission harness state
 └── worktrees/       # Mission worktrees

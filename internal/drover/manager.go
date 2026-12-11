@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/ashvinbhat/ox/internal/crew"
+	"github.com/ashvinbhat/ox/internal/usage"
 )
 
 // IdleAfter is how long a chat's process stays up with nothing to do.
@@ -69,6 +70,9 @@ type Config struct {
 	// Nil means no fresh start each morning.
 	Tracks   func() []TrackInfo
 	DayStart func(now time.Time) time.Time
+	// Usage keeps what each chat's Claude prints about his plan: the
+	// windows' readings and each turn's cost. No Dir keeps nothing.
+	Usage usage.Store
 }
 
 // Manager runs each open chat's claude process and the permission cards
@@ -106,6 +110,7 @@ type proc struct {
 	last     time.Time
 	errTail  *tail
 	draft    string // Drover's text so far, until the whole message is logged
+	meter    *usage.Meter
 }
 
 type permit struct {
@@ -535,6 +540,7 @@ func (m *Manager) ensure(meta Meta) (*proc, error) {
 		return nil, err
 	}
 	p := &proc{chat: meta.ID, token: token, exited: make(chan struct{}), spawned: m.cfg.Now(), errTail: &tail{max: 2048}}
+	p.meter = m.cfg.Usage.Meter(usage.KindChat, meta.ID, p.spawned)
 	cmd := exec.Command(m.cfg.Bin, args...)
 	cmd.Dir = m.cfg.Dir
 	if isDir(meta.Dir) {
@@ -616,6 +622,13 @@ func (m *Manager) take(p *proc, got parsed) {
 	if got.replay != "" {
 		m.markRead(p.chat, got.replay)
 	}
+	if got.limits != nil {
+		_ = m.cfg.Usage.Seen(usage.ClaudeWindows(got.limits, now), now)
+	}
+	var cost float64
+	if got.result != nil {
+		cost, _ = p.meter.Result(got.result, now)
+	}
 	m.mu.Lock()
 	if got.reset {
 		p.draft = ""
@@ -645,6 +658,9 @@ func (m *Manager) take(p *proc, got parsed) {
 		if got.turnEnd && stopping {
 			// The turn ended because he stopped it: say so, not the error.
 			ev = Event{Kind: KindEnd, Text: "stopped"}
+		}
+		if got.turnEnd && (ev.Kind == KindEnd || ev.Kind == KindError) {
+			ev.Cost = cost
 		}
 		ev.Time = now
 		m.log(p.chat, ev)

@@ -400,7 +400,8 @@ type runPageData struct {
 	Did       []runStepRow // what its agent did, each step opening
 	DidLine   string
 	ChatURL   string
-	Fly       bool // You fly is offered here
+	Cost      string // what its builder, checks and chat cost
+	Fly       bool   // You fly is offered here
 	Off       *offView
 	Act       bool
 	Open      bool // the run is live: Message, Stop and the controls apply
@@ -451,6 +452,7 @@ func (s *Server) goalRunPage(w http.ResponseWriter, r *http.Request, sh shot, g 
 	if rd.DidLine == "" {
 		rd.DidLine = stepsLine(nil, 0)
 	}
+	rd.Cost = s.goalRunCost(run)
 	d := s.pageData(sh, clip(run.Title, 60), runURL(run.ID))
 	d.Page, d.GoalRun = "goalrun", rd
 	s.render(w, "page", d)
@@ -789,3 +791,30 @@ func stopWords(text string) bool {
 
 // stopContext tells Drover the off switch is on, under his words.
 const stopContext = "ox's off switch is now on: every run pauses at its next step and nothing new starts. His cards stay. Only his click on a page turns it back on. Tell him so in a line."
+
+// goalRunCost is what a goal run cost: its builder's turns, its fresh
+// checks' and, once he flew it, its chat's.
+func (s *Server) goalRunCost(run goals.Run) string {
+	var cost spent
+	if s.OxHome != "" {
+		store := crew.NewStore(s.OxHome)
+		parts := []struct{ agent, id string }{{run.Agent, run.Crew}}
+		for _, c := range run.Checks {
+			parts = append(parts, struct{ agent, id string }{c.Agent, c.Crew})
+		}
+		for _, p := range parts {
+			if p.id == "" {
+				continue
+			}
+			if e, err := store.Get(p.id); err == nil {
+				evs, _ := e.Events()
+				cost.crew(p.agent, evs)
+			}
+		}
+	}
+	if run.Chat != "" && s.Chats != nil {
+		evs, _ := s.Chats.Store().Events(run.Chat)
+		cost.chat(evs)
+	}
+	return cost.line()
+}

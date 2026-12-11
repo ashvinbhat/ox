@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ashvinbhat/ox/internal/usage"
 )
 
 // Spec is one run for an agent to start.
@@ -25,6 +27,14 @@ type Spec struct {
 	// Resume is the agent's session to carry on, for an agent that can:
 	// his answer to its card, his message, or a fix after a failed check.
 	Resume string
+	// Usage keeps what the agent prints about his plan: its windows'
+	// readings and the turn's cost. No Dir keeps nothing.
+	Usage usage.Store
+}
+
+// meter follows this turn's cost against its run.
+func (s Spec) meter() *usage.Meter {
+	return s.Usage.Meter(usage.KindRun, filepath.Base(s.Dir), time.Now())
 }
 
 // prompt is what the agent is sent this turn.

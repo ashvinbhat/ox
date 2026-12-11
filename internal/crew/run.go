@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ashvinbhat/ox/internal/gitutil"
+	"github.com/ashvinbhat/ox/internal/usage"
 )
 
 // Job is one crew run to execute.
@@ -19,6 +20,7 @@ type Job struct {
 	Policy  Policy
 	Brief   Brief
 	OnEvent func(Event) // called with each event once it's logged; may be nil
+	Usage   usage.Store // where the run's capacity readings and cost go
 }
 
 // Execute runs one crew member end to end: Prepare, then one Attempt.
@@ -27,7 +29,7 @@ func Execute(ctx context.Context, j Job) (Entry, error) {
 	if err != nil {
 		return e, err
 	}
-	rep, err := Attempt(ctx, e, Turn{Agent: j.Agent, OnEvent: j.OnEvent})
+	rep, err := Attempt(ctx, e, Turn{Agent: j.Agent, OnEvent: j.OnEvent, Usage: j.Usage})
 	e.Report = &rep
 	return e, err
 }
@@ -105,6 +107,8 @@ type Turn struct {
 	// NoCommit leaves the worktree as the agent left it: a fresh checker's
 	// turn, which only reads and runs.
 	NoCommit bool
+	// Usage is where the turn's capacity readings and cost go.
+	Usage usage.Store
 }
 
 // Attempt runs one turn of an agent in e's worktree, appending every event
@@ -127,7 +131,7 @@ func Attempt(ctx context.Context, e Entry, t Turn) (Report, error) {
 	}
 	now := time.Now()
 	var rep Report
-	run, err := t.Agent.Start(ctx, Spec{Brief: e.Brief, Workdir: e.Worktree, Dir: e.Dir, Prompt: t.Prompt, Resume: t.Resume})
+	run, err := t.Agent.Start(ctx, Spec{Brief: e.Brief, Workdir: e.Worktree, Dir: e.Dir, Prompt: t.Prompt, Resume: t.Resume, Usage: t.Usage})
 	if err != nil {
 		rep = Report{Status: StatusFailed, Error: err.Error(), Agent: t.Agent.Name(), Unsure: []string{}, Started: now, Finished: time.Now()}
 		emit(oxEvent(KindError, firstLine(err.Error())))

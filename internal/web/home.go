@@ -27,6 +27,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/levels"
 	"github.com/ashvinbhat/ox/internal/needs"
 	"github.com/ashvinbhat/ox/internal/tracks"
+	"github.com/ashvinbhat/ox/internal/usage"
 )
 
 // Inputs is what Today is built from. ox serve fills it from ~/.ox and the
@@ -52,6 +53,9 @@ type Inputs struct {
 	// Drover did on its own, for the evening note.
 	Levels levels.State
 	Acts   []drover.Act
+	// Usage is what the agent CLIs printed about his plans: each window's
+	// latest reading and what runs and chats cost each day.
+	Usage usage.File
 }
 
 // Track is a workstream from tracks.yaml.
@@ -121,6 +125,9 @@ type Today struct {
 	// Start is the Start box, where Drover runs: one line that hands new
 	// work to Drover on the track filtered, or the one he picks.
 	Start *startView `json:"start,omitempty"`
+	// Capacity is the quiet line on how much of his plans is used, on
+	// Today unfiltered: never a card, never in the count.
+	Capacity *capView `json:"capacity,omitempty"`
 }
 
 // startView is the Start box: its words, and the tracks to pick from when
@@ -331,6 +338,7 @@ func BuildToday(in Inputs, track string, now time.Time) Today {
 	topFirst(views, in.Levels.Day(h.Day(now)).Top)
 	if t.Track == "" {
 		t.Evening = eveningOf(in, now)
+		t.Capacity = capacityOf(in, now)
 	}
 	tracksOf := threadTracks(in.Threads)
 	summaries := map[string]drover.Summary{}

@@ -23,6 +23,8 @@ type line struct {
 	// IsReplay marks his message echoed back as Claude takes it in
 	// (--replay-user-messages): mid-turn, before its next step.
 	IsReplay bool `json:"isReplay"`
+	// RateLimit is a rate_limit_event's reading of his plan's windows.
+	RateLimit json.RawMessage `json:"rate_limit_info"`
 }
 
 type streamEvent struct {
@@ -49,11 +51,13 @@ type parsed struct {
 	events  []Event
 	session string // set by system/init
 	init    bool
-	turnEnd bool   // the line ended a turn
-	failed  bool   // the turn ended in an error
-	delta   string // more of the text Drover is writing
-	reset   bool   // the text written so far is done: logged, or a new message began
-	replay  string // his message, as Claude took it in
+	turnEnd bool            // the line ended a turn
+	failed  bool            // the turn ended in an error
+	delta   string          // more of the text Drover is writing
+	reset   bool            // the text written so far is done: logged, or a new message began
+	replay  string          // his message, as Claude took it in
+	limits  json.RawMessage // a rate_limit_event's windows, for usage
+	result  []byte          // the result line, for its cost
 }
 
 // resultMax keeps a tool's output in the log short: the chat shows a peek,
@@ -61,7 +65,8 @@ type parsed struct {
 const resultMax = 4000
 
 // parse reads one line. Hooks, rate limits, control replies and partial
-// messages make no event.
+// messages make no event; a rate limit's reading and a result's cost go to
+// usage.
 func parse(raw []byte) parsed {
 	var l line
 	if json.Unmarshal(raw, &l) != nil {
@@ -90,6 +95,8 @@ func parse(raw []byte) parsed {
 		if l.Subtype == "init" {
 			p.init, p.session = true, l.Session
 		}
+	case "rate_limit_event":
+		p.limits = l.RateLimit
 	case "assistant":
 		if l.Error != "" {
 			// Claude Code's own message about a failed request: the
@@ -121,7 +128,7 @@ func parse(raw []byte) parsed {
 			}
 		}
 	case "result":
-		p.turnEnd = true
+		p.turnEnd, p.result = true, raw
 		if l.Session != "" {
 			p.session = l.Session
 		}

@@ -304,6 +304,15 @@ a:hover { color: #352c99; }
 .all-today { margin-left: auto; }
 .track-goal { margin: -10px 0 0; }
 
+/* Today's capacity line: quiet, amber once a window is 80% used, never red */
+.fold.cap { border-top: 0; margin: -10px 0 0; }
+.fold.cap summary { min-height: 28px; font-size: 13px; line-height: 19px; color: var(--ink2); }
+.fold.cap.amber summary, .cap-rows .amber { color: #8a4a0f; }
+.fold.cap.amber summary .cap-line::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e7964a; margin-right: 7px; vertical-align: 1px; }
+.fold.cap .fold-body { padding-bottom: 4px; font-size: 13px; line-height: 19px; }
+.cap-costs { list-style: none; padding-left: 0; }
+.cap-costs li { display: flex; gap: 8px; justify-content: space-between; max-width: 520px; }
+
 /* Today's Start box: one quiet line above YOUR MOVE */
 .start { display: flex; gap: 8px; align-items: center; background: var(--card); border-radius: 14px; box-shadow: var(--shadow); padding: 4px 6px 4px 16px; }
 .start:focus-within { box-shadow: 0 0 0 2px var(--primary); }

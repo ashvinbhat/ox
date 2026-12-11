@@ -14,6 +14,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/crew"
 	"github.com/ashvinbhat/ox/internal/gitutil"
 	"github.com/ashvinbhat/ox/internal/goals"
+	"github.com/ashvinbhat/ox/internal/usage"
 )
 
 // A run's turns: the builder's, the fresh checker's, and putting its PR
@@ -138,7 +139,7 @@ func (e *Engine) launchBuild(g *goals.Goal, r *goals.Run, now time.Time) {
 	}
 	note := strings.Join(r.Inbox, "\n\n")
 	r.Inbox = nil
-	turn := crew.Turn{Agent: agent}
+	turn := crew.Turn{Agent: agent, Usage: usage.New(e.cfg.Home)}
 	switch {
 	case r.Session != "" && note != "":
 		turn.Resume, turn.Prompt = r.Session, note
@@ -326,7 +327,7 @@ func (e *Engine) launchCheck(g *goals.Goal, r *goals.Run, now time.Time) {
 	r.Logf(now, "fresh check started on %s, which never sees the builder's notes", agentName(name))
 	prompt := CheckPrompt(checkInput(*g, *r, builder.BaseSHA))
 	e.start(r.ID, kindCheck, func(ctx context.Context, a *attempt) {
-		rep, err := crew.Attempt(ctx, ent, crew.Turn{Agent: agent, Prompt: prompt, NoCommit: true, OnEvent: func(ev crew.Event) { e.event(a, ev) }})
+		rep, err := crew.Attempt(ctx, ent, crew.Turn{Agent: agent, Prompt: prompt, NoCommit: true, Usage: usage.New(e.cfg.Home), OnEvent: func(ev crew.Event) { e.event(a, ev) }})
 		if err != nil && rep.Error == "" {
 			rep.Status, rep.Error = crew.StatusFailed, err.Error()
 		}

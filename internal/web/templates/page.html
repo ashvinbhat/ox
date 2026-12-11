@@ -61,6 +61,7 @@
 {{- if and $t.Engine (not $t.Off)}}<button type="button" class="btn soft sm stop-all" data-engine-do="stop" data-where="today">Stop everything</button>{{end}}
 </header>
 {{- if $t.Off}}{{template "offbanner" (offIn $t.Off $t.Engine)}}{{end}}
+{{- with $t.Capacity}}{{template "capacity" .}}{{end}}
 {{- with $t.TrackGoal}}<p class="sub track-goal">{{.}}</p>{{end}}
 {{- with $t.Start}}{{template "startbox" .}}{{end}}
 {{- with $t.Move}}
@@ -131,6 +132,14 @@
 <p class="note">{{.}}</p>
 {{- end}}
 </div>
+{{- end}}
+
+{{define "capacity" -}}
+<details class="fold cap{{if .Amber}} amber{{end}}" id="capacity"><summary><svg class="chev" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5 L7.5 6 L4 9.5"/></svg><span class="cap-line">{{.Line}}</span></summary><div class="fold-body">
+{{- with .Rows}}<ul class="plain cap-rows">{{range .}}<li{{if .Amber}} class="amber"{{end}}>{{.Text}}</li>{{end}}</ul>{{end}}
+{{- if .Costs}}<b>Cost today · {{.Total}}</b><ul class="plain cap-costs">{{range .Costs}}<li>{{if .URL}}<a href="{{href .URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}<span class="sub">{{.USD}}</span></li>{{end}}</ul>
+{{- else}}<span class="sub">No run or chat has cost anything today.</span>{{end}}
+</div></details>
 {{- end}}
 
 {{define "startbox" -}}
@@ -359,6 +368,7 @@
 <dt>Repo</dt><dd>{{$r.Repo}}{{with $r.Branch}} · <span class="mono">{{.}}</span>{{end}}</dd>
 <dt>Started</dt><dd>{{$r.Began}}</dd>
 {{- with $r.Ended}}<dt>Ended</dt><dd>{{.}}</dd>{{end}}
+<dt>Cost</dt><dd>{{$r.Cost}}</dd>
 {{- with $r.DoneWhen}}<dt>Done when</dt><dd><ul class="plain">{{range .}}<li>{{.}}</li>{{end}}</ul></dd>{{end}}
 {{- with $r.Summary}}<dt>Report</dt><dd>{{.}}</dd>{{end}}
 </dl>
@@ -499,6 +509,7 @@
 {{- end}}
 </div>
 <p class="run-what"><b>This run:</b> {{if $r.Brief}}{{$r.Brief}}{{else}}{{$r.Title}}{{end}} <span class="sub">Run {{$r.N}} of {{$d.Of}} in the goal “{{$d.G.Title}}”.</span></p>
+<p class="sub run-cost">Cost: {{$d.Cost}}</p>
 {{- if $d.ChatURL}}<p class="fly-here"><span class="chip lavender">You fly</span> You have the controls. <a href="{{href $d.ChatURL}}">Open its chat</a></p>{{end}}
 {{- with $d.Card}}<a class="goal-card waits" href="{{href $d.CardURL}}"><span class="chip {{.Tone}}">{{.Chip}}</span><b>{{.Question}}</b><span class="sub goal-behind">Answer it on Today</span></a>{{end}}
 <ol class="steps">
