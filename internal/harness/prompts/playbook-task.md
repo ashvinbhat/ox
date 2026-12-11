@@ -74,6 +74,17 @@ out of draft and labels them ready-for-review. If the wider suite is red, keep i
 fix (rung 2 or a `fixer`), and re-run the checks. Only if you never opened a draft do you
 `ship` (non-draft) here, which needs explicit USER APPROVAL.
 
+**No PR goes ready without its api-automation test.** On a repo api-automation can call
+(CBX1 backend, python-backend, hermes; frontend when the PR touches `app/api/`,
+`agentic/` or `instrumentation.ts`), write the test in an api-automation worktree on the
+same CB ticket and open its PR (a draft is fine until the change reaches QA). Put
+`API automation: <its PR url>` under Testing in this PR's body and link this PR from that
+one. The one exception needs all four: the fix is trivial, api-automation tests on main
+already cover the path, the PR adds real integration tests, and an api-automation test
+would add nothing; then the body says `API automation: not needed. Covered by <tests>;
+integration tests: <tests>.` Unsure means write the test. `mark_ready` and a non-draft
+`ship` refuse such a PR until its body has the link or that line.
+
 `ship` (draft or not) runs a comment-polish gate first — added WHAT-comments and
 signature-restating javadocs are pruned into a chore commit automatically; the result
 field tells you what it did. PRs are linked automatically. Title/body describe the change,

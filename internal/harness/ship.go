@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -10,8 +12,12 @@ import (
 	"github.com/ashvinbhat/ox/internal/config"
 	"github.com/ashvinbhat/ox/internal/gitutil"
 	"github.com/ashvinbhat/ox/internal/mission"
+	"github.com/ashvinbhat/ox/internal/readygate"
 	"github.com/ashvinbhat/ox/internal/yokecli"
 )
+
+// readyWait bounds readygate's git and gh calls for one PR.
+const readyWait = time.Minute
 
 type ShipResult struct {
 	Repo   string `json:"repo"`
@@ -81,7 +87,8 @@ func Ship(cfg *config.Config, m *mission.Mission, repos []string, draft bool, ti
 // MarkReady flips the mission's draft PRs to ready-for-review: it takes each
 // bound repo's PR out of draft and adds the ready-for-review label. Called once
 // the wider test suite is green, after ship(draft:true) opened the PR early so
-// the user could test in parallel.
+// the user could test in parallel. A PR api-automation can call stays a draft
+// until its body links its api-automation test (readygate).
 func MarkReady(m *mission.Mission, repos []string) []ShipResult {
 	targets := repos
 	if len(targets) == 0 {
@@ -107,8 +114,14 @@ func MarkReady(m *mission.Mission, repos []string) []ShipResult {
 }
 
 // ghReady takes the worktree branch's PR out of draft and labels it
-// ready-for-review. Idempotent: a PR that is already non-draft is fine.
+// ready-for-review, once readygate passes it. Idempotent: a PR that is
+// already non-draft is fine.
 func ghReady(worktree string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), readyWait)
+	defer cancel()
+	if err := readygate.Check(ctx, readygate.GH(""), worktree, readygate.RepoOf(ctx, worktree), ""); err != nil {
+		return readygate.Explain(err), err
+	}
 	ready := exec.Command("gh", "pr", "ready")
 	ready.Dir = worktree
 	if out, err := ready.CombinedOutput(); err != nil {
@@ -164,12 +177,18 @@ func LinkPR(m *mission.Mission, repo, prURL string) {
 // CreatePR opens a PR via gh from the given worktree, or returns the existing
 // one for the branch. A draft opens without the ready-for-review label — it is
 // not ready by definition; mark_ready adds the label once the wider suite is
-// green.
+// green. A ready PR api-automation can call is refused until body links its
+// api-automation test (readygate).
 func CreatePR(worktree, title, body string, draft bool) (string, error) {
 	args := []string{"pr", "create", "--title", title, "--body", body}
 	if draft {
 		args = append(args, "--draft")
 	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), readyWait)
+		defer cancel()
+		if err := readygate.MayOpenReady(ctx, worktree, readygate.RepoOf(ctx, worktree), "", "", body); err != nil {
+			return "", errors.New(readygate.Explain(err))
+		}
 		args = append(args, "--label", "ready-for-review")
 	}
 	cmd := exec.Command("gh", args...)

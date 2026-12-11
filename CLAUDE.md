@@ -19,7 +19,7 @@ also read "Building ox".
   - "check my memory" → memory-check; "any review asks?" → review-asks;
     "review <PR>" → review-pr; "park this" / "I'll come back to this" → park
   - "open the PR" / "put it up" → open-pr: draft first, ready once the
-    targeted tests pass locally
+    targeted tests pass locally and the PR's api-automation test is linked
   - "stop everything" → `ox goal stop-everything`: every goal's run pauses
     at its next step and nothing new starts; only his click in ox serve
     turns it back on
@@ -52,7 +52,9 @@ also read "Building ox".
   - A discussion thread talks, plans and decides. It never edits a repo,
     runs a build or opens a PR. Each piece of work goes to a sub-thread it
     starts: `start_session`, "user_asked", a full brief, its own worktree
-    for code. One sub-thread per piece of work, one PR per sub-thread.
+    for code. One sub-thread per piece of work, one PR per sub-thread,
+    plus the api-automation PR its change needs: the sub-thread that
+    builds the change owns that PR too.
   - Quick things stay in the discussion thread: a lookup, an ox command, a
     memory edit, an answer from what's known.
   - Sub-threads report back to the thread that started them. A

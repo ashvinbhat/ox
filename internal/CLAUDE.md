@@ -6,8 +6,8 @@ It sits here so threads that aren't about ox don't load it.
 ## Commands
 
 - `ox` / `ox now` — threads by state and track, yoke tasks, PRs without a thread
-- `ox setup` — install the `ox-brief`, `ox hook ask` and `ox hook prompt`
-  hooks and check each runs (rolling back `settings.json` if not), write `~/.ox/stops.md`
+- `ox setup` — install the `ox-brief`, `ox hook ask`, `ox hook ready` and
+  `ox hook prompt` hooks and check each runs (rolling back `settings.json` if not), write `~/.ox/stops.md`
   once (a stop the default gains later is added once, `stops.AddNew`,
   noted in `~/.ox/stops.offered`), install ox's skills, and retire what earlier versions installed
   (the `daily-archive` skill, the `ox-board` plugin and its
@@ -49,6 +49,17 @@ It sits here so threads that aren't about ox don't load it.
   ("Send: …"), else it's sent back with the list and how to raise the stop
   as a card; each one is logged in `~/.ox/logs/stops.jsonl` and the brief
   counts today's
+- `ox hook ready` — PreToolUse on Bash (`hookready.go`): `gh pr ready`,
+  `gh pr edit --add-label ready-for-review` and a `gh pr create` without
+  `--draft` or with that label, on a repo api-automation can call
+  (`readygate.ScopeOf`: CBX1 backend, python-backend, hermes; frontend when
+  the diff touches `app/api/`, `agentic/` or `instrumentation.ts`), pass
+  only when the PR's body links a `CBX1/api-automation/pull/<n>` or has
+  the line "API automation: not needed. Covered by …"; else sent back
+  (exit 2) with what to add. The repo comes from `-R`, `GH_REPO`, a PR
+  URL, or the git remote where it runs (a `cd` before it followed); gh
+  failing on an in-scope repo sends it back, an unknown repo passes. Every
+  other command passes, parsed with no network
 - `ox hook prompt` — UserPromptSubmit (`hookprompt.go`): on his message in a
   desktop thread (found by `CLAUDE_CODE_HOST_SESSION_ID`, else its session),
   one block of context saying what he did for it in ox since it last heard:
@@ -155,6 +166,14 @@ It sits here so threads that aren't about ox don't load it.
 - `internal/hooks` — registers the start hook (`ox hook session-start`, in
   `internal/cli/hook.go`) and any custom scripts in `~/.ox/hooks/` in
   `~/.claude/settings.json`, and runs setup's check with rollback.
+- `internal/readygate` — Ashvin's 2026-12-11 rule: no PR api-automation can
+  call goes ready without its api-automation test linked. `ScopeOf` and
+  `Server` (which repos and frontend paths), `Linked` (the body's link or
+  exception line), `Check` (an open PR, from `gh pr view|diff`),
+  `MayOpenReady` (a new PR, the frontend's diff from git), `Moves` (the
+  ready moves in a Bash command, mvdan.cc/sh) and `Judge`. The ready hook,
+  the engine's `GH.Publish` (`--draft` when `MayOpenReady` refuses) and the
+  harness's `ghReady`/`CreatePR` all use it.
 - `internal/backup` — `ox backup`: the plan (which files, secrets left out,
   YAML secret keys blanked), `VACUUM INTO` snapshots, tar.gz, rclone (crypt
   remotes only), restore with `.bak`. Tests drive `testdata/rclone`, a fake;

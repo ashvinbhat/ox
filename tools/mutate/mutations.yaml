@@ -2014,3 +2014,188 @@
   file: internal/cards/gate.go
   from: "var kindLead = regexp.MustCompile(\"^(?:\\\\s*(?:[-*+>]|#{1,6}|[0-9]{1,3}[.)])\\\\s+)*[*_`]*([A-Za-z]+)[*_`]*\\\\s*:[*_`]*\\\\s*\")"
   to: "var kindLead = regexp.MustCompile(\"^([A-Za-z]+)\\\\s*:\\\\s*\")"
+
+- why: a hermes PR needs its api-automation test before ready
+  file: internal/readygate/readygate.go
+  from: "var always = []string{\"cbx1/backend\", \"cbx1/python-backend\", \"cbx1/hermes\"}"
+  to: "var always = []string{\"cbx1/backend\", \"cbx1/python-backend\"}"
+
+- why: a frontend PR is in scope when it touches typescript-backend code
+  file: internal/readygate/readygate.go
+  from: "case r == frontend:"
+  to: "case false:"
+
+- why: the frontend's agentic code is typescript-backend code
+  file: internal/readygate/readygate.go
+  from: "var serverCode = []string{\"app/api/\", \"agentic/\", \"instrumentation.ts\"}"
+  to: "var serverCode = []string{\"app/api/\", \"instrumentation.ts\"}"
+
+- why: a UI-only frontend PR goes ready without an api-automation test
+  file: internal/readygate/readygate.go
+  from: "if f == \"\" {"
+  to: "if false {"
+
+- why: a placeholder api-automation link doesn't count
+  file: internal/readygate/readygate.go
+  from: "api-automation/pull/[0-9]+`)"
+  to: "api-automation/pull/.+`)"
+
+- why: the "not needed" line must name the tests that cover the path
+  file: internal/readygate/readygate.go
+  from: "m != nil && covered.MatchString(m[1])"
+  to: "m != nil"
+
+- why: gh failing on an in-scope PR refuses the ready move
+  file: internal/readygate/readygate.go
+  from: "return &Denied{PR: name, Why: \"ox couldn't read its body (gh: \" + err.Error() + \")\"}"
+  to: "return nil"
+
+- why: a PR out of scope is never asked about
+  file: internal/readygate/readygate.go
+  from: "if scope == Out {"
+  to: "if false {"
+
+- why: a new PR whose body has the link may open ready
+  file: internal/readygate/readygate.go
+  from: "if scope == Out || Linked(body) {"
+  to: "if scope == Out {"
+
+- why: a frontend diff git can't read counts as server code
+  file: internal/readygate/readygate.go
+  from: "case err != nil:"
+  to: "case err != nil && false:"
+
+- why: the repo is the remote gh takes, upstream before origin
+  file: internal/readygate/readygate.go
+  from: "[]string{\"upstream\", \"github\", \"origin\", first}"
+  to: "[]string{\"origin\", \"upstream\", \"github\", first}"
+
+- why: gh pr ready --undo, back to draft, passes
+  file: internal/readygate/command.go
+  from: "if has(\"--undo\") {"
+  to: "if false {"
+
+- why: gh pr edit is a ready move only when it adds ready-for-review
+  file: internal/readygate/command.go
+  from: "if !labels(\"--add-label\") {"
+  to: "if false {"
+
+- why: gh pr create --draft passes
+  file: internal/readygate/command.go
+  from: "return f.name == \"-d\" || f.name == \"--draft\" && (f.val.v == \"\" || f.val.v == \"true\")"
+  to: "return false"
+
+- why: gh pr create --dry-run and --web open nothing
+  file: internal/readygate/command.go
+  from: "has(\"--dry-run\", \"-w\", \"--web\") ||"
+  to: "false ||"
+
+- why: a cd before gh moves where it runs
+  file: internal/readygate/command.go
+  from: "s.dir = filepath.Join(s.dir, args[0].v)"
+  to: "_ = args"
+
+- why: a cd ox can't follow leaves where it runs unknown
+  file: internal/readygate/command.go
+  from: "case !args[0].known || args[0].v == \"-\":"
+  to: "case false:"
+
+- why: a command that doesn't parse but may mark a PR ready is sent back
+  file: internal/readygate/command.go
+  from: "return nil, ErrUnread"
+  to: "return nil, nil"
+
+- why: gh inside bash -c is read too
+  file: internal/readygate/command.go
+  from: "case \"bash\", \"sh\", \"zsh\":"
+  to: "case \"no-shell\":"
+
+- why: gh behind command, exec or env is read too
+  file: internal/readygate/command.go
+  from: "case \"command\", \"exec\", \"nohup\", \"time\", \"builtin\":"
+  to: "case \"no-prefix\":"
+
+- why: GH_REPO set on the command names the repo
+  file: internal/readygate/command.go
+  from: "m := Move{Verb: verb, Dir: s.dir, Repo: env[\"GH_REPO\"]}"
+  to: "m := Move{Verb: verb, Dir: s.dir}"
+
+- why: a PR URL names its repo
+  file: internal/readygate/command.go
+  from: "\t\t\tm.Repo = r\n"
+  to: "\t\t\t_ = r\n"
+
+- why: a PR ox can't read ($N) is noted, not guessed
+  file: internal/readygate/command.go
+  from: "if !rest[0].known {"
+  to: "if false {"
+
+- why: an unknown repo or one out of scope passes the hook
+  file: internal/readygate/command.go
+  from: "if ScopeOf(repo) == Out {"
+  to: "if false {"
+
+- why: an in-scope PR ox can't read is refused
+  file: internal/readygate/command.go
+  from: "if m.Unread != \"\" {"
+  to: "if false {"
+
+- why: gh pr create is judged by the body it opens with
+  file: internal/readygate/command.go
+  from: "if m.Verb == \"create\" {"
+  to: "if false {"
+
+- why: the ready hook reads only Bash calls
+  file: internal/cli/hookready.go
+  from: "|| in.Tool != \"Bash\" {"
+  to: "|| false {"
+
+- why: the ready hook checks one PR once per command
+  file: internal/cli/hookready.go
+  from: "if seen[key] {"
+  to: "if false {"
+
+- why: GH_REPO in the thread's env names the repo
+  file: internal/cli/hookready.go
+  from: "m.Repo = os.Getenv(\"GH_REPO\")"
+  to: "_ = m.Repo"
+
+- why: a ready command that doesn't parse is sent back
+  file: internal/cli/hookready.go
+  from: "fmt.Fprintf(stderr, \"Sent back: %v.\\n%s\", err, readygate.HowTo)\n\t\treturn 2"
+  to: "fmt.Fprintf(stderr, \"Sent back: %v.\\n%s\", err, readygate.HowTo)\n\t\treturn 0"
+
+- why: a second setup replaces ox's ready hook, not adds one
+  file: internal/hooks/hooks.go
+  from: "|| command == ReadyCommand ||"
+  to: "||"
+
+- why: setup registers the ready hook on Bash
+  file: internal/hooks/hooks.go
+  from: "\"command\": ReadyCommand,"
+  to: "\"command\": AskCommand,"
+
+- why: setup's check wants the ready hook to pass a plain command
+  file: internal/hooks/hooks.go
+  from: "case code != 0 || strings.TrimSpace(said) != \"\":"
+  to: "case false:"
+
+- why: setup's check wants the ready hook to send back a no-link backend PR
+  file: internal/hooks/hooks.go
+  from: "case code != 2 || !strings.Contains(said, \"api-automation\"):"
+  to: "case false:"
+
+- why: the engine opens a PR api-automation can call as a draft
+  file: internal/engine/adapters.go
+  from: "args = append(args, \"--draft\")"
+  to: "_ = args"
+
+- why: the harness's mark_ready waits for the api-automation link
+  file: internal/harness/ship.go
+  from: "readygate.RepoOf(ctx, worktree), \"\"); err != nil {"
+  to: "readygate.RepoOf(ctx, worktree), \"\"); err != nil && false {"
+
+- why: the harness's ready ship waits for the api-automation link
+  file: internal/harness/ship.go
+  from: "readygate.RepoOf(ctx, worktree), \"\", \"\", body); err != nil {"
+  to: "readygate.RepoOf(ctx, worktree), \"\", \"\", body); err != nil && false {"

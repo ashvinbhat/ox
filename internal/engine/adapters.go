@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ashvinbhat/ox/internal/readygate"
 	"github.com/ashvinbhat/ox/internal/yokecli"
 )
 
@@ -55,8 +56,10 @@ type GH struct {
 // ErrNeverMerges is what GH says to any gh command that would merge.
 var ErrNeverMerges = errors.New("ox never merges a PR: he merges on GitHub")
 
-// Publish pushes the branch and opens its PR, or finds the one open. A
-// command that fails says so as a *CmdError.
+// Publish pushes the branch and opens its PR, or finds the one open. A PR
+// api-automation can call opens as a draft: it goes ready only once its
+// api-automation test is linked (readygate). A command that fails says so as
+// a *CmdError.
 func (g GH) Publish(ctx context.Context, p PR) (string, error) {
 	if p.Branch == "" || p.Worktree == "" {
 		return "", fmt.Errorf("the run has no branch to push")
@@ -70,6 +73,9 @@ func (g GH) Publish(ctx context.Context, p PR) (string, error) {
 	args := []string{"pr", "create", "--head", p.Branch, "--title", p.Title, "--body", p.Body}
 	if p.Base != "" {
 		args = append(args, "--base", p.Base)
+	}
+	if readygate.MayOpenReady(ctx, p.Worktree, readygate.RepoOf(ctx, p.Worktree), p.Base, p.Branch, p.Body) != nil {
+		args = append(args, "--draft")
 	}
 	out, err := g.gh(ctx, p.Worktree, args...)
 	if err != nil {
