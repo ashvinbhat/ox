@@ -195,6 +195,9 @@ type Event struct {
 	// in a track's chat; Track is the track a hand or heard line names.
 	From  string `json:"from,omitempty"`
 	Track string `json:"track,omitempty"`
+	// Cost is what the turn an end line closes cost, in USD, from Claude's
+	// total_cost_usd; none when Claude printed none or it can't be known.
+	Cost float64 `json:"cost,omitempty"`
 }
 
 // Store keeps chats under Dir (~/.ox/chats).

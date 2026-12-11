@@ -16,6 +16,7 @@ import (
 
 	"github.com/ashvinbhat/ox/internal/cards"
 	"github.com/ashvinbhat/ox/internal/drover"
+	"github.com/ashvinbhat/ox/internal/usage"
 )
 
 // The side list counts each track's cards and marks the ones with work
@@ -257,6 +258,11 @@ func TestNoDeadEnds(t *testing.T) {
 	in := withChats(fixture())
 	in.Threads = append(in.Threads, d.inputs().Threads...)
 	in.Connections = []Connection{{Name: "GitHub", State: "broken", Fix: "Check `gh auth status`."}}
+	in.Usage = usage.File{
+		Windows: []usage.Window{{Plan: usage.Claude, Name: "five_hour", Used: 0.85, Resets: now.Add(time.Hour), Seen: now},
+			{Plan: usage.Claude, Name: "seven_day", Used: 0.3, Resets: now.AddDate(0, 0, 3), Seen: now}},
+		Spends: []usage.Spend{{Day: usage.Day(now), Kind: usage.KindRun, ID: "r1", USD: 0.4}, {Day: usage.Day(now), Kind: usage.KindRun, ID: "r2", USD: 0.2}},
+	}
 	c := d.serverWith(in, func(s *Server) { s.Engine = seedGoals(t, s.OxHome) })
 	seedRun(t, c.s.OxHome, d.src.Projects, c.s.Home)
 	id := c.startWork("permit please")
@@ -322,6 +328,9 @@ func TestNoDeadEnds(t *testing.T) {
 		}
 		if onToday && !strings.Contains(page, `<form class="start"`) {
 			dead("Today has no Start box")
+		}
+		if (path == "/") != strings.Contains(page, `id="capacity"`) {
+			dead("the capacity line belongs on Today unfiltered, and only there")
 		}
 		if (docked || path == "/chats/"+mainID(c) || path == "/chats/"+ob) && (!strings.Contains(page, `data-card-do="plan"`) || !strings.Contains(page, `class="planpin"`)) {
 			dead("the plan isn't there to Go or change")

@@ -10,6 +10,19 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- A capacity line on Today: "Claude 5-hour window 29% used, resets
+  21:00". It folds open to the 7-day window, the overage window as Claude
+  names it, and today's cost by run and chat, each linking its page. An
+  old reading says when it was taken ("as of 14:05"), one from before its
+  window reset says so, and the line turns amber at 80%; a 7-day window
+  that full joins the line. It never raises a card or pings. The data is
+  what the CLIs already print: Drover chats, work chats and Claude crew
+  runs keep the latest `rate_limit_event` reading of each window and each
+  turn's cost from `total_cost_usd` (`~/.ox/usage/usage.json`, 30 days),
+  counting a resumed session's carried-over cost once. Each run's page
+  says what it cost: its turns, its fresh checks and its chat. Codex
+  prints no rate limits or cost on `codex exec --json`, so its turns
+  aren't priced.
 - Open any step. On a chat, a desktop thread or a run, each tool call is a
   fold: open it for the exact input, the output, the diff of an edit and
   why it was allowed (your click on its card, ox's read check, the

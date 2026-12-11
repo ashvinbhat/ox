@@ -2014,3 +2014,63 @@
   file: internal/cards/gate.go
   from: "var kindLead = regexp.MustCompile(\"^(?:\\\\s*(?:[-*+>]|#{1,6}|[0-9]{1,3}[.)])\\\\s+)*[*_`]*([A-Za-z]+)[*_`]*\\\\s*:[*_`]*\\\\s*\")"
   to: "var kindLead = regexp.MustCompile(\"^([A-Za-z]+)\\\\s*:\\\\s*\")"
+
+- why: a newer capacity reading replaces its window's old one
+  file: internal/usage/usage.go
+  from: "f.Windows[i] = w"
+  to: "_ = w"
+
+- why: a resumed Claude process's carried-over cost isn't counted twice
+  file: internal/usage/cost.go
+  from: "return r.Total - prev.Total, true"
+  to: "return r.Total, true"
+
+- why: a chat's later turn counts only what it added to the running total
+  file: internal/usage/cost.go
+  from: "return r.Total - m.last, true"
+  to: "return r.Total, true"
+
+- why: a Drover chat keeps the capacity reading Claude prints
+  file: internal/drover/manager.go
+  from: "_ = m.cfg.Usage.Seen(usage.ClaudeWindows(got.limits, now), now)"
+  to: "_ = now"
+
+- why: a Drover chat's turn keeps its cost
+  file: internal/drover/manager.go
+  from: "cost, _ = p.meter.Result(got.result, now)"
+  to: "_ = got.result"
+
+- why: a crew run keeps the capacity reading Claude prints
+  file: internal/crew/claude.go
+  from: "_ = p.usage.Seen(usage.ClaudeWindows(l.RateLimit, now), now)"
+  to: "_ = now"
+
+- why: a crew turn keeps its cost on its done line
+  file: internal/crew/claude.go
+  from: "end[len(end)-1].Cost = cost"
+  to: "_ = cost"
+
+- why: an old capacity reading says when it was taken
+  file: internal/web/capacity.go
+  from: "return now.Sub(w.Seen) > staleAfter"
+  to: "return false"
+
+- why: a reading from before its window reset isn't shown as current
+  file: internal/web/capacity.go
+  from: "if !w.Resets.IsZero() && !w.Resets.After(now) {"
+  to: "if false {"
+
+- why: the capacity line turns amber at 80%
+  file: internal/web/capacity.go
+  from: "return text, w.Used >= amberAt"
+  to: "return text, w.Used > amberAt"
+
+- why: Claude's overage window stays in the capacity fold
+  file: internal/web/capacity.go
+  from: "if w.Name == head || amber && w.Name != \"overage\" {"
+  to: "if w.Name == head || amber {"
+
+- why: the capacity line raises no card and stays out of the count
+  file: internal/web/home.go
+  from: "\t\tt.Capacity = capacityOf(in, now)\n"
+  to: "\t\tt.Capacity = capacityOf(in, now)\n\t\tif t.Capacity != nil && t.Capacity.Amber {\n\t\t\tviews = append(views, CardView{ID: \"capacity\", Kind: \"Fact\", Question: t.Capacity.Line})\n\t\t}\n"

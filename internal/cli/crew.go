@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ashvinbhat/ox/internal/crew"
+	"github.com/ashvinbhat/ox/internal/usage"
 )
 
 var (
@@ -71,6 +72,7 @@ repo. Ctrl-C stops the agent and writes a stopped report.`,
 			Policy:  crew.PolicyFrom(cfg.Crew),
 			Brief:   b,
 			OnEvent: func(ev crew.Event) { printCrewEvent(out, ev) },
+			Usage:   usage.New(cfg.Home),
 		})
 		if err != nil {
 			return err

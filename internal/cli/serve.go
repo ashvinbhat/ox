@@ -32,6 +32,7 @@ import (
 	"github.com/ashvinbhat/ox/internal/notify"
 	"github.com/ashvinbhat/ox/internal/park"
 	"github.com/ashvinbhat/ox/internal/tracks"
+	"github.com/ashvinbhat/ox/internal/usage"
 	"github.com/ashvinbhat/ox/internal/web"
 	"github.com/ashvinbhat/ox/internal/yokecli"
 )
@@ -350,6 +351,7 @@ func droverConfig(oxHome, addr string, changed func()) (drover.Config, error) {
 		Tasks:     droverTasks{},
 		Yoke:      droverYoke{},
 		Ox:        oxBinary(),
+		Usage:     usage.New(oxHome),
 	}, nil
 }
 
@@ -494,6 +496,7 @@ func todayInputs(oxHome, desktopDir string, now time.Time) web.Inputs {
 	}
 	in.Levels, _ = levels.Load(oxHome)
 	in.Acts, _ = drover.LoadActs(oxHome)
+	in.Usage, _ = usage.New(oxHome).Load()
 	return in
 }
 

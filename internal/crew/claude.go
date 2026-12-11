@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/ashvinbhat/ox/internal/usage"
 )
 
 type claudeAgent struct{ Options }
@@ -101,7 +104,7 @@ func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 		args:  args,
 		env:   append(childEnv(os.Environ(), a.Secrets, a.Keys), goEnv(cache)...),
 		stdin: s.prompt(),
-		parse: &claudeParser{tracker: newTracker(s.Workdir)},
+		parse: &claudeParser{tracker: newTracker(s.Workdir), usage: s.Usage, meter: s.meter()},
 	}, s)
 }
 
@@ -113,23 +116,29 @@ func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 //	system/permission_denied        → blocked, with what required approval
 //	user tool_result (test command) → tests, with the tail kept for the report
 //	user tool_result (refused)      → blocked, unless permission_denied said so
-//	result                          → done, or error when is_error
+//	result                          → done, or error when is_error, with the turn's cost
+//	rate_limit_event                → no event: the plan's windows go to usage
 //
 // permission_denied comes before its call's result. A network refusal
 // (tool SandboxNetworkAccess) names no call of the agent's.
-type claudeParser struct{ tracker }
+type claudeParser struct {
+	tracker
+	usage usage.Store
+	meter *usage.Meter
+}
 
 type claudeLine struct {
-	Type       string  `json:"type"`
-	Subtype    string  `json:"subtype"`
-	Session    string  `json:"session_id"`
-	Model      string  `json:"model"`
-	ToolName   string  `json:"tool_name"`
-	ToolUseID  string  `json:"tool_use_id"`
-	IsError    bool    `json:"is_error"`
-	Result     string  `json:"result"`
-	NumTurns   int     `json:"num_turns"`
-	DurationMS float64 `json:"duration_ms"`
+	Type       string          `json:"type"`
+	Subtype    string          `json:"subtype"`
+	Session    string          `json:"session_id"`
+	Model      string          `json:"model"`
+	ToolName   string          `json:"tool_name"`
+	ToolUseID  string          `json:"tool_use_id"`
+	IsError    bool            `json:"is_error"`
+	Result     string          `json:"result"`
+	NumTurns   int             `json:"num_turns"`
+	DurationMS float64         `json:"duration_ms"`
+	RateLimit  json.RawMessage `json:"rate_limit_info"`
 	// Message is an object with the content blocks on assistant and user
 	// lines, and the refusal text on a permission_denied line.
 	Message json.RawMessage `json:"message"`
@@ -201,7 +210,14 @@ func (p *claudeParser) line(raw []byte) []Event {
 			errText = l.Subtype
 		}
 		done := fmt.Sprintf("finished · %d turns · %s", l.NumTurns, seconds(l.DurationMS))
-		evs = append(evs, p.end(raw, l.IsError || l.Subtype != "success", errText, done)...)
+		end := p.end(raw, l.IsError || l.Subtype != "success", errText, done)
+		if cost, ok := p.meter.Result(raw, time.Now()); ok {
+			end[len(end)-1].Cost = cost
+		}
+		evs = append(evs, end...)
+	case "rate_limit_event":
+		now := time.Now()
+		_ = p.usage.Seen(usage.ClaudeWindows(l.RateLimit, now), now)
 	}
 	return evs
 }
