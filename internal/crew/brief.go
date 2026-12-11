@@ -32,6 +32,19 @@ type Brief struct {
 	Asks bool `json:"asks,omitempty"`
 	// Context is what the run is part of: its goal's end state and brief.
 	Context string `json:"context,omitempty"`
+	// Profile is the repo's profile: the test recipe the run uses, what its
+	// sandbox reaches, what it never runs or reads. Nil for a repo with
+	// none.
+	Profile *Profile `json:"profile,omitempty"`
+}
+
+// hosts are the hosts the run's sandbox may reach: its profile's, else
+// none, the fallback an agent had before profiles.
+func (b Brief) hosts(none []string) []string {
+	if b.Profile != nil {
+		return b.Profile.Hosts
+	}
+	return none
 }
 
 // LoadBrief reads a brief from a JSON file.
@@ -97,14 +110,48 @@ When a choice is Ashvin's (a direction, a trade-off, something only he knows), s
 How to work:
 - Work only in the current directory, a git worktree made for this run.
 - Don't commit, push or open a PR: ox does those once you finish. If the brief asks for one, that part is ox's: skip it, and don't ask about it.
-- Run the tests that cover your change.
-- If a step is blocked or refused, don't work around it. Say so in your report.
+`)
+	if p := b.Profile; p != nil {
+		s.WriteString(p.Rules("your change"))
+	} else {
+		s.WriteString("- Run the tests that cover your change.\n")
+	}
+	s.WriteString(`- If a step is blocked or refused, don't work around it. Say so in your report.
 - End your last message with this block, JSON inside:
 <ox-report>
-{"status": "done", "summary": "what you changed, in a sentence or two", "unsure": ["anything you're not sure of"]}
+`)
+	if b.Profile != nil {
+		s.WriteString(`{"status": "done", "summary": "what you changed, in a sentence or two", "unsure": ["anything you're not sure of"], "his": ["a command or test only Ashvin can run, and why"]}`)
+	} else {
+		s.WriteString(`{"status": "done", "summary": "what you changed, in a sentence or two", "unsure": ["anything you're not sure of"]}`)
+	}
+	s.WriteString(`
 </ox-report>
 Use "status": "failed" when you couldn't meet the goal.
 `)
+	return s.String()
+}
+
+// Rules are the profile's rules as a builder or checker reads them, about
+// what: "your change" or "the change".
+func (p Profile) Rules(what string) string {
+	var s strings.Builder
+	fmt.Fprintf(&s, "- Test %s with the repo's test recipe only, never the whole suite or another test command: %s\n", what, p.Test)
+	if strings.Contains(p.Test, "{module}") || strings.Contains(p.Test, "{tests}") {
+		fmt.Fprintf(&s, "  Fill in {module} with the module %s touches and {tests} with the tests that cover it, comma-separated.\n", what)
+	}
+	if p.Pass != "" {
+		fmt.Fprintf(&s, "- The tests pass only when their output holds the line %q, whatever the exit code: ox reads it there. Pipe long output through tail -n 40 so the line shows.\n", p.Pass)
+	}
+	if len(p.Hosts) > 0 {
+		fmt.Fprintf(&s, "- Packages come only from %s: the sandbox refuses every other host. If a fetch is refused, say so in your report; don't work around it.\n", strings.Join(p.Hosts, ", "))
+	} else {
+		s.WriteString("- The sandbox has no network: use the packages already in the caches. If a fetch is refused, say so in your report; don't work around it.\n")
+	}
+	if len(p.His) > 0 {
+		fmt.Fprintf(&s, "- Never run these: %s. They're Ashvin's to run: list any %s needs under \"his\" in your report.\n", strings.Join(p.His, "; "), what)
+	}
+	s.WriteString("- Never create, copy or read a .env file or another file of secrets. A test that needs one is Ashvin's to run: list it under \"his\" in your report.\n")
 	return s.String()
 }
 

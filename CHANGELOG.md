@@ -10,6 +10,22 @@ Toward 1.0.0. ox becomes what Claude Code desktop threads draw on; the tmux
 mission harness is frozen.
 
 ### Added
+- A repo profile. Each repo's entry in `~/.ox/ox.yaml` can name its
+  targeted test recipe (`test`, with `{module}` and `{tests}`), the log
+  line that proves a pass (`pass`), the package hosts its sandbox reaches
+  (`hosts`), the commands only you run (`his`) and its PR title
+  (`pr_title`, `CB-{ticket}: {title}`). A goal's builder and fresh check
+  run only that recipe, never the whole suite or one of yours; with a pass
+  line a test passes only when its output holds it, whatever the exit
+  code. A crew Claude reaches the hosts through ox's own proxy (Maven too:
+  a java shim hands it the proxy), a crew Codex through its network proxy,
+  and both get nothing else. A run never gets the main checkout's
+  `copy_files` (.env and the like): its sandbox can't read them, and a
+  test that needs one is named for you in the PR under "Yours to run". A
+  goal on a repo with no profile asks first: one Call card with a draft
+  drawn from its AGENTS.md or CLAUDE.md and build files; Use it writes it
+  into ox.yaml after a copy, keeping your comments. A CBX1 repo's PR waits
+  for a real CB ticket: a Fact card asks when the goal names none.
 - Open any step. On a chat, a desktop thread or a run, each tool call is a
   fold: open it for the exact input, the output, the diff of an edit and
   why it was allowed (your click on its card, ox's read check, the

@@ -15,28 +15,54 @@ type claudeAgent struct{ Options }
 
 func (a claudeAgent) Name() string { return "claude" }
 
-// goHosts are the only hosts a crew Claude may reach: Go's module proxy and
-// its checksum database.
+// goHosts are the hosts a crew Claude reaches on a repo with no profile:
+// Go's module proxy and its checksum database.
 var goHosts = []string{"proxy.golang.org", "sum.golang.org"}
 
 // claudeSettings turn Claude Code's sandbox on for the run: every command
 // runs sandboxed with no prompt (one with a shell variable too), none may
 // step outside it, and edits in the worktree are accepted. Anything else
 // would prompt, and with --permission-prompts none a prompt is a refusal.
-// Outside the worktree only the run's cache is writable, and only goHosts
-// are reachable. Weaker network isolation lets Go's TLS reach macOS's
-// trustd; without it Go can't verify proxy.golang.org.
-func claudeSettings(cache string) map[string]any {
+// Outside the worktree only the run's cache is writable. The network is
+// ox's proxy on port (sandbox.network.httpProxyPort), which reaches only
+// hosts; port 0 means no network. The profile's no-read files can't be
+// read, by a command or the Read tool, and its commands of his are
+// denied. Weaker network isolation lets Go's TLS reach macOS's trustd;
+// without it Go can't verify proxy.golang.org.
+func claudeSettings(cache string, port int, hosts []string, p *Profile) map[string]any {
+	network := map[string]any{"allowedDomains": hosts}
+	if port > 0 {
+		network["httpProxyPort"] = port
+	} else {
+		network["allowedDomains"] = []string{}
+	}
+	fs := map[string]any{"allowWrite": []string{cache}}
+	perms := map[string]any{"defaultMode": "acceptEdits", "allow": []string{"Bash"}}
+	if p != nil {
+		var deny []string
+		for _, h := range p.His {
+			deny = append(deny, "Bash("+h+":*)")
+		}
+		if len(p.NoRead) > 0 {
+			fs["denyRead"] = p.NoRead
+			for _, f := range p.NoRead {
+				deny = append(deny, "Read(/"+f+")")
+			}
+		}
+		if len(deny) > 0 {
+			perms["deny"] = deny
+		}
+	}
 	return map[string]any{
 		"sandbox": map[string]any{
 			"enabled":                      true,
 			"autoAllowBashIfSandboxed":     true,
 			"allowUnsandboxedCommands":     false,
 			"enableWeakerNetworkIsolation": true,
-			"filesystem":                   map[string]any{"allowWrite": []string{cache}},
-			"network":                      map[string]any{"allowedDomains": goHosts},
+			"filesystem":                   fs,
+			"network":                      network,
 		},
-		"permissions": map[string]any{"defaultMode": "acceptEdits", "allow": []string{"Bash"}},
+		"permissions": perms,
 	}
 }
 
@@ -72,17 +98,31 @@ const claudeTools = "Bash,Read,Edit,Write,NotebookEdit"
 
 // Start runs `claude -p` in the worktree on the CLI's own login. User
 // settings and MCP servers stay out (his hooks are for his desktop threads);
-// the repo's project settings and the run's settings file apply. Go builds
-// use <run>/cache.
+// the repo's project settings and the run's settings file apply. Builds use
+// <run>/cache, and the network is ox's proxy to the run's hosts, for this
+// turn only.
 func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 	cache := filepath.Join(s.Dir, "cache")
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		return nil, err
 	}
 	cache = realPath(cache)
+	hosts := s.Brief.hosts(goHosts)
+	var px *hostProxy
+	port := 0
+	if len(hosts) > 0 {
+		var err error
+		if px, err = startProxy(hosts); err != nil {
+			return nil, err
+		}
+		port = px.Port()
+	}
 	settings := filepath.Join(s.Dir, "claude-settings.json")
-	data, _ := json.MarshalIndent(claudeSettings(cache), "", "  ")
+	data, _ := json.MarshalIndent(claudeSettings(cache, port, hosts, s.Brief.Profile), "", "  ")
 	if err := os.WriteFile(settings, data, 0o644); err != nil {
+		if px != nil {
+			px.Close()
+		}
 		return nil, err
 	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose",
@@ -99,9 +139,10 @@ func (a claudeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 		name:  a.Name(),
 		bin:   a.bin("claude"),
 		args:  args,
-		env:   append(childEnv(os.Environ(), a.Secrets, a.Keys), goEnv(cache)...),
+		env:   append(append(childEnv(os.Environ(), a.Secrets, a.Keys), goEnv(cache)...), toolEnv(cache, px != nil)...),
 		stdin: s.prompt(),
-		parse: &claudeParser{tracker: newTracker(s.Workdir)},
+		parse: &claudeParser{tracker: newTracker(s)},
+		proxy: px,
 	}, s)
 }
 

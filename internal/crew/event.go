@@ -55,11 +55,17 @@ type Ask struct {
 // its <ox-report> block; ox fills the rest from what it saw: the test output,
 // the files changed against the base, and the commit it made.
 type Report struct {
-	Status   Status    `json:"status"`
-	Summary  string    `json:"summary"`
-	Changed  []string  `json:"changed_files"`
-	TestTail string    `json:"test_tail,omitempty"`
-	Unsure   []string  `json:"unsure"`
+	Status   Status   `json:"status"`
+	Summary  string   `json:"summary"`
+	Changed  []string `json:"changed_files"`
+	TestTail string   `json:"test_tail,omitempty"`
+	// PassLine says the last test command's output held the profile's
+	// pass line: with one set, only that proves the tests passed.
+	PassLine bool     `json:"pass_line,omitempty"`
+	Unsure   []string `json:"unsure"`
+	// His are commands and tests only Ashvin can run, as the agent named
+	// them: a full build, a test that needs .env.
+	His      []string  `json:"his,omitempty"`
 	Agent    string    `json:"agent"`
 	Session  string    `json:"session,omitempty"`
 	Commit   string    `json:"commit,omitempty"`

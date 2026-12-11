@@ -35,7 +35,9 @@ func (e *Engine) NewGoal(g goals.Goal, runs []goals.RunSpec) (goals.Goal, error)
 		if g == nil || g.Card != "" {
 			return goals.ErrUnchanged
 		}
-		e.raiseStart(g, now)
+		if wait, _ := e.profileWait(g, nil, now); !wait {
+			e.raiseStart(g, now)
+		}
 		out = *g
 		return nil
 	})

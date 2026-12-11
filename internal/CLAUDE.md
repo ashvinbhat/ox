@@ -469,8 +469,18 @@ It sits here so threads that aren't about ox don't load it.
   every `ANTHROPIC_*`/`CLAUDE*` variable and every `secrets.env` name but
   the agent's own key, and every agent process gets `OX_CREW_RUN=<id>`
   (`RunEnv`); claude gets only the shell and file tools, builds
-  Go from `<run>/cache` and reaches only proxy.golang.org and
-  sum.golang.org. Tests
+  Go, Maven and npm from `<run>/cache` (`goEnv`, `toolEnv`) and reaches
+  only its hosts through ox's own proxy (`proxy.go`, `hostProxy`:
+  https tunnels to the hosts, each refusal a blocked event and an unsure
+  line; a java shim, `javaShim`, hands Java the proxy). The repo's
+  profile (`profile.go`: `Profile`, `ProfileFor` from its ox.yaml entry,
+  `RepoEntry`, `ConfigProfiles` for the engine, `DraftProfile` from the
+  repo's docs and build files, `Save` editing ox.yaml's YAML in place
+  after a backup) sets the hosts (else `goHosts`), the test recipe and
+  rules in the prompt (`Profile.Rules`), the pass line the tracker
+  judges tests by, the commands of his it denies and flags (`hisIn`),
+  and the main checkout's copy_files it can't read (`NoRead`); codex gets
+  them as a permission profile (`codexArgs`). Tests
   replay recorded streams (Claude's are scrubbed live captures) through
   `testdata/fakeagent`.
 - `internal/levels` — levels and the day, in `~/.ox/levels/levels.json`
@@ -512,7 +522,7 @@ It sits here so threads that aren't about ox don't load it.
   fresh check runs on Codex when `Policy.CodexReady`, else a fresh Claude,
   from `CheckPrompt`, which gets only the run's steps and brief, the goal
   as background and the diff's base, never the builder's notes, and runs
-  the whole suite; it judges the code against done when, never a PR
+  the whole suite (the repo's recipe when it has a profile); it judges the code against done when, never a PR
   (`codeSteps` drops an older goal's PR step); a failed check goes back
   to the builder `MaxFixes` (2) times, then a card; it ends with the PR up
   (`GH`, which runs only `gh pr view|create`: `neverMerges`) and a Merge
@@ -526,7 +536,13 @@ It sits here so threads that aren't about ox don't load it.
   worktree (`Flyer`, `drover.Manager.Fly`, resuming its Claude session
   without a fork; his first message carries `drover.FlyNote`: plain words,
   no ox blocks); Autopilot lands it. A run starts from `origin/<base>`
-  fetched fresh (`freshBase`). `slowChecks` (every 3 minutes)
+  fetched fresh (`freshBase`). A goal on a repo with no profile
+  (`Config.Profiles`, `profile.go`) raises one Call card with a draft
+  (`profileWait`, `profileCard`) before its Start card; Use it saves it.
+  The builder and checker get the profile; a check passes only when its
+  tests held the pass line (`checked`). A PR whose `pr_title` needs a
+  ticket the goal doesn't name waits on a Fact card (`askTicket`,
+  `doesTicket`); its body lists "Yours to run" (`yours`). `slowChecks` (every 3 minutes)
   follows PRs to merged or closed and yoke tasks to done (withdrawing the
   goal's cards; `task:<n>` cards too). `api.go` is the Go API pages and
   Drover's tools call: `NewGoal`, `ChangeBrief`, `StartRun`,
@@ -550,7 +566,7 @@ It sits here so threads that aren't about ox don't load it.
 
 ```
 ~/.ox/
-├── ox.yaml          # Config (repos, model tiers, memory.embeddings)
+├── ox.yaml          # Config (repos and their profiles, model tiers, memory.embeddings)
 ├── tracks.yaml      # Workstreams for ox now
 ├── repos/           # Cloned repos
 ├── reviews/         # Review rounds per PR

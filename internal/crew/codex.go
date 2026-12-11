@@ -18,15 +18,42 @@ func (a codexAgent) Name() string { return "codex" }
 // codexArgs are the flags every codex turn runs with: JSON events, his
 // user config left out (his MCP servers and profiles are for his own
 // sessions; the sign-in still comes from CODEX_HOME), nothing asks (a
-// command the sandbox refuses fails back to the model), and the
-// workspace-write sandbox: the worktree and the run's cache are writable,
-// the network is off.
-func codexArgs(cache string) []string {
-	return []string{"--json", "--ignore-user-config",
-		"-c", `approval_policy="never"`,
-		"-c", `sandbox_mode="workspace-write"`,
-		"-c", "sandbox_workspace_write.network_access=false",
-		"-c", fmt.Sprintf("sandbox_workspace_write.writable_roots=[%q]", cache)}
+// command the sandbox refuses fails back to the model), and a sandbox
+// where the worktree and the run's cache are writable.
+//
+// On a repo with no profile that's the workspace-write sandbox with the
+// network off. With a profile it's a permission profile of ox's own on
+// the same workspace: the profile's no-read files can't be read, and when
+// it has hosts Codex's network proxy (features.network_proxy) reaches
+// those hosts and no others. His shell snapshot stays off: it replays his
+// shell's exports (sdkman's JAVA_HOME) over the run's own env, and Java
+// would miss the proxy shim.
+func codexArgs(cache string, p *Profile) []string {
+	args := []string{"--json", "--ignore-user-config", "-c", `approval_policy="never"`}
+	if p == nil {
+		return append(args,
+			"-c", `sandbox_mode="workspace-write"`,
+			"-c", "sandbox_workspace_write.network_access=false",
+			"-c", fmt.Sprintf("sandbox_workspace_write.writable_roots=[%q]", cache))
+	}
+	fs := []string{fmt.Sprintf("%q=%q", cache, "write")}
+	for _, f := range p.NoRead {
+		fs = append(fs, fmt.Sprintf("%q=%q", f, "none"))
+	}
+	args = append(args,
+		"-c", "features.shell_snapshot=false",
+		"-c", `default_permissions="ox"`,
+		"-c", `permissions.ox.extends=":workspace"`,
+		"-c", "permissions.ox.filesystem={"+strings.Join(fs, ",")+"}")
+	if len(p.Hosts) > 0 {
+		var domains []string
+		for _, h := range p.Hosts {
+			domains = append(domains, fmt.Sprintf("%q=%q", h, "allow"))
+		}
+		args = append(args, "-c", "features.network_proxy=true",
+			"-c", "permissions.ox.network={enabled=true,domains={"+strings.Join(domains, ",")+"}}")
+	}
+	return args
 }
 
 // Start runs `codex exec` in the worktree on his own Codex sign-in, never
@@ -43,7 +70,7 @@ func (a codexAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 	if sessionID.MatchString(s.Resume) {
 		args = append(args, "resume")
 	}
-	args = append(args, codexArgs(cache)...)
+	args = append(args, codexArgs(cache, s.Brief.Profile)...)
 	if a.Model != "" {
 		args = append(args, "-m", a.Model)
 	}
@@ -57,9 +84,9 @@ func (a codexAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 		name:  a.Name(),
 		bin:   a.bin("codex"),
 		args:  args,
-		env:   append(withoutOpenAIKeys(childEnv(os.Environ(), a.Secrets, nil)), goEnv(cache)...),
+		env:   append(append(withoutOpenAIKeys(childEnv(os.Environ(), a.Secrets, nil)), goEnv(cache)...), toolEnv(cache, len(s.Brief.hosts(nil)) > 0)...),
 		stdin: s.prompt(),
-		parse: &codexParser{tracker: newTracker(s.Workdir)},
+		parse: &codexParser{tracker: newTracker(s)},
 	}, s)
 }
 

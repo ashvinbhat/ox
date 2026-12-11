@@ -54,6 +54,11 @@ repo. Ctrl-C stops the agent and writes a stopped report.`,
 		if crewRepo != "" {
 			b.Repo = crewRepo
 		}
+		if b.Profile == nil {
+			if p, ok := crew.ProfileFor(cfg, b.Repo); ok {
+				b.Profile = &p
+			}
+		}
 		secrets, err := crew.ReadSecrets(filepath.Join(cfg.Home, "secrets.env"))
 		if err != nil {
 			return err

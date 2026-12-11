@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -17,7 +18,18 @@ type RepoConfig struct {
 	CopyFiles    []string `yaml:"copy_files,omitempty"`    // Files/dirs to copy from repo to worktree
 	PostSetup    string   `yaml:"post_setup,omitempty"`    // Command to run after worktree setup
 	BuildCommand string   `yaml:"build_command,omitempty"` // Command to verify build (for merge gates)
+
+	// The repo's profile: how a crew run tests a change and what its
+	// sandbox reaches. A repo has one once Test is set.
+	Test    string   `yaml:"test,omitempty"`     // the targeted test recipe; {module} and {tests} filled in for the change
+	Pass    string   `yaml:"pass,omitempty"`     // a line in the output that proves a pass, read instead of the exit code
+	Hosts   []string `yaml:"hosts,omitempty"`    // the package hosts a crew run's sandbox may reach
+	His     []string `yaml:"his,omitempty"`      // commands ox never runs: named in the report for him to run
+	PRTitle string   `yaml:"pr_title,omitempty"` // the PR's title: {ticket} and {title} filled in
 }
+
+// HasProfile says whether the repo has a profile: a test recipe.
+func (r *RepoConfig) HasProfile() bool { return r != nil && strings.TrimSpace(r.Test) != "" }
 
 // MultiConfig holds multi-agent orchestration settings.
 type MultiConfig struct {
@@ -209,7 +221,11 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return LoadFrom(oxHome)
+}
 
+// LoadFrom loads the config from oxHome/ox.yaml.
+func LoadFrom(oxHome string) (*Config, error) {
 	cfgPath := ConfigPath(oxHome)
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {

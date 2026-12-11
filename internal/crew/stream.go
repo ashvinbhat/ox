@@ -50,6 +50,8 @@ type tracker struct {
 	workdir string
 	out     outcome
 	calls   map[string]call
+	pass    string   // the profile's pass line; "" means the exit code decides
+	his     []string // the profile's commands ox never runs
 }
 
 type call struct {
@@ -58,8 +60,12 @@ type call struct {
 	refused bool // its refusal already showed as blocked
 }
 
-func newTracker(workdir string) tracker {
-	return tracker{workdir: workdir, calls: map[string]call{}}
+func newTracker(s Spec) tracker {
+	t := tracker{workdir: s.Workdir, calls: map[string]call{}}
+	if p := s.Brief.Profile; p != nil {
+		t.pass, t.his = p.Pass, p.His
+	}
+	return t
 }
 
 func (t *tracker) event(raw []byte, kind Kind, text string) Event {
@@ -80,6 +86,11 @@ func (t *tracker) use(raw []byte, id, tool string, input map[string]any) []Event
 	case kind == KindRun && testCommand.MatchString(text):
 		kind = KindTests
 	}
+	if kind == KindRun || kind == KindTests {
+		if h := t.hisIn(text); h != "" {
+			t.out.ranHis = append(t.out.ranHis, h)
+		}
+	}
 	t.calls[id] = call{kind: kind, text: text}
 	return []Event{t.event(raw, kind, text)}
 }
@@ -95,7 +106,14 @@ func (t *tracker) result(raw []byte, id, output string, isErr bool) []Event {
 	if c.kind == KindTests {
 		t.out.testTail = tail(output, 40)
 		verdict := "passed"
-		if isErr || failedText.MatchString(output) {
+		switch {
+		case t.pass != "":
+			// the pass line decides, whatever the exit code
+			t.out.passLine = strings.Contains(output, t.pass)
+			if !t.out.passLine {
+				verdict = "failed"
+			}
+		case isErr || failedText.MatchString(output):
 			verdict = "failed"
 		}
 		evs = append(evs, t.event(raw, KindTests, strings.TrimSpace(verdict+": "+lastLine(output))))
@@ -179,6 +197,17 @@ func (t *tracker) end(raw []byte, failed bool, errText, doneText string) []Event
 }
 
 func (t *tracker) outcome() outcome { return t.out }
+
+// hisIn is the command of his that a shell command runs, or "".
+func (t *tracker) hisIn(command string) string {
+	cmd := " " + strings.Join(strings.Fields(command), " ") + " "
+	for _, h := range t.his {
+		if f := strings.Join(strings.Fields(h), " "); f != "" && strings.Contains(cmd, " "+f+" ") {
+			return h
+		}
+	}
+	return ""
+}
 
 // rel shortens paths inside the worktree to repo-relative ones.
 func (t *tracker) rel(s string) string {

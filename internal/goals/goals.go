@@ -80,6 +80,13 @@ type Goal struct {
 	Repo     string `json:"repo"`           // where its runs work
 	Base     string `json:"base,omitempty"` // the branch they start from; the repo's current one when empty
 	Agent    string `json:"agent"`          // its runs' agent unless a run names one
+	// Ticket is the CB ticket its PRs name, digits only: from its words, or
+	// his answer to a Fact card before the first PR.
+	Ticket string `json:"ticket,omitempty"`
+	// ProfileCard asks him for the repo's profile when it has none, before
+	// the Start card; ProfileDraft is the profile it shows, as YAML.
+	ProfileCard  string `json:"profileCard,omitempty"`
+	ProfileDraft string `json:"profileDraft,omitempty"`
 	// Card is its Start card; Approved is when he said Go to the brief.
 	Card     string    `json:"card,omitempty"`
 	Approved time.Time `json:"approved,omitzero"`
@@ -136,8 +143,11 @@ type Run struct {
 	// a failed one.
 	Checks []Check `json:"checks,omitempty"`
 	Fixes  int     `json:"fixes"`
-	PR     string  `json:"pr,omitempty"`
-	Chat   string  `json:"chat,omitempty"` // his chat with it while he flies it
+	// His are the commands and tests its builder and checker named as his
+	// to run: the PR lists them.
+	His  []string `json:"his,omitempty"`
+	PR   string   `json:"pr,omitempty"`
+	Chat string   `json:"chat,omitempty"` // his chat with it while he flies it
 	// Go is when he said Go to starting it: the goal's Start card for its
 	// first run, the run's own Start card for the rest.
 	Go      time.Time `json:"go,omitzero"`

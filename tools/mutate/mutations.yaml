@@ -2014,3 +2014,198 @@
   file: internal/cards/gate.go
   from: "var kindLead = regexp.MustCompile(\"^(?:\\\\s*(?:[-*+>]|#{1,6}|[0-9]{1,3}[.)])\\\\s+)*[*_`]*([A-Za-z]+)[*_`]*\\\\s*:[*_`]*\\\\s*\")"
   to: "var kindLead = regexp.MustCompile(\"^([A-Za-z]+)\\\\s*:\\\\s*\")"
+
+- why: a builder on a repo with a profile tests with its recipe only, never the whole suite
+  file: internal/crew/brief.go
+  from: "s.WriteString(p.Rules(\"your change\"))"
+  to: "s.WriteString(\"- Run the tests that cover your change.\\n\")"
+
+- why: a profile's commands of his are named in the prompt as never to run
+  file: internal/crew/brief.go
+  from: "if len(p.His) > 0 {"
+  to: "if false {"
+
+- why: a run that ran one of his commands says so in its report
+  file: internal/crew/stream.go
+  from: "t.out.ranHis = append(t.out.ranHis, h)"
+  to: "_ = h"
+
+- why: a crew Claude's sandbox denies the profile's commands of his
+  file: internal/crew/claude.go
+  from: "deny = append(deny, \"Bash(\"+h+\":*)\")"
+  to: "_ = h"
+
+- why: the run's proxy tunnels only to the profile's hosts
+  file: internal/crew/proxy.go
+  from: "if err != nil || !hostAllowed(p.hosts, host) {"
+  to: "if err != nil {"
+
+- why: a "*.example.com" host covers its subdomains only
+  file: internal/crew/proxy.go
+  from: "strings.HasSuffix(host, h[1:])"
+  to: "strings.HasSuffix(host, h[2:])"
+
+- why: a crew Claude's sandbox reaches the network only through ox's proxy
+  file: internal/crew/claude.go
+  from: "network[\"httpProxyPort\"] = port"
+  to: "_ = port"
+
+- why: a fetch the proxy refused is unsure in the run's report
+  file: internal/crew/agent.go
+  from: "rep.Unsure = append(rep.Unsure, fmt.Sprintf(\"the sandbox refused %s: not one of the repo's hosts\", host))"
+  to: "_ = host"
+
+- why: a crew Codex reaches a profile's hosts through its network proxy
+  file: internal/crew/codex.go
+  from: "\"features.network_proxy=true\""
+  to: "\"features.network_proxy=false\""
+
+- why: a crew Codex can't read the main checkout's copy_files
+  file: internal/crew/codex.go
+  from: "fs = append(fs, fmt.Sprintf(\"%q=%q\", f, \"none\"))"
+  to: "_ = f"
+
+- why: with a pass line, the line decides a test's verdict, not the exit code
+  file: internal/crew/stream.go
+  from: "t.out.passLine = strings.Contains(output, t.pass)"
+  to: "t.out.passLine = !isErr"
+
+- why: a crew Claude's sandbox can't read the main checkout's copy_files
+  file: internal/crew/claude.go
+  from: "fs[\"denyRead\"] = p.NoRead"
+  to: "_ = fs"
+
+- why: a crew Claude's Read tool can't read the main checkout's copy_files
+  file: internal/crew/claude.go
+  from: "deny = append(deny, \"Read(/\"+f+\")\")"
+  to: "_ = f"
+
+- why: a copy_files entry outside the checkout is never a no-read path
+  file: internal/crew/profile.go
+  from: "if f == \".\" || filepath.IsAbs(f) || f == \"..\" || strings.HasPrefix(f, \"../\") || main == \"\" {"
+  to: "if main == \"\" {"
+
+- why: a crew run's Maven writes only the run's own repository
+  file: internal/crew/toolenv.go
+  from: "opts := \"-Dmaven.repo.local=\" + filepath.Join(cache, \"m2\")"
+  to: "opts := \"\""
+
+- why: a crew run's npm caches only in the run's own folder
+  file: internal/crew/toolenv.go
+  from: "\"npm_config_cache=\" + filepath.Join(cache, \"npm\"),"
+  to: "\"npm_config_cache=\","
+
+- why: a draft profile takes the doc's targeted test command first
+  file: internal/crew/profile.go
+  from: "if targeted.MatchString(c) {"
+  to: "if false {"
+
+- why: a draft profile's hosts take the poms' repositories
+  file: internal/crew/profile.go
+  from: "hosts = append(hosts, strings.ToLower(m[1]))"
+  to: "_ = m"
+
+- why: a draft profile reads hosts from the poms' repositories blocks only
+  file: internal/crew/profile.go
+  from: "repoURL.FindAllStringSubmatch(s[i:j], -1)"
+  to: "repoURL.FindAllStringSubmatch(s, -1)"
+
+- why: a draft profile for a CBX1 repo puts a CB ticket in the PR title
+  file: internal/crew/profile.go
+  from: "if strings.EqualFold(githubOwner(origin), \"CBX1\") {"
+  to: "if strings.EqualFold(githubOwner(origin), \"nobody\") {"
+
+- why: saving a profile copies ox.yaml aside first
+  file: internal/crew/profile.go
+  from: "if err := os.WriteFile(backup, old, 0o600); err != nil {"
+  to: "if err := error(nil); err != nil {"
+
+- why: saving a profile drops the keys the draft leaves out
+  file: internal/crew/profile.go
+  from: "deleteKey(node, k)"
+  to: "_ = k"
+
+- why: a repo saved with a file:// url finds its profile
+  file: internal/crew/profile.go
+  from: "|| isFile && realPath(local) == main {"
+  to: "|| isFile && realPath(local) == \"\" {"
+
+- why: a goal on a repo with no profile raises no Start card
+  file: internal/engine/api.go
+  from: "if wait, _ := e.profileWait(g, nil, now); !wait {"
+  to: "if true {"
+
+- why: a goal waits at its profile card until the repo has a profile
+  file: internal/engine/engine.go
+  from: "if wait, ch := e.profileWait(g, byID, now); wait {"
+  to: "if wait, ch := false, false; wait {"
+
+- why: his Go on the profile card writes the draft into ox.yaml
+  file: internal/engine/profile.go
+  from: "backup, err := e.cfg.Profiles.Save(g.Repo, g.ProfileDraft)"
+  to: "backup, err := \"\", error(nil)"
+
+- why: Stop the goal on its profile card stops the goal
+  file: internal/engine/profile.go
+  from: "g.State, g.Why = goals.Stopped, \"you stopped it at its profile card\""
+  to: "_ = g"
+
+- why: a profile he wrote himself retires the profile card, never stopping the goal
+  file: internal/engine/profile.go
+  from: "cards.Retire(e.cfg.Home, c.ID, \"the repo has a profile in ox.yaml now\", now)"
+  to: "cards.Withdraw(e.cfg.Home, c.ID, \"the repo has a profile in ox.yaml now\", now)"
+
+- why: a goal already at its Start card gets no profile card
+  file: internal/engine/profile.go
+  from: "g.Card != \"\" && g.ProfileCard == \"\""
+  to: "false && g.ProfileCard == \"\""
+
+- why: the fresh check on a repo with a profile runs its recipe, not the whole suite
+  file: internal/engine/check.go
+  from: "s.WriteString(p.Rules(\"the change\"))"
+  to: "s.WriteString(\"\")"
+
+- why: the builder gets the repo's profile
+  file: internal/engine/turns.go
+  from: "b.Profile = e.profile(g.Repo)"
+  to: "b.Profile = nil"
+
+- why: with a pass line, a check passes only when its tests' output held it
+  file: internal/engine/turns.go
+  from: "if c.Passed && pass != \"\" && !rep.PassLine {"
+  to: "if false {"
+
+- why: a CBX1 repo's PR waits for a real CB ticket
+  file: internal/engine/turns.go
+  from: "e.askTicket(g, r, p.PRTitle, now)"
+  to: "_ = now"
+
+- why: a PR's title comes from the profile's pr_title
+  file: internal/engine/turns.go
+  from: "title = prTitle(p.PRTitle, g.Ticket, r.Title)"
+  to: "_ = p"
+
+- why: his answer to the ticket card names the goal's ticket
+  file: internal/engine/engine.go
+  from: "g.Ticket = t"
+  to: "_ = t"
+
+- why: CB-0000 is never a real ticket
+  file: internal/engine/profile.go
+  from: "if m == nil || strings.Trim(m[1], \"0\") == \"\" {"
+  to: "if m == nil {"
+
+- why: a PR names what's his to run before he merges
+  file: internal/engine/turns.go
+  from: "if his := yours(p, r); len(his) > 0 {"
+  to: "if his := yours(p, r); len(his) > 99 {"
+
+- why: the ticket card's question fits a card
+  file: internal/engine/profile.go
+  from: "if n := cards.QuestionWords - 6; len(words) > n {"
+  to: "if n := cards.QuestionWords - 6; false && len(words) > n {"
+
+- why: a crew Codex with a profile keeps the run's env, not his shell's
+  file: internal/crew/codex.go
+  from: "\"-c\", \"features.shell_snapshot=false\","
+  to: ""

@@ -30,7 +30,7 @@ func (a opencodeAgent) Start(ctx context.Context, s Spec) (*Run, error) {
 		bin:   a.bin("opencode"),
 		args:  args,
 		env:   env,
-		parse: &opencodeParser{tracker: newTracker(s.Workdir)},
+		parse: &opencodeParser{tracker: newTracker(s)},
 	}, s)
 }
 
