@@ -689,6 +689,21 @@ mission harness is frozen.
   (`internal/version.Version`); the release workflow and Makefile both set it.
 
 ### Changed
+- The ready gate takes a reason when a PR needs no test, as DARS now does.
+  On CBX1 backend, python-backend and hermes (and frontend's
+  typescript-backend code) a PR goes ready with its api-automation PR
+  linked, which must now be open or merged and link back to it, or with an
+  `## API automation` section, at the top level or in the folded Addendum,
+  saying why there is none: a pure refactor, covered by tests it names that
+  exist on api-automation main, or what the suite can't reach. A frontend
+  PR goes ready with its Playwright spec in the diff, or with an `## E2E`
+  section giving the reason the same way. A promise ("tests to follow", a
+  TODO, a follow-up), a bare N/A, a template placeholder or a reason under
+  8 words is sent back, as is a test named as cover that isn't on main. The
+  old "API automation: not needed. Covered by …" line no longer passes. A
+  test-only PR still needs nothing. Every send-back shows the three forms
+  from the open-pr skill, which CLAUDE.md and the harness playbook now
+  follow.
 - The ready gate asks each repo for its own tests. A CBX1/backend PR goes
   ready only once its body links its api-automation PR (a
   `github.com/CBX1/api-automation/pull/<n>` URL or

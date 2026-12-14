@@ -119,7 +119,7 @@ func MarkReady(m *mission.Mission, repos []string) []ShipResult {
 func ghReady(worktree string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), readyWait)
 	defer cancel()
-	if err := readygate.Check(ctx, readygate.GH(""), readygate.PR{Dir: worktree, Repo: readygate.RepoOf(ctx, worktree)}); err != nil {
+	if err := readygate.Check(ctx, readygate.Live(), readygate.PR{Dir: worktree, Repo: readygate.RepoOf(ctx, worktree)}); err != nil {
 		return readygate.Explain(err), err
 	}
 	ready := exec.Command("gh", "pr", "ready")
@@ -185,7 +185,7 @@ func CreatePR(worktree, title, body string, draft bool) (string, error) {
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), readyWait)
 		defer cancel()
-		if err := readygate.MayOpenReady(ctx, worktree, readygate.RepoOf(ctx, worktree), "", "", body); err != nil {
+		if err := readygate.MayOpenReady(ctx, readygate.Live(), worktree, readygate.RepoOf(ctx, worktree), "", "", body); err != nil {
 			return "", errors.New(readygate.Explain(err))
 		}
 		args = append(args, "--label", "ready-for-review")

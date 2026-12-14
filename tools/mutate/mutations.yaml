@@ -2017,13 +2017,8 @@
 
 - why: a hermes PR needs its api-automation test before ready
   file: internal/readygate/readygate.go
-  from: "case \"cbx1/python-backend\", \"cbx1/hermes\":"
-  to: "case \"cbx1/python-backend\":"
-
-- why: a backend PR gets no exception line
-  file: internal/readygate/readygate.go
-  from: "case \"cbx1/backend\":\n\t\treturn Backend"
-  to: "case \"cbx1/backend\":\n\t\treturn In"
+  from: "case \"cbx1/backend\", \"cbx1/python-backend\", \"cbx1/hermes\":"
+  to: "case \"cbx1/backend\", \"cbx1/python-backend\":"
 
 - why: a frontend PR needs its own e2e spec
   file: internal/readygate/readygate.go
@@ -2080,6 +2075,11 @@
   from: "return !slices.ContainsFunc(files, func(f File) bool { return !Plain(f.Path) })"
   to: "return false"
 
+- why: a backend PR of only tests, docs, config and CI needs no test or reason
+  file: internal/readygate/readygate.go
+  from: "if scope == Out || allPlain(files) {"
+  to: "if scope == Out {"
+
 - why: the frontend's agentic code is typescript-backend code
   file: internal/readygate/readygate.go
   from: "var serverCode = []string{\"app/api/\", \"agentic/\", \"instrumentation.ts\"}"
@@ -2101,49 +2101,249 @@
   to: "strings.HasSuffix"
 
 - why: a placeholder api-automation link doesn't count
-  file: internal/readygate/readygate.go
-  from: "api-automation/pull/[0-9]+|"
-  to: "api-automation/pull/.+|"
+  file: internal/readygate/reason.go
+  from: "api-automation/pull/([0-9]+)|"
+  to: "api-automation/pull/(.+)|"
 
 - why: a CBX1/api-automation#<n> reference is a link
-  file: internal/readygate/readygate.go
-  from: "|\\bCBX1/api-automation#[0-9]+`)"
-  to: "`)"
+  file: internal/readygate/reason.go
+  from: "|\\bCBX1/api-automation#([0-9]+)`)"
+  to: "|\\bCBX1/api-automation#([0-9]+)NEVER`)"
 
-- why: the "not needed" line must name the tests that cover the path
-  file: internal/readygate/readygate.go
-  from: "m != nil && covered.MatchString(m[1])"
-  to: "m != nil"
+- why: a link inside an HTML comment is a template's hint, not a link
+  file: internal/readygate/reason.go
+  from: "link.FindAllStringSubmatch(comment.ReplaceAllString(body, \"\"), -1)"
+  to: "link.FindAllStringSubmatch(body, -1)"
 
-- why: python-backend and hermes need the link or the exception line
-  file: internal/readygate/readygate.go
-  from: "if !Linked(body) && !Excepted(body) {\n\t\t\treturn noLink"
-  to: "if !Linked(body) && false {\n\t\t\treturn noLink"
+- why: one check reads each linked PR once, and at most three
+  file: internal/readygate/reason.go
+  from: "!slices.Contains(nums, n) && len(nums) < maxLinks"
+  to: "true"
 
-- why: on backend only the link passes
+- why: a backend PR needs its link or a reason
   file: internal/readygate/readygate.go
-  from: "if !allPlain(files) && !Linked(body) {"
-  to: "if !allPlain(files) && !Linked(body) && !Excepted(body) {"
+  from: "if scope == API {\n\t\treturn e.apiWhy(ctx, body, self)"
+  to: "if scope == API {\n\t\treturn \"\""
 
-- why: a backend PR of only plain files goes ready without a link
-  file: internal/readygate/readygate.go
-  from: "if !allPlain(files) && !Linked(body) {"
-  to: "if !Linked(body) {"
+- why: a PR with a link is judged by the link, not a reason
+  file: internal/readygate/reason.go
+  from: "if nums := links(body); len(nums) > 0 {"
+  to: "if nums := links(body); false && len(nums) > 0 {"
 
-- why: a frontend PR of only plain files needs no spec
-  file: internal/readygate/readygate.go
-  from: "if allPlain(files) {\n\t\t\treturn \"\""
-  to: "if false {\n\t\t\treturn \"\""
+- why: a linked api-automation PR closed without merging doesn't count
+  file: internal/readygate/reason.go
+  from: "case v.State != \"OPEN\" && v.State != \"MERGED\":"
+  to: "case v.State == \"NEVER\":"
 
-- why: a frontend PR with no spec is refused
-  file: internal/readygate/readygate.go
-  from: "if Spec(files) == \"\" {"
+- why: a merged api-automation PR counts
+  file: internal/readygate/reason.go
+  from: "case v.State != \"OPEN\" && v.State != \"MERGED\":"
+  to: "case v.State != \"OPEN\":"
+
+- why: a linked api-automation PR must link back
+  file: internal/readygate/reason.go
+  from: "case !linksBack(v.Body, self):"
+  to: "case false:"
+
+- why: a link back names this PR's number, not one that starts like it
+  file: internal/readygate/reason.go
+  from: "`/pull/` + n + `\\b|\\b` + q + `#` + n + `\\b`"
+  to: "`/pull/` + n + `|\\b` + q + `#` + n"
+
+- why: a link back may be this PR's URL
+  file: internal/readygate/reason.go
+  from: "`(?i)github\\.com/` + q + `/pull/` + n + `\\b|"
+  to: "`(?i)NEVER` + q + `/pull/` + n + `\\b|"
+
+- why: a link back may be this PR's CBX1/<repo>#<n>
+  file: internal/readygate/reason.go
+  from: "`\\b|\\b` + q + `#` + n + `\\b`"
+  to: "`\\b|\\bNEVER` + q + `#` + n + `\\b`"
+
+- why: a link back inside an HTML comment doesn't count
+  file: internal/readygate/reason.go
+  from: "`#` + n + `\\b`).MatchString(comment.ReplaceAllString(body, \"\"))"
+  to: "`#` + n + `\\b`).MatchString(body)"
+
+- why: gh failing on a linked PR refuses it
+  file: internal/readygate/reason.go
+  from: "whys = append(whys, \"ox couldn't read \"+ref+\" (gh: \"+err.Error()+\")\")\n\t\t\tcontinue"
+  to: "return \"\""
+
+- why: a closed link, then one that holds, passes
+  file: internal/readygate/reason.go
+  from: "whys = append(whys, ref+\" is closed without merging: link the test PR that's open or merged\")"
+  to: "return ref + \" is closed without merging\""
+
+- why: a PR not open yet can't be linked back to, so its link alone doesn't pass
+  file: internal/readygate/reason.go
+  from: "\tif self == \"\" {\n\t\treturn \"it links its api-automation PR"
+  to: "\tif false {\n\t\treturn \"it links its api-automation PR"
+
+- why: a PR with no link and no "## API automation" section is refused
+  file: internal/readygate/reason.go
+  from: "if len(secs) == 0 {\n\t\treturn t.none"
+  to: "if len(secs) == 0 {\n\t\treturn \"\""
+
+- why: any one section of several that holds passes
+  file: internal/readygate/reason.go
+  from: "\t\tif why == \"\" {\n\t\t\treturn \"\"\n\t\t}\n\t\tif first"
+  to: "\t\tif why == \"\" && false {\n\t\t\treturn \"\"\n\t\t}\n\t\tif first"
+
+- why: a section runs to the next heading of its level or higher
+  file: internal/readygate/reason.go
+  from: "if cur != nil && n <= level {"
+  to: "if cur != nil && n < level {"
+
+- why: a section is ## or deeper, never #
+  file: internal/readygate/reason.go
+  from: "if cur == nil && n >= 2 && titled(m[2], title) {"
+  to: "if cur == nil && titled(m[2], title) {"
+
+- why: a section in a folded <details> ends at </details>
+  file: internal/readygate/reason.go
+  from: "\t\t\t\tcur.WriteString(line[:i])\n\t\t\t\tend()\n\t\t\t\tcontinue"
+  to: "\t\t\t\t_ = i"
+
+- why: a heading in a code fence isn't a section
+  file: internal/readygate/reason.go
+  from: "\t\t\tfence = !fence\n"
+  to: "\t\t\t_ = fence\n"
+
+- why: a section's heading is its title as a whole word
+  file: internal/readygate/reason.go
+  from: "return ok && (rest == \"\" || !isWordByte(rest[0]))"
+  to: "return ok || rest == \"\""
+
+- why: a section's heading may spell it api-automation
+  file: internal/readygate/reason.go
+  from: "t = strings.ReplaceAll(t, \"api-automation\", \"api automation\")"
+  to: "_ = t"
+
+- why: a section's heading may be bold or end in a colon
+  file: internal/readygate/reason.go
+  from: "strings.Trim(strings.NewReplacer(\"*\", \"\", \"_\", \"\", \"`\", \"\").Replace(text), \" :\")"
+  to: "strings.TrimSpace(text)"
+
+- why: a reason with the template's placeholder left in is refused
+  file: internal/readygate/reason.go
+  from: "if p := placeholder.FindString(text); p != \"\" {"
+  to: "if p := placeholder.FindString(text); false && p != \"\" {"
+
+- why: an empty or bare N/A reason is refused
+  file: internal/readygate/reason.go
+  from: "if clean == \"\" || bare.MatchString(strings.Trim(clean, \" .!\")) {"
   to: "if false {"
 
-- why: frontend typescript-backend code also needs the link or the exception
+- why: a bare N/A is no reason, even in a list
+  file: internal/readygate/reason.go
+  from: "for len(words) > 0 && strings.Trim(words[0], \"-+\") == \"\" {"
+  to: "for false {"
+
+- why: a promise of a test later is refused
+  file: internal/readygate/reason.go
+  from: "if p := promise.FindString(clean); p != \"\" {"
+  to: "if p := promise.FindString(clean); false && p != \"\" {"
+
+- why: tests to follow is a promise
+  file: internal/readygate/reason.go
+  from: "|next pr|separate pr|to follow|will follow)"
+  to: "|next pr|separate pr|will follow)"
+
+- why: later is a promise
+  file: internal/readygate/reason.go
+  from: "follow[- ]?ups?|later|will add"
+  to: "follow[- ]?ups?|will add"
+
+- why: a reason under eight words is refused
+  file: internal/readygate/reason.go
+  from: "if n := len(strings.Fields(reason)); n < minWords {"
+  to: "if n := len(strings.Fields(reason)); false {"
+
+- why: a leading "Not needed:" doesn't count toward the eight words
+  file: internal/readygate/reason.go
+  from: "reason := lead.ReplaceAllString(clean, \"\")"
+  to: "reason := clean"
+
+- why: a reason of none of the three kinds is refused
+  file: internal/readygate/reason.go
+  from: "case refactorWords.MatchString(reason), unreachableWords.MatchString(reason):\n\t\treturn \"\"\n\t}"
+  to: "default:\n\t\treturn \"\"\n\t}"
+
+- why: a refactor reason holds
+  file: internal/readygate/reason.go
+  from: "case refactorWords.MatchString(reason), unreachableWords.MatchString(reason):"
+  to: "case unreachableWords.MatchString(reason):"
+
+- why: an unreachable reason holds
+  file: internal/readygate/reason.go
+  from: "case refactorWords.MatchString(reason), unreachableWords.MatchString(reason):"
+  to: "case refactorWords.MatchString(reason):"
+
+- why: a covered reason must name its tests
+  file: internal/readygate/reason.go
+  from: "if len(names) == 0 {\n\t\t\treturn \"says it's covered but names no test: name \" + t.example"
+  to: "if false {\n\t\t\treturn \"says it's covered but names no test: name \" + t.example"
+
+- why: a covered reason is checked, whatever else it says
+  file: internal/readygate/reason.go
+  from: "\tcase coveredWords.MatchString(reason):"
+  to: "\tcase false && coveredWords.MatchString(reason):"
+
+- why: a test named as cover must be on main
+  file: internal/readygate/reason.go
+  from: "if len(missing) > 0 {\n\t\t\treturn \"names tests that aren't on \""
+  to: "if false {\n\t\t\treturn \"names tests that aren't on \""
+
+- why: a lookup that fails refuses the reason
+  file: internal/readygate/reason.go
+  from: "return \"names tests ox couldn't look for on \" + t.repo + \" main (\" + err.Error() + \")\""
+  to: "return \"\""
+
+- why: a word in capitals isn't a test class
+  file: internal/readygate/reason.go
+  from: "if strings.ToUpper(c) != c {"
+  to: "if true {"
+
+- why: a src/test path names a test
+  file: internal/readygate/reason.go
+  from: "for _, p := range javaPath.FindAllString(text, -1) {"
+  to: "for _, p := range javaPath.FindAllString(\"\", -1) {"
+
+- why: a test missing from the clone gets one fetch of main
+  file: internal/readygate/reason.go
+  from: "if len(missing) > 0 && clone != \"\" {"
+  to: "if false {"
+
+- why: a test is looked for in the clone before gh
+  file: internal/readygate/reason.go
+  from: "if e.Clones == \"\" || !ok {"
+  to: "if e.Clones == \"\" || !ok || true {"
+
+- why: a class is on main as <Name>.java
+  file: internal/readygate/reason.go
+  from: "return path.Base(f) == n+\".java\""
+  to: "return path.Base(f) != \"\" && strings.Contains(f, n)"
+
+- why: a path is on main only as that file
+  file: internal/readygate/reason.go
+  from: "return f == n || strings.HasSuffix(f, \"/\"+n)"
+  to: "return strings.Contains(f, path.Base(n))"
+
+- why: a frontend PR with no spec needs a checked "## E2E" reason
   file: internal/readygate/readygate.go
-  from: "f != \"\" && !Linked(body) && !Excepted(body) {"
-  to: "f != \"\" && false {"
+  from: "if why := e.sectionWhy(ctx, body, e2eTest); why != \"\" {"
+  to: "if why := \"\"; why != \"\" {"
+
+- why: a frontend PR with its spec needs no "## E2E" reason
+  file: internal/readygate/readygate.go
+  from: "if Spec(files) == \"\" {"
+  to: "if true {"
+
+- why: frontend typescript-backend code also needs the api-automation link or reason
+  file: internal/readygate/readygate.go
+  from: "if why := e.apiWhy(ctx, body, self); why != \"\" {\n\t\t\twhys = append(whys, \"it touches"
+  to: "if why := \"\"; why != \"\" {\n\t\t\twhys = append(whys, \"it touches"
 
 - why: a label on a draft is refused
   file: internal/readygate/readygate.go

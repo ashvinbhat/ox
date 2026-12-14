@@ -14,10 +14,10 @@ import (
 
 func TestScopeIsWhatEachRepoNeeds(t *testing.T) {
 	for repo, want := range map[string]Scope{
-		"CBX1/backend":              Backend,
-		"cbx1/backend.git":          Backend,
-		"cbx1/python-backend":       In,
-		"CBX1/hermes":               In,
+		"CBX1/backend":              API,
+		"cbx1/backend.git":          API,
+		"cbx1/python-backend":       API,
+		"CBX1/hermes":               API,
 		"CBX1/frontend":             Frontend,
 		"ashvinbhat/ox":             Out,
 		"CBX1/skills":               Out,
@@ -96,7 +96,7 @@ func TestServerIsTypescriptBackendCode(t *testing.T) {
 	}
 }
 
-func TestLinkedIsTheTestsPRAndExceptedNamesItsTests(t *testing.T) {
+func TestLinkedIsTheTestsPR(t *testing.T) {
 	for body, want := range map[string]bool{
 		"## Testing\n- API automation: https://github.com/CBX1/api-automation/pull/812\n": true,
 		"See HTTPS://GITHUB.COM/cbx1/API-AUTOMATION/pull/9 for the test.":                 true,
@@ -104,32 +104,30 @@ func TestLinkedIsTheTestsPRAndExceptedNamesItsTests(t *testing.T) {
 		"API automation: https://github.com/CBX1/api-automation/pull/<n>":                 false,
 		"Tests to follow in api-automation, branch ab/planner-test":                       false,
 		"Depends on https://github.com/CBX1/backend/pull/7000":                            false,
+		"<!-- Link it: CBX1/api-automation#123 -->\nFix it.":                              false,
 		"": false,
 	} {
 		if got := Linked(body); got != want {
 			t.Errorf("Linked(%q) = %v, want %v", body, got, want)
 		}
 	}
-	for body, want := range map[string]bool{
-		"## Testing\nAPI automation: not needed. Covered by CampaignApiTest; integration tests: CampaignIT.\n": true,
-		"- **API automation:** not needed. Covered by SegmentApiTest#create.":                                  true,
-		"> api automation: Not needed, covered by HermesIngestTest":                                            true,
-		"API automation: not needed.":                         false,
-		"API automation: not needed because it's small":       false,
-		"We decided API automation: not needed. Covered by X": false,
-	} {
-		if got := Excepted(body); got != want {
-			t.Errorf("Excepted(%q) = %v, want %v", body, got, want)
-		}
+	if got := links("CBX1/api-automation#5, https://github.com/CBX1/api-automation/pull/5, CBX1/api-automation#6, CBX1/api-automation#7, CBX1/api-automation#8"); !slices.Equal(got, []string{"5", "6", "7"}) {
+		t.Errorf("links read %q, want each PR once and at most three", got)
 	}
 }
 
-// fakeGH answers gh pr view with a PR's URL, draft state and body, and gh
-// api's files with its files, and logs every call.
+// linkedPR is an api-automation PR gh answers about.
+type linkedPR struct{ state, body string }
+
+// fakeGH answers gh pr view with a PR's URL, draft state and body, gh pr
+// view of an api-automation PR from linked, gh api's files with its files
+// and gh api's tree of main from tree, and logs every call.
 type fakeGH struct {
 	url, body string
 	draft     bool
 	files     []string // "status path"
+	linked    map[string]linkedPR
+	tree      map[string][]string // repo: the files on its main
 	fail      bool
 	failFiles bool // only gh api's files fails
 	calls     []string
@@ -141,6 +139,13 @@ func (f *fakeGH) run(_ context.Context, dir string, args ...string) (string, err
 		return "", errors.New("HTTP 502: Bad Gateway")
 	}
 	switch {
+	case slices.Equal(args[:2], []string{"pr", "view"}) && args[len(args)-1] == "state,body":
+		pr, ok := f.linked[args[2]]
+		if !ok || args[4] != "CBX1/api-automation" {
+			return "", errors.New("GraphQL: Could not resolve to a PullRequest with the number of " + args[2] + ".")
+		}
+		b, _ := json.Marshal(map[string]any{"state": pr.state, "body": pr.body})
+		return string(b), nil
 	case slices.Equal(args[:2], []string{"pr", "view"}):
 		b, _ := json.Marshal(map[string]any{"url": f.url, "isDraft": f.draft, "body": f.body})
 		return string(b), nil
@@ -148,93 +153,141 @@ func (f *fakeGH) run(_ context.Context, dir string, args ...string) (string, err
 		return "", errors.New("HTTP 504: Gateway Timeout")
 	case args[0] == "api" && strings.HasSuffix(args[1], "/files"):
 		return strings.Join(f.files, "\n") + "\n", nil
+	case args[0] == "api" && strings.HasSuffix(args[1], "/git/trees/main?recursive=1"):
+		files, ok := f.tree[strings.TrimSuffix(strings.TrimPrefix(args[1], "repos/"), "/git/trees/main?recursive=1")]
+		if !ok {
+			return "", errors.New("HTTP 404: Not Found")
+		}
+		return strings.Join(files, "\n") + "\n", nil
 	}
 	return "", errors.New("fakeGH: " + strings.Join(args, " "))
 }
 
 const filesJQ = `--paginate --jq .[] | .status + " " + .filename`
 
+// apiMain is what api-automation's main holds, for gh's tree.
+var apiMain = map[string][]string{
+	"CBX1/api-automation": {"pom.xml", "src/test/java/com/api/tests/segment/SegmentApiTest.java", "src/test/java/com/api/tests/research/ResearchCitationStatusTest.java"},
+	"CBX1/frontend":       {"package.json", "tests/test-research-record.spec.ts", "tests/node-config/test-dm2-step-audience-change.spec.ts"},
+}
+
 func TestCheckAsksWhatEachRepoNeeds(t *testing.T) {
 	ctx := context.Background()
 	backendURL := "https://github.com/CBX1/backend/pull/123"
 	code := []string{"modified application/src/main/java/ai/cbx1/Planner.java", "modified application/src/test/java/ai/cbx1/PlannerTest.java"}
+	back := linkedPR{"OPEN", "API test for https://github.com/CBX1/backend/pull/123."}
 	var d *Denied
 
 	gh := &fakeGH{url: backendURL, body: "## Summary\nFix the planner.\n", files: code}
-	err := Check(ctx, gh.run, PR{Repo: "CBX1/backend", Sel: "123"})
-	if !errors.As(err, &d) || d.PR != "CBX1/backend#123" || !strings.Contains(d.Why, "only the link passes") {
-		t.Fatalf("a backend PR with no link: %v", err)
+	err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/backend", Sel: "123"})
+	if !errors.As(err, &d) || d.PR != "CBX1/backend#123" || !strings.Contains(d.Why, `has no "## API automation" section`) {
+		t.Fatalf("a backend PR with neither: %v", err)
 	}
 	if want := []string{"pr view 123 -R CBX1/backend --json url,isDraft,body", "api repos/CBX1/backend/pulls/123/files " + filesJQ}; !slices.Equal(gh.calls, want) {
 		t.Errorf("gh calls = %q\nwant %q", gh.calls, want)
 	}
-	if e := Explain(err); !strings.Contains(e, "DARS posts every backend PR") || !strings.Contains(e, "Playwright spec") {
-		t.Errorf("Explain doesn't say what to add: %s", e)
-	}
-	for body, want := range map[string]bool{
-		"API automation: not needed. Covered by PlannerApiTest; integration tests: PlannerIT.": false,
-		"API automation: https://github.com/CBX1/api-automation/pull/77":                       true,
-		"Testing: CBX1/api-automation#77":                                                      true,
+	e := Explain(err)
+	for _, want := range []string{
+		"- Not needed: pure refactor. <What stays the same>; no result the suite can see changes.",
+		"- Not needed: covered by <TestClass>, <TestClass> on api-automation main; the results they assert don't change.",
+		"- Not needed: the suite can't reach it. <What blocks it>.",
+		"If the API suite can see a new, changed or fixed result (a response, an error, saved state, an async effect), link the test PR instead: DARS posts the author in #dev otherwise.",
+		"Playwright spec",
 	} {
-		gh = &fakeGH{url: backendURL, body: body, files: code}
-		if err := Check(ctx, gh.run, PR{Dir: "/w", Repo: "CBX1/backend"}); (err == nil) != want {
-			t.Errorf("a backend PR with %q: %v", body, err)
+		if !strings.Contains(e, want) {
+			t.Errorf("Explain doesn't say %q:\n%s", want, e)
+		}
+	}
+	for _, c := range []struct {
+		name, body string
+		linked     map[string]linkedPR
+		want       string // in Why; "" passes
+	}{
+		{"its test PR, linking back", "API automation: https://github.com/CBX1/api-automation/pull/77", map[string]linkedPR{"77": back}, ""},
+		{"its test PR as a reference, merged", "Testing: CBX1/api-automation#77", map[string]linkedPR{"77": {"MERGED", "Backend: CBX1/backend#123"}}, ""},
+		{"a closed test PR", "Testing: CBX1/api-automation#77", map[string]linkedPR{"77": {"CLOSED", back.body}}, "CBX1/api-automation#77 is closed without merging"},
+		{"a test PR that doesn't link back", "Testing: CBX1/api-automation#77", map[string]linkedPR{"77": {"OPEN", "API test for CBX1/backend#1234."}}, "CBX1/api-automation#77 doesn't link back to CBX1/backend#123"},
+		{"a refactor", "## API automation\nNot needed: pure refactor. The planner's loop moves into PlanStep; no result the suite can see changes.", nil, ""},
+		{"a covered reason gh's tree holds", "## API automation\nNot needed: covered by SegmentApiTest on api-automation main; the results they assert don't change.", nil, ""},
+		{"a covered reason naming a made-up test", "## API automation\nNot needed: covered by PlannerMadeUpApiTest on api-automation main; the results they assert don't change.", nil, "aren't on CBX1/api-automation main: PlannerMadeUpApiTest"},
+		{"the old exception line", "API automation: not needed. Covered by PlannerApiTest; integration tests: PlannerIT.", nil, `has no "## API automation" section`},
+	} {
+		gh = &fakeGH{url: backendURL, body: c.body, files: code, linked: c.linked, tree: apiMain}
+		err := Check(ctx, Env{GH: gh.run}, PR{Dir: "/w", Repo: "CBX1/backend"})
+		if c.want == "" && err != nil || c.want != "" && (!errors.As(err, &d) || !strings.Contains(d.Why, c.want)) {
+			t.Errorf("a backend PR with %s: %v", c.name, err)
 		}
 	}
 	gh = &fakeGH{url: backendURL, body: "Bump the timeout.", files: []string{"modified application/src/main/resources/application-qa.yml", "modified README.md", "added .github/workflows/x.yml"}}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/backend", Sel: "123"}); err != nil {
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/backend", Sel: "123"}); err != nil {
 		t.Errorf("a config-only backend PR: %v", err)
 	}
-
-	gh = &fakeGH{url: "https://github.com/CBX1/python-backend/pull/4", body: "API automation: not needed. Covered by ResearchApiTest; integration tests: test_research.py."}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/python-backend", Sel: "4"}); err != nil || len(gh.calls) != 1 {
-		t.Errorf("a python-backend PR with the exception: %v, gh calls %q", err, gh.calls)
+	gh = &fakeGH{url: backendURL, body: "Add the planner's missing test.", files: []string{"added application/src/test/java/ai/cbx1/PlannerTimeoutTest.java"}}
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/backend", Sel: "123"}); err != nil {
+		t.Errorf("a test-only backend PR: %v", err)
 	}
-	gh = &fakeGH{url: "https://github.com/CBX1/hermes/pull/4", body: "Fix it."}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/hermes", Sel: "4"}); !errors.As(err, &d) || d.Why != noLink {
+
+	pyURL := "https://github.com/CBX1/python-backend/pull/4"
+	gh = &fakeGH{url: pyURL, body: "## API automation\nNot needed: the suite can't reach it. It runs only in the nightly cron with a vendor's key.", files: []string{"modified app/research/run.py"}}
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/python-backend", Sel: "4"}); err != nil {
+		t.Errorf("a python-backend PR with an unreachable reason: %v", err)
+	}
+	gh = &fakeGH{url: pyURL, body: "Fix the flaky test.", files: []string{"modified tests/test_research.py"}}
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/python-backend", Sel: "4"}); err != nil {
+		t.Errorf("a test-only python-backend PR: %v", err)
+	}
+	gh = &fakeGH{url: "https://github.com/CBX1/hermes/pull/4", body: "Fix it.", files: []string{"modified src/ingest.ts"}}
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/hermes", Sel: "4"}); !errors.As(err, &d) || d.Why != apiTest.none {
 		t.Errorf("a hermes PR with neither: %v", err)
 	}
 
 	gh = &fakeGH{url: backendURL, body: "API automation: CBX1/api-automation#77", failFiles: true}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/backend", Sel: "123"}); !errors.As(err, &d) || !strings.Contains(d.Why, "couldn't read its files (gh: HTTP 504") {
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/backend", Sel: "123"}); !errors.As(err, &d) || !strings.Contains(d.Why, "couldn't read its files (gh: HTTP 504") {
 		t.Errorf("gh failing to list a backend PR's files: %v", err)
 	}
 	gh = &fakeGH{fail: true}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/backend", Sel: "4"}); !errors.As(err, &d) || !strings.Contains(d.Why, "502") {
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/backend", Sel: "4"}); !errors.As(err, &d) || !strings.Contains(d.Why, "502") {
 		t.Errorf("gh failing on an in-scope repo: %v", err)
 	}
-	if err := Check(ctx, gh.run, PR{Repo: "ashvinbhat/ox", Sel: "4", Labels: true}); err != nil || len(gh.calls) != 1 {
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "ashvinbhat/ox", Sel: "4", Labels: true}); err != nil || len(gh.calls) != 1 {
 		t.Errorf("an ox PR: %v, gh calls %q", err, gh.calls)
 	}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/dars", Sel: "4"}); err != nil || len(gh.calls) != 1 {
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/dars", Sel: "4"}); err != nil || len(gh.calls) != 1 {
 		t.Errorf("gh pr ready on a dars PR: %v, gh calls %q", err, gh.calls)
 	}
 }
 
-func TestCheckWantsAFrontendSpec(t *testing.T) {
+func TestCheckWantsAFrontendSpecOrWhyNone(t *testing.T) {
 	ctx := context.Background()
 	url := "https://github.com/CBX1/frontend/pull/11344"
 	ui := []string{"modified components/research-record/field-view.tsx", "modified components/research-record/field-view.test.tsx", "modified messages/en/company.json"}
 	spec := "added tests/test-research-record.spec.ts"
+	route := "modified app/api/agentic/chat/route.ts"
+	linked := map[string]linkedPR{"950": {"OPEN", "Frontend: https://github.com/CBX1/frontend/pull/11344"}}
 	var d *Denied
 	for _, c := range []struct {
 		name, body string
 		files      []string
 		want       string // in Why; "" passes
 	}{
-		{"a UI change with no spec", "Fix it.", ui, "no Playwright spec"},
+		{"a UI change with no spec", "Fix it.", ui, `no Playwright spec under tests/ (*.spec.ts) in its own diff, and its body has no "## E2E" section`},
 		{"a UI change with its spec", "Fix it.", append(ui, spec), ""},
 		{"a spec changed", "Fix it.", append(ui, "modified tests/test-research-record.spec.ts"), ""},
 		{"a spec removed", "Fix it.", append(ui, "removed tests/test-research-record.spec.ts"), "no Playwright spec"},
 		{"a unit spec outside tests/", "Fix it.", append(ui, "added components/research-record/field-view.spec.ts"), "no Playwright spec"},
 		{"a unit test only", "Fix it.", []string{"modified components/x.test.tsx", "modified README.md"}, ""},
-		{"a route with its spec but no link", "Fix it.", []string{"modified app/api/agentic/chat/route.ts", spec}, "typescript-backend code (app/api/agentic/chat/route.ts)"},
-		{"a route with no spec and no link", "Fix it.", []string{"modified agentic/tools/search.ts"}, "no Playwright spec under tests/ (*.spec.ts) in its own diff; and it touches"},
-		{"a route with its spec and the exception", "API automation: not needed. Covered by AgentApiTest; integration tests: chat.test.ts.", []string{"modified app/api/agentic/chat/route.ts", spec}, ""},
-		{"a route with its spec and the link", "API automation: CBX1/api-automation#950", []string{"modified app/api/agentic/chat/route.ts", spec}, ""},
+		{"a UI change covered by a spec on main", "## E2E\nNot needed: covered by tests/test-research-record.spec.ts on main; what it checks doesn't change.", ui, ""},
+		{"a UI change covered by a spec not on main", "## E2E\nNot needed: covered by tests/test-made-up.spec.ts on main; what it checks doesn't change.", ui, `its "## E2E" section names tests that aren't on CBX1/frontend main: tests/test-made-up.spec.ts`},
+		{"a UI change covered by a class", "## E2E\nNot needed: covered by SegmentApiTest on main; what it checks doesn't change at all.", ui, "names no test: name its Playwright spec as tests/<name>.spec.ts"},
+		{"a UI refactor", "## E2E\nNot needed: pure refactor. The field view's markup is unchanged; nothing a user sees changes.", ui, ""},
+		{"a UI change with tests to follow", "## E2E\nNot needed yet: the spec will follow in the next PR once QA is ready.", ui, "promises a test"},
+		{"a route with its spec but neither link nor reason", "Fix it.", []string{route, spec}, "typescript-backend code (app/api/agentic/chat/route.ts) and its body links no api-automation PR"},
+		{"a route with no spec and neither", "Fix it.", []string{"modified agentic/tools/search.ts"}, `section saying why none is needed; and it touches`},
+		{"a route with its spec and a refactor reason", "## API automation\nNot needed: pure refactor. The chat route's handler moves to a helper; no result the suite can see changes.", []string{route, spec}, ""},
+		{"a route with its spec and the link", "API automation: CBX1/api-automation#950", []string{route, spec}, ""},
 	} {
-		gh := &fakeGH{url: url, body: c.body, files: c.files}
-		err := Check(ctx, gh.run, PR{Repo: "CBX1/frontend", Sel: "11344"})
+		gh := &fakeGH{url: url, body: c.body, files: c.files, linked: linked, tree: apiMain}
+		err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/frontend", Sel: "11344"})
 		if c.want == "" && err != nil || c.want != "" && (!errors.As(err, &d) || !strings.Contains(d.Why, c.want)) {
 			t.Errorf("%s: %v", c.name, err)
 		}
@@ -244,19 +297,20 @@ func TestCheckWantsAFrontendSpec(t *testing.T) {
 func TestADraftNeverCarriesTheLabel(t *testing.T) {
 	ctx := context.Background()
 	var d *Denied
-	gh := &fakeGH{url: "https://github.com/CBX1/backend/pull/9", draft: true, body: "API automation: CBX1/api-automation#1"}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/backend", Sel: "9", Labels: true}); !errors.As(err, &d) || d.Why != draftLabel {
+	back := map[string]linkedPR{"1": {"OPEN", "For CBX1/backend#9"}}
+	gh := &fakeGH{url: "https://github.com/CBX1/backend/pull/9", draft: true, body: "API automation: CBX1/api-automation#1", linked: back, files: []string{"modified a/src/main/java/A.java"}}
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/backend", Sel: "9", Labels: true}); !errors.As(err, &d) || d.Why != draftLabel {
 		t.Errorf("the label on a linked backend draft: %v", err)
 	}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/backend", Sel: "9"}); err != nil {
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/backend", Sel: "9"}); err != nil {
 		t.Errorf("gh pr ready on a linked backend draft: %v", err)
 	}
 	gh = &fakeGH{url: "https://github.com/CBX1/dars/pull/1096", draft: true}
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/dars", Sel: "1096", Labels: true}); !errors.As(err, &d) || d.PR != "CBX1/dars#1096" || d.Why != draftLabel {
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/dars", Sel: "1096", Labels: true}); !errors.As(err, &d) || d.PR != "CBX1/dars#1096" || d.Why != draftLabel {
 		t.Errorf("the label on a dars draft: %v", err)
 	}
 	gh.draft = false
-	if err := Check(ctx, gh.run, PR{Repo: "CBX1/dars", Sel: "1096", Labels: true}); err != nil {
+	if err := Check(ctx, Env{GH: gh.run}, PR{Repo: "CBX1/dars", Sel: "1096", Labels: true}); err != nil {
 		t.Errorf("the label on a ready dars PR: %v", err)
 	}
 }
@@ -385,8 +439,9 @@ func TestJudgeTakesTheRepoFromWhereItRuns(t *testing.T) {
 	backend := checkout(t, "git@github.com:CBX1/backend.git", "application/src/main/java/Planner.java")
 	ox := checkout(t, "git@github.com:ashvinbhat/ox.git", "main.go")
 	gh := &fakeGH{url: "https://github.com/CBX1/backend/pull/12", body: "no link", files: []string{"modified application/src/main/java/Planner.java"}}
+	env := Env{GH: gh.run}
 	var d *Denied
-	if err := Judge(ctx, gh.run, Move{Verb: "ready", PR: "12", Dir: backend}); !errors.As(err, &d) || d.PR != "CBX1/backend#12" {
+	if err := Judge(ctx, env, Move{Verb: "ready", PR: "12", Dir: backend}); !errors.As(err, &d) || d.PR != "CBX1/backend#12" {
 		t.Errorf("gh pr ready in a backend checkout: %v", err)
 	}
 	gh.calls = nil
@@ -400,33 +455,34 @@ func TestJudgeTakesTheRepoFromWhereItRuns(t *testing.T) {
 		{Verb: "ready", Dir: ox, Unread: "ox can't tell"},
 		{Verb: "edit", Repo: "CBX1/dars", Unread: "ox can't tell"},
 	} {
-		if err := Judge(ctx, gh.run, m); err != nil {
+		if err := Judge(ctx, env, m); err != nil {
 			t.Errorf("Judge(%+v) = %v", m, err)
 		}
 	}
 	if len(gh.calls) != 0 {
 		t.Errorf("gh ran for repos out of scope: %q", gh.calls)
 	}
-	if err := Judge(ctx, gh.run, Move{Verb: "ready", Dir: backend, Unread: "ox can't tell which PR $N is"}); !errors.As(err, &d) || !strings.Contains(d.Why, "$N") {
+	if err := Judge(ctx, env, Move{Verb: "ready", Dir: backend, Unread: "ox can't tell which PR $N is"}); !errors.As(err, &d) || !strings.Contains(d.Why, "$N") {
 		t.Errorf("an unread PR in scope: %v", err)
 	}
-	gh = &fakeGH{url: "https://github.com/CBX1/backend/pull/12", draft: true, body: "API automation: CBX1/api-automation#3", files: []string{"modified application/src/main/java/Planner.java"}}
-	if err := Judge(ctx, gh.run, Move{Verb: "edit", PR: "12", Dir: backend}); !errors.As(err, &d) || d.Why != draftLabel {
+	gh = &fakeGH{url: "https://github.com/CBX1/backend/pull/12", draft: true, body: "API automation: CBX1/api-automation#3", linked: map[string]linkedPR{"3": {"OPEN", "CBX1/backend#12"}}, files: []string{"modified application/src/main/java/Planner.java"}}
+	env = Env{GH: gh.run}
+	if err := Judge(ctx, env, Move{Verb: "edit", PR: "12", Dir: backend}); !errors.As(err, &d) || d.Why != draftLabel {
 		t.Errorf("the label on a backend draft: %v", err)
 	}
-	if err := Judge(ctx, gh.run, Move{Verb: "edit", PR: "12", Dir: backend, Readied: true}); err != nil {
+	if err := Judge(ctx, env, Move{Verb: "edit", PR: "12", Dir: backend, Readied: true}); err != nil {
 		t.Errorf("the label right after gh pr ready: %v", err)
 	}
 	for _, repo := range []string{"CBX1/backend", "CBX1/dars"} {
-		if err := Judge(ctx, gh.run, Move{Verb: "create", Repo: repo, Draft: true, Body: "API automation: CBX1/api-automation#3"}); !errors.As(err, &d) || d.Why != newDraftWhy {
+		if err := Judge(ctx, env, Move{Verb: "create", Repo: repo, Draft: true, Body: "API automation: CBX1/api-automation#3"}); !errors.As(err, &d) || d.Why != newDraftWhy {
 			t.Errorf("a %s draft opened with the label: %v", repo, err)
 		}
 	}
-	if err := Judge(ctx, gh.run, Move{Verb: "create", Dir: backend, Body: "Fix it"}); !errors.As(err, &d) || !strings.HasPrefix(d.PR, "A new CBX1/backend PR") {
+	if err := Judge(ctx, env, Move{Verb: "create", Dir: backend, Body: "Fix it"}); !errors.As(err, &d) || !strings.HasPrefix(d.PR, "A new CBX1/backend PR") {
 		t.Errorf("a ready create in backend: %v", err)
 	}
-	if err := Judge(ctx, gh.run, Move{Verb: "create", Dir: backend, Body: "API automation: not needed. Covered by PlannerApiTest; integration tests: PlannerIT."}); !errors.As(err, &d) {
-		t.Errorf("a ready backend create with only the exception passed")
+	if err := Judge(ctx, env, Move{Verb: "create", Dir: backend, Body: "API automation: not needed. Covered by PlannerApiTest; integration tests: PlannerIT."}); !errors.As(err, &d) {
+		t.Errorf("a ready backend create with only the old exception line passed")
 	}
 }
 
@@ -441,20 +497,22 @@ func TestMayOpenReadyReadsTheDiffFromGit(t *testing.T) {
 		{"a frontend UI change with no spec", "git@github.com:CBX1/frontend.git", "Fix", []string{"app/(app)/x/page.tsx", "components/y.tsx"}, "no Playwright spec"},
 		{"a frontend UI change with its spec", "git@github.com:CBX1/frontend.git", "Fix", []string{"components/y.tsx", "tests/test-y.spec.ts"}, ""},
 		{"a frontend route with its spec", "git@github.com:CBX1/frontend.git", "Fix", []string{"tests/test-y.spec.ts", "app/api/agentic/chat/route.ts"}, "app/api/agentic/chat/route.ts"},
-		{"a frontend route with its spec and the link", "git@github.com:CBX1/frontend.git", "API automation: https://github.com/CBX1/api-automation/pull/3", []string{"tests/test-y.spec.ts", "app/api/agentic/chat/route.ts"}, ""},
+		{"a frontend route with its spec and a refactor reason", "git@github.com:CBX1/frontend.git", "## API automation\nNot needed: pure refactor. The route's handler moves to a helper; no result the suite can see changes.", []string{"tests/test-y.spec.ts", "app/api/agentic/chat/route.ts"}, ""},
 		{"a frontend docs change", "git@github.com:CBX1/frontend.git", "Docs", []string{"docs/agentic.md", ".github/workflows/e2e.yml"}, ""},
-		{"backend code with no link", "git@github.com:CBX1/backend.git", "Fix", []string{"application/src/main/java/Planner.java"}, "only the link passes"},
-		{"backend code with the link", "git@github.com:CBX1/backend.git", "CBX1/api-automation#4", []string{"application/src/main/java/Planner.java"}, ""},
+		{"backend code with no link", "git@github.com:CBX1/backend.git", "Fix", []string{"application/src/main/java/Planner.java"}, `no "## API automation" section`},
+		{"backend code with the link, before it's open", "git@github.com:CBX1/backend.git", "CBX1/api-automation#4", []string{"application/src/main/java/Planner.java"}, "can't link back to a PR that isn't open yet. Open it as a draft"},
+		{"backend code with a reason", "git@github.com:CBX1/backend.git", "## API automation\nNot needed: the suite can't reach it. It needs a third-party account the QA org lacks.", []string{"application/src/main/java/Planner.java"}, ""},
+		{"backend tests only", "git@github.com:CBX1/backend.git", "Fix", []string{"application/src/test/java/PlannerTest.java"}, ""},
 		{"backend config", "git@github.com:CBX1/backend.git", "Fix", []string{"application/src/main/resources/application-qa.yml"}, ""},
 	} {
 		dir := checkout(t, c.url, c.files...)
-		err := MayOpenReady(ctx, dir, RepoOf(ctx, dir), "", "", c.body)
+		err := MayOpenReady(ctx, Env{GH: (&fakeGH{}).run}, dir, RepoOf(ctx, dir), "", "", c.body)
 		if c.want == "" && err != nil || c.want != "" && (!errors.As(err, &d) || !strings.Contains(d.Why, c.want)) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 	ui := checkout(t, "git@github.com:CBX1/frontend.git", "components/y.tsx", "tests/test-y.spec.ts")
-	if err := MayOpenReady(ctx, ui, "CBX1/frontend", "main", "fix", "Fix"); err != nil {
+	if err := MayOpenReady(ctx, Env{}, ui, "CBX1/frontend", "main", "fix", "Fix"); err != nil {
 		t.Errorf("base and head named: %v", err)
 	}
 	git(t, ui, "checkout", "-q", "-b", "drop")
@@ -463,10 +521,10 @@ func TestMayOpenReadyReadsTheDiffFromGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	git(t, ui, "commit", "-q", "-am", "change the UI, drop the spec")
-	if err := MayOpenReady(ctx, ui, "CBX1/frontend", "fix", "drop", "Fix"); !errors.As(err, &d) || !strings.Contains(d.Why, "no Playwright spec") {
+	if err := MayOpenReady(ctx, Env{}, ui, "CBX1/frontend", "fix", "drop", "Fix"); !errors.As(err, &d) || !strings.Contains(d.Why, "no Playwright spec") {
 		t.Errorf("a branch that removes its spec: %v", err)
 	}
-	if err := MayOpenReady(ctx, ui, "CBX1/frontend", "no-such-base", "", "Fix"); !errors.As(err, &d) || !strings.Contains(d.Why, "couldn't read its diff") {
+	if err := MayOpenReady(ctx, Env{}, ui, "CBX1/frontend", "no-such-base", "", "Fix"); !errors.As(err, &d) || !strings.Contains(d.Why, "couldn't read its diff") {
 		t.Errorf("a diff git can't read: %v", err)
 	}
 }

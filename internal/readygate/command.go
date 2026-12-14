@@ -390,7 +390,7 @@ func unescape(s, only string) string {
 // Judge says whether move may run: nil when it may. The repo is the one
 // the command names, else where it runs; an unknown repo passes, and so
 // does one out of scope, but for the ready-for-review label on a CBX1 draft.
-func Judge(ctx context.Context, run Run, m Move) error {
+func Judge(ctx context.Context, env Env, m Move) error {
 	repo := m.Repo
 	if repo == "" {
 		repo = RepoOf(ctx, m.Dir)
@@ -406,7 +406,7 @@ func Judge(ctx context.Context, run Run, m Move) error {
 	case m.Unread != "":
 		return nil
 	case m.Verb == "create":
-		return MayOpenReady(ctx, m.Dir, repo, m.Base, m.Head, m.Body)
+		return MayOpenReady(ctx, env, m.Dir, repo, m.Base, m.Head, m.Body)
 	}
-	return Check(ctx, run, PR{Dir: m.Dir, Repo: repo, Sel: m.PR, Labels: m.Verb == "edit" && !m.Readied})
+	return Check(ctx, env, PR{Dir: m.Dir, Repo: repo, Sel: m.PR, Labels: m.Verb == "edit" && !m.Readied})
 }

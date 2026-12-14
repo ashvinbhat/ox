@@ -19,19 +19,22 @@ var hookReadyCmd = &cobra.Command{
 	Short: "The PreToolUse hook: no PR goes ready for review without its tests",
 	Long: `Claude Code runs this before every Bash call. A command that marks a PR ready
 for review (gh pr ready, gh pr edit --add-label ready-for-review, or gh pr create
-without --draft) passes only once the PR's tests are in:
-- CBX1/backend: the body links its api-automation PR (a
-  github.com/CBX1/api-automation/pull/<n> URL or CBX1/api-automation#<n>);
-  no exception line.
-- CBX1/python-backend and hermes: that link, or the line
-  "API automation: not needed. Covered by …".
+without --draft) passes only once the PR's tests are in, or its body says why
+none are needed:
+- CBX1/backend, python-backend and hermes: the body links its api-automation
+  PR (a github.com/CBX1/api-automation/pull/<n> URL or CBX1/api-automation#<n>),
+  open or merged and linking back; or an "## API automation" section gives a
+  checked reason: a pure refactor, covered by named tests that are on
+  api-automation main, or what the suite can't reach. A promise, a bare N/A or
+  a reason under 8 words is sent back.
 - CBX1/frontend: the PR's own diff adds or changes a Playwright spec under
-  tests/; typescript-backend code (app/api/, agentic/, instrumentation.ts)
-  also needs the link or the line.
-A backend or frontend PR whose every file is docs, config, CI or tests skips
-the test. A draft never carries the ready-for-review label on a CBX1 repo:
-adding it to a draft, or opening a draft with it, is sent back. Anything else
-is sent back saying what to add.
+  tests/, or an "## E2E" section gives the reason the same way (named specs on
+  frontend main); typescript-backend code (app/api/, agentic/,
+  instrumentation.ts) also needs what backend does.
+A PR whose every file is docs, config, CI or tests skips the test. A draft
+never carries the ready-for-review label on a CBX1 repo: adding it to a
+draft, or opening a draft with it, is sent back. Anything else is sent back
+saying what to add.
 
 The repo comes from -R/--repo, GH_REPO, a PR URL, or the git remote where the
 command runs. gh failing on an in-scope repo sends the command back; an
@@ -41,9 +44,6 @@ unknown repo passes. Every other command passes, read with no network.`,
 		os.Exit(readyHook(os.Stdin, os.Stderr))
 	},
 }
-
-// readyGH is the gh the hook asks about a PR; tests swap it.
-var readyGH = readygate.GH("")
 
 // readyBudget leaves room under the hook's timeout for two gh calls.
 var readyBudget = 25 * time.Second
@@ -76,6 +76,7 @@ func readyHook(stdin io.Reader, stderr io.Writer) (code int) {
 	_ = os.Setenv("PATH", toolPath(os.Getenv("PATH"), home))
 	ctx, cancel := context.WithTimeout(context.Background(), readyBudget)
 	defer cancel()
+	env := readygate.Live()
 	seen := map[readygate.Move]bool{}
 	for _, m := range moves {
 		if m.Repo == "" {
@@ -89,7 +90,7 @@ func readyHook(stdin io.Reader, stderr io.Writer) (code int) {
 			continue
 		}
 		seen[key] = true
-		if err := readygate.Judge(ctx, readyGH, m); err != nil {
+		if err := readygate.Judge(ctx, env, m); err != nil {
 			fmt.Fprint(stderr, "Sent back: "+readygate.Explain(err))
 			return 2
 		}
