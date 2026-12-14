@@ -23,8 +23,9 @@ func readyRepo(t *testing.T, url string) string {
 }
 
 // fakeReadyGH puts a gh first on PATH that logs each call, answers pr view
-// with $FAKE_GH_VIEW and gh api's files with $FAKE_GH_FILES, and fails
-// every call when $FAKE_GH_FAIL is set.
+// with $FAKE_GH_VIEW, pr view of an api-automation PR with
+// $FAKE_GH_LINKED, gh api's files with $FAKE_GH_FILES and its tree of main
+// with $FAKE_GH_TREE, and fails every call when $FAKE_GH_FAIL is set.
 func fakeReadyGH(t *testing.T) (log string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -32,8 +33,10 @@ func fakeReadyGH(t *testing.T) (log string) {
 	script := `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_GH_LOG"
 if [ -n "$FAKE_GH_FAIL" ]; then echo "$FAKE_GH_FAIL" >&2; exit 1; fi
-case "$1 $2" in
-"pr view") printf '%s\n' "$FAKE_GH_VIEW" ;;
+case "$1 $2 $5" in
+"pr view CBX1/api-automation") printf '%s\n' "$FAKE_GH_LINKED" ;;
+"pr view"*) printf '%s\n' "$FAKE_GH_VIEW" ;;
+"api repos/"*"/git/trees/"*) printf '%s\n' "$FAKE_GH_TREE" ;;
 "api repos/"*) printf '%s\n' "$FAKE_GH_FILES" ;;
 *) echo "fake gh: $*" >&2; exit 2 ;;
 esac
@@ -49,7 +52,9 @@ esac
 }
 
 func TestReadyHookSendsBackAReadyPRWithoutItsAPIAutomationTest(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OX_HOME", filepath.Join(home, ".ox"))
 	log := fakeReadyGH(t)
 	backend := readyRepo(t, "git@github.com:CBX1/backend.git")
 	ox := readyRepo(t, "git@github.com:ashvinbhat/ox.git")
@@ -76,8 +81,8 @@ func TestReadyHookSendsBackAReadyPRWithoutItsAPIAutomationTest(t *testing.T) {
 
 	view(false, "## Summary\nFix the planner timeout.\nAPI automation: not needed. Covered by PlannerApiTest; integration tests: PlannerIT.\n")
 	code, said := run("Bash", backend, "gh pr ready 12")
-	if code != 2 || !strings.Contains(said, "CBX1/backend#12 can't go ready for review") || !strings.Contains(said, "only the link passes") {
-		t.Errorf("a backend PR with only the exception line: exit %d\n%s", code, said)
+	if code != 2 || !strings.Contains(said, "CBX1/backend#12 can't go ready for review") || !strings.Contains(said, `has no "## API automation" section`) || !strings.Contains(said, "DARS posts the author in #dev otherwise") {
+		t.Errorf("a backend PR with only the old exception line: exit %d\n%s", code, said)
 	}
 	if got := calls(); len(got) != 2 || got[0] != "pr view 12 -R CBX1/backend --json url,isDraft,body" || !strings.HasPrefix(got[1], "api repos/CBX1/backend/pulls/12/files --paginate") {
 		t.Errorf("gh calls = %q", got)
@@ -89,11 +94,43 @@ func TestReadyHookSendsBackAReadyPRWithoutItsAPIAutomationTest(t *testing.T) {
 		t.Errorf("one PR, two moves: gh ran %q, want one check", got)
 	}
 
+	view(false, "## API automation\nNot needed: pure refactor. The planner's retry loop moves into PlanStep; no result the suite can see changes.\n")
+	if code, said := run("Bash", backend, "gh pr ready 12"); code != 0 || said != "" {
+		t.Errorf("a backend PR with a refactor reason: exit %d\n%s", code, said)
+	}
+	calls()
+	t.Setenv("FAKE_GH_TREE", "src/test/java/com/api/tests/PlannerApiTest.java")
+	view(false, "## Addendum\n### API automation\nNot needed: covered by PlannerApiTest on api-automation main; the results it asserts don't change.\n")
+	if code, said := run("Bash", backend, "gh pr ready 12"); code != 0 || said != "" {
+		t.Errorf("a backend PR covered by a test on main: exit %d\n%s", code, said)
+	}
+	if got := calls(); len(got) != 3 || got[2] != "api repos/CBX1/api-automation/git/trees/main?recursive=1 --jq .tree[].path" {
+		t.Errorf("gh calls for a covered reason with no clone = %q", got)
+	}
+	view(false, "## API automation\nNot needed: covered by PlannerMadeUpTest on api-automation main; the results it asserts don't change.\n")
+	if code, said := run("Bash", backend, "gh pr ready 12"); code != 2 || !strings.Contains(said, "aren't on CBX1/api-automation main: PlannerMadeUpTest") {
+		t.Errorf("a backend PR covered by a made-up test: exit %d\n%s", code, said)
+	}
+	view(false, "## API automation\nTests to follow.\n")
+	if code, said := run("Bash", backend, "gh pr ready 12"); code != 2 || !strings.Contains(said, "promises a test") {
+		t.Errorf("a backend PR with tests to follow: exit %d\n%s", code, said)
+	}
+	calls()
+	t.Setenv("FAKE_GH_LINKED", `{"state":"CLOSED","body":"For CBX1/backend#12"}`)
+	view(false, "## Testing\n- API automation: https://github.com/CBX1/api-automation/pull/812\n")
+	if code, said := run("Bash", backend, "gh pr ready 12"); code != 2 || !strings.Contains(said, "CBX1/api-automation#812 is closed without merging") {
+		t.Errorf("a backend PR linking a closed test PR: exit %d\n%s", code, said)
+	}
+	if got := calls(); len(got) != 3 || got[2] != "pr view 812 -R CBX1/api-automation --json state,body" {
+		t.Errorf("gh calls for a link = %q", got)
+	}
+	t.Setenv("FAKE_GH_LINKED", `{"state":"OPEN","body":"For https://github.com/CBX1/backend/pull/12"}`)
+
 	view(true, "## Testing\n- API automation: https://github.com/CBX1/api-automation/pull/812\n")
 	if code, said := run("Bash", backend, "gh pr ready 12 && gh pr edit 12 --add-label ready-for-review"); code != 0 || said != "" {
 		t.Errorf("a linked backend draft, readied then labelled: exit %d\n%s", code, said)
 	}
-	if got := calls(); len(got) != 2 {
+	if got := calls(); len(got) != 3 {
 		t.Errorf("a linked PR, two moves: gh ran %q, want one check", got)
 	}
 	if code, said := run("Bash", backend, "gh pr edit 12 --add-label ready-for-review"); code != 2 || !strings.Contains(said, "it's a draft") {
@@ -123,8 +160,30 @@ func TestReadyHookSendsBackAReadyPRWithoutItsAPIAutomationTest(t *testing.T) {
 	}
 
 	t.Setenv("GH_REPO", "CBX1/python-backend")
-	if code, said := run("Bash", ox, "gh pr create --title t --body 'Fix it'"); code != 2 || !strings.Contains(said, "A new CBX1/python-backend PR can't go ready for review: its body links no api-automation PR") {
-		t.Errorf("GH_REPO naming backend from an ox checkout: exit %d\n%s", code, said)
+	if code, said := run("Bash", ox, "gh pr create --title t --body 'Fix it'"); code != 2 || !strings.Contains(said, "A new CBX1/python-backend PR can't go ready for review") {
+		t.Errorf("GH_REPO naming python-backend from an ox checkout: exit %d\n%s", code, said)
+	}
+	pyBackend := readyRepo(t, "git@github.com:CBX1/python-backend.git")
+	gitIn := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", pyBackend}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitIn("commit", "-q", "--allow-empty", "-m", "base")
+	gitIn("update-ref", "refs/remotes/origin/main", "HEAD")
+	gitIn("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	if err := os.MkdirAll(filepath.Join(pyBackend, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pyBackend, "app", "run.py"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn("add", "-A")
+	gitIn("commit", "-q", "-m", "fix")
+	if code, said := run("Bash", pyBackend, "gh pr create --title t --body 'Fix it'"); code != 2 || !strings.Contains(said, "A new CBX1/python-backend PR can't go ready for review: its body links no api-automation PR") {
+		t.Errorf("python-backend code opened ready with no link: exit %d\n%s", code, said)
 	}
 	t.Setenv("GH_REPO", "")
 	if code, said := run("Bash", backend, "gh pr create --title t --body 'Fix it'"); code != 2 || !strings.Contains(said, "A new CBX1/backend PR can't go ready") {

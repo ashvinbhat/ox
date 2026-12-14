@@ -1,12 +1,15 @@
-// Package readygate is Ashvin's rule from 2026-12-11: a PR goes ready for
-// review only once its tests are in. A CBX1/backend PR links its
-// api-automation PR, with no exception: DARS posts every backend PR without
-// one in #dev. python-backend and hermes link theirs or name the narrow
-// exception. A frontend PR adds or changes a Playwright spec in its own diff,
-// and a change to its typescript-backend code also links an api-automation
-// PR or names the exception. A draft never carries the ready-for-review
-// label: CI and DARS skip it. The PreToolUse hook (`ox hook ready`), the goal
-// engine and the frozen harness all ask it.
+// Package readygate is Ashvin's rule from 2026-12-11, made smart on
+// 2026-12-14 to match DARS: a PR goes ready for review only once its tests
+// are in, or its body says why none are needed. A CBX1/backend,
+// python-backend or hermes PR, and a frontend PR that touches its
+// typescript-backend code, links its api-automation PR (open or merged, and
+// linking back), or gives the reason in an "## API automation" section: a
+// pure refactor, cover by tests that exist on api-automation main, or what
+// the suite can't reach. A frontend PR adds or changes a Playwright spec in
+// its own diff, or gives the reason in an "## E2E" section. A PR of only
+// docs, config, CI and tests needs neither. A draft never carries the
+// ready-for-review label: CI and DARS skip it. The PreToolUse hook (`ox hook
+// ready`), the goal engine and the frozen harness all ask it.
 package readygate
 
 import (
@@ -16,9 +19,12 @@ import (
 	"errors"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ashvinbhat/ox/internal/config"
 )
 
 // Scope says what a repo's PRs need before ready.
@@ -28,24 +34,19 @@ const (
 	// Out: no test is asked for (ox, skills, dars, infra-configurations,
 	// api-automation itself, any other repo).
 	Out Scope = iota
-	// In: the api-automation link or the exception line (python-backend,
-	// hermes).
-	In
-	// Backend: the api-automation link alone, unless every changed file is
-	// Plain.
-	Backend
-	// Frontend: a Playwright spec in its own diff, unless every changed file
-	// is Plain; typescript-backend code also needs the link or the exception.
+	// API: the api-automation link, or the reason why none (backend,
+	// python-backend, hermes).
+	API
+	// Frontend: a Playwright spec in its own diff, or the reason why none;
+	// typescript-backend code also needs what API does.
 	Frontend
 )
 
 // ScopeOf is repo's scope; repo is owner/name in any case.
 func ScopeOf(repo string) Scope {
 	switch strings.ToLower(strings.TrimSuffix(strings.TrimSpace(repo), ".git")) {
-	case "cbx1/backend":
-		return Backend
-	case "cbx1/python-backend", "cbx1/hermes":
-		return In
+	case "cbx1/backend", "cbx1/python-backend", "cbx1/hermes":
+		return API
 	case "cbx1/frontend":
 		return Frontend
 	}
@@ -157,66 +158,32 @@ func Spec(files []File) string {
 	return ""
 }
 
-// link is an api-automation PR, as DARS takes one: its URL or
-// CBX1/api-automation#<n>.
-var link = regexp.MustCompile(`(?i)github\.com/CBX1/api-automation/pull/[0-9]+|\bCBX1/api-automation#[0-9]+`)
-
-// notNeeded is the exception's line, and covered the tests it must name.
-var (
-	notNeeded = regexp.MustCompile(`(?i)^api automation:\s*not needed\b(.*)$`)
-	covered   = regexp.MustCompile(`(?i)\bcovered by\s+\S`)
-)
-
-// Linked says body links an api-automation PR.
-func Linked(body string) bool { return link.MatchString(body) }
-
-// Excepted says body has a line that starts "API automation: not needed" and
-// names the tests that cover it ("Covered by …"), as plain text, a list
-// item, a quote or in bold.
-func Excepted(body string) bool {
-	for line := range strings.SplitSeq(body, "\n") {
-		line = strings.TrimLeft(strings.ReplaceAll(line, "**", ""), " \t>-*+\"'")
-		if m := notNeeded.FindStringSubmatch(strings.TrimSpace(line)); m != nil && covered.MatchString(m[1]) {
-			return true
-		}
-	}
-	return false
-}
-
 const (
-	noLink      = `its body links no api-automation PR and has no "API automation: not needed. Covered by …" line`
-	noBackend   = `its body links no api-automation PR (github.com/CBX1/api-automation/pull/<n> or CBX1/api-automation#<n>); on backend only the link passes, so DARS doesn't post it in #dev`
-	noSpec      = `it adds or changes no Playwright spec under tests/ (*.spec.ts) in its own diff`
 	draftLabel  = `it's a draft, and a draft never carries the ready-for-review label: CI and DARS skip it. Mark it ready first (gh pr ready, in the same command before the label is fine)`
 	newDraftWhy = `a draft never carries the ready-for-review label: CI and DARS skip it. Open it as a draft without the label`
 )
 
 // need is what a PR of scope with files and body still lacks, "" for
-// nothing.
-func need(scope Scope, files []File, body string) string {
-	switch scope {
-	case In:
-		if !Linked(body) && !Excepted(body) {
-			return noLink
-		}
-	case Backend:
-		if !allPlain(files) && !Linked(body) {
-			return noBackend
-		}
-	case Frontend:
-		if allPlain(files) {
-			return ""
-		}
-		var whys []string
-		if Spec(files) == "" {
-			whys = append(whys, noSpec)
-		}
-		if f := Server(Paths(files)); f != "" && !Linked(body) && !Excepted(body) {
-			whys = append(whys, "it touches typescript-backend code ("+f+") and "+noLink)
-		}
-		return strings.Join(whys, "; and ")
+// nothing. self is the PR (CBX1/backend#123), "" for one not open yet.
+func (e Env) need(ctx context.Context, scope Scope, files []File, body, self string) string {
+	if scope == Out || allPlain(files) {
+		return ""
 	}
-	return ""
+	if scope == API {
+		return e.apiWhy(ctx, body, self)
+	}
+	var whys []string
+	if Spec(files) == "" {
+		if why := e.sectionWhy(ctx, body, e2eTest); why != "" {
+			whys = append(whys, why)
+		}
+	}
+	if f := Server(Paths(files)); f != "" {
+		if why := e.apiWhy(ctx, body, self); why != "" {
+			whys = append(whys, "it touches typescript-backend code ("+f+") and "+why)
+		}
+	}
+	return strings.Join(whys, "; and ")
 }
 
 // Denied is a ready move the rule refuses: which PR, and why.
@@ -227,12 +194,17 @@ type Denied struct {
 
 func (d *Denied) Error() string { return d.PR + " can't go ready for review: " + d.Why + "." }
 
-// HowTo is what a thread does about a Denied.
-const HowTo = `Ashvin's rule: a PR goes ready for review only once its tests are in.
-- CBX1/backend: the body links its api-automation PR ("API automation: https://github.com/CBX1/api-automation/pull/<n>", or CBX1/api-automation#<n>). Only the link passes: DARS posts every backend PR without one in #dev. The one skip: every changed file is docs, config, CI or tests.
-- CBX1/python-backend and hermes: the same link, or the narrow exception line "API automation: not needed. Covered by <tests>; integration tests: <tests>." It needs all four: the fix is trivial, api-automation tests on main already cover the path, the PR adds real integration tests, and an api-automation test would add nothing. Unsure means write the test.
-- CBX1/frontend: the PR's own diff adds or changes a Playwright spec under tests/ (*.spec.ts), unless every changed file is docs, config, CI or tests. A change to typescript-backend code (app/api/, agentic/, instrumentation.ts) also needs the link or the exception line.
-Write the api-automation test in an api-automation worktree on the same CB ticket, open its PR, and link the two PRs both ways.
+// HowTo is what a thread does about a Denied. The three forms are the
+// open-pr skill's, word for word.
+const HowTo = `Ashvin's rule: a PR goes ready for review only once its tests are in, or its body says why none are needed.
+- CBX1/backend, python-backend, hermes, and the frontend's typescript-backend code (app/api/, agentic/, instrumentation.ts): link the api-automation PR anywhere in the body, as https://github.com/CBX1/api-automation/pull/<n> or CBX1/api-automation#<n>. It must be open or merged, and its body must link back to this PR. Write it in an api-automation worktree on the same CB ticket.
+  Otherwise add an "## API automation" section (at the top level or in the folded Addendum) saying why there is no test PR, in one of three forms:
+  - Not needed: pure refactor. <What stays the same>; no result the suite can see changes.
+  - Not needed: covered by <TestClass>, <TestClass> on api-automation main; the results they assert don't change.
+  - Not needed: the suite can't reach it. <What blocks it>.
+  If the API suite can see a new, changed or fixed result (a response, an error, saved state, an async effect), link the test PR instead: DARS posts the author in #dev otherwise.
+- CBX1/frontend: the PR's own diff adds or changes a Playwright spec under tests/ (*.spec.ts). Otherwise an "## E2E" section says why, in the same three forms: a refactor with no visible change, covered by tests/<name>.spec.ts on main and unchanged, or what stops e2e reaching it.
+A promise ("tests to follow", a TODO, a follow-up), a bare N/A or a reason under 8 words is no reason, and every test named as cover must be on main. A PR whose every file is docs, config, CI or tests needs neither.
 Until then the PR stays a draft, and a draft never carries the ready-for-review label. Then gh pr ready, then the label.
 `
 
@@ -246,6 +218,24 @@ func Explain(err error) string {
 
 // Run runs gh with args in dir and returns what it printed on stdout.
 type Run func(ctx context.Context, dir string, args ...string) (string, error)
+
+// Env is what a check reaches: gh, and the clones whose main it reads for
+// the tests a reason names.
+type Env struct {
+	GH Run
+	// Clones is the folder repos are cloned in (~/.ox/repos); "" for none,
+	// and gh lists main's files instead.
+	Clones string
+}
+
+// Live is the Env the hook and the harness use: gh on PATH and ox's clones.
+func Live() Env {
+	env := Env{GH: GH("")}
+	if home, err := config.ResolveHome(); err == nil {
+		env.Clones = filepath.Join(home, "repos")
+	}
+	return env
+}
 
 // GH runs the gh binary bin, or gh on PATH when bin is "".
 func GH(bin string) Run {
@@ -281,7 +271,7 @@ type PR struct {
 // Check says whether p may go ready: nil when it may. A repo out of scope
 // is never asked about, unless the move labels a CBX1 PR that may be a
 // draft. On a repo it asks about, gh failing is a refusal.
-func Check(ctx context.Context, run Run, p PR) error {
+func Check(ctx context.Context, env Env, p PR) error {
 	scope := ScopeOf(p.Repo)
 	draftCheck := p.Labels && CBX1(p.Repo)
 	if scope == Out && !draftCheck {
@@ -292,7 +282,7 @@ func Check(ctx context.Context, run Run, p PR) error {
 	if p.Sel != "" {
 		sel = []string{p.Sel, "-R", p.Repo}
 	}
-	out, err := run(ctx, p.Dir, append(append([]string{"pr", "view"}, sel...), "--json", "url,isDraft,body")...)
+	out, err := env.GH(ctx, p.Dir, append(append([]string{"pr", "view"}, sel...), "--json", "url,isDraft,body")...)
 	if err != nil {
 		return &Denied{PR: name, Why: "ox couldn't read it (gh: " + err.Error() + ")"}
 	}
@@ -314,16 +304,14 @@ func Check(ctx context.Context, run Run, p PR) error {
 	case scope == Out:
 		return nil
 	}
-	var files []File
-	if scope == Backend || scope == Frontend {
-		if n == "" {
-			return &Denied{PR: name, Why: "ox couldn't tell its number to read its files"}
-		}
-		if files, err = prFiles(ctx, run, p.Dir, repo, n); err != nil {
-			return &Denied{PR: name, Why: "ox couldn't read its files (gh: " + err.Error() + ")"}
-		}
+	if n == "" {
+		return &Denied{PR: name, Why: "ox couldn't tell its number to read its files"}
 	}
-	if why := need(scope, files, v.Body); why != "" {
+	files, err := prFiles(ctx, env.GH, p.Dir, repo, n)
+	if err != nil {
+		return &Denied{PR: name, Why: "ox couldn't read its files (gh: " + err.Error() + ")"}
+	}
+	if why := env.need(ctx, scope, files, v.Body, name); why != "" {
 		return &Denied{PR: name, Why: why}
 	}
 	return nil
@@ -346,21 +334,19 @@ func prFiles(ctx context.Context, run Run, dir, repo, n string) ([]File, error) 
 // MayOpenReady says whether a PR of repo from head onto base, opened in dir
 // with body, may open ready for review: nil when it may. base "" is the
 // remote's default branch, head "" the branch checked out. The files come
-// from git in dir; a diff git can't read is a refusal.
-func MayOpenReady(ctx context.Context, dir, repo, base, head, body string) error {
+// from git in dir; a diff git can't read is a refusal. A PR not open yet
+// has no number to link back to, so a link alone doesn't pass it.
+func MayOpenReady(ctx context.Context, env Env, dir, repo, base, head, body string) error {
 	scope := ScopeOf(repo)
 	if scope == Out {
 		return nil
 	}
 	name := "A new " + repo + " PR"
-	var files []File
-	if scope == Backend || scope == Frontend {
-		var err error
-		if files, err = LocalFiles(ctx, dir, base, head); err != nil {
-			return &Denied{PR: name, Why: "ox couldn't read its diff from git to see what it changes"}
-		}
+	files, err := LocalFiles(ctx, dir, base, head)
+	if err != nil {
+		return &Denied{PR: name, Why: "ox couldn't read its diff from git to see what it changes"}
 	}
-	if why := need(scope, files, body); why != "" {
+	if why := env.need(ctx, scope, files, body, ""); why != "" {
 		return &Denied{PR: name, Why: why}
 	}
 	return nil
