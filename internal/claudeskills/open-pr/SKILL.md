@@ -9,7 +9,7 @@ metadata:
 
 Ashvin wants the PR up early so he can start reading, and out of draft only
 once the tests this change wrote or touched pass locally and its
-api-automation test is linked, its e2e spec is in the diff, or its body
+api-automation test is in (backend `api-automation/`), its e2e spec is in the diff, or its body
 says why none is needed. On CBX1 repos CI
 runs off the `ready-for-review` label and skips drafts, so it starts when the
 PR goes ready and gets the label.
@@ -19,7 +19,7 @@ PR goes ready and gets the label.
 `CB-XXXXX: <what changes, in plain words>`. Take the ticket id from the thread
 or ask him. Never guess a number.
 
-- Team repos (backend, frontend, api-automation, …) always take a real CB
+- Team repos (backend, frontend, python-backend, …) always take a real CB
   ticket: their CI checks it in Notion.
 - `CB-0000` only on ox and yoke PRs. ox PRs (ashvinbhat/ox) also get an entry
   under `[Unreleased]` in CHANGELOG.md.
@@ -33,7 +33,7 @@ Check the diff against his rules for the stack:
   and no CB ids in code.
 - **Frontend:** `npx i18n-check -s en --locales messages/` passes, so every
   key is in en, es, fr and de.
-- **api-automation:** Given/When/Then the repo's way, at most 2 test methods,
+- **api-automation (backend `api-automation/`):** Given/When/Then the repo's way, at most 2 test methods,
   exact assertions with a control where a check could pass vacuously.
 
 Format, the repo's way: backend
@@ -60,7 +60,8 @@ One build per checkout: no formatter or second build while it compiles.
 - `gh pr create --draft --base main --title … --body-file …`, with no
   labels. `ready-for-review` goes on only when the PR goes ready.
 - Body: the problem first, then what changes, what's not covered, and
-  testing ("local run in progress", and the api-automation PR once open). A new or changed Temporal workflow
+  testing ("local run in progress", the api-automation test class, or the
+  backend PR that adds it). A new or changed Temporal workflow
   names the 2–3 house workflows it mirrors.
 - Nothing internal on GitHub: no yoke or ox ids, task numbers, thread
   references or AI-authorship trailers in commits, the title, the body or
@@ -78,34 +79,41 @@ service (a real token, another service, an async job, deployed config)
 needs api-automation.
 
 **Backend, python-backend, hermes and the frontend's typescript-backend
-routes: api-automation.**
+routes: api-automation.** The suite lives in the backend repo, under
+`api-automation/`. The standalone CBX1/api-automation repo has been locked
+since 2026-12-19, and a link to it no longer counts.
 
 1. Compare the whole diff with the base. Can the API suite see a new,
    changed or fixed result: a response, an error, saved state, an async
-   effect? Then write the api-automation test and link its PR as
-   `API automation: https://github.com/CBX1/api-automation/pull/<n>`.
-   No explanation excuses such a change. DARS calls it Blocking and posts
-   the author's name in #dev.
-2. Otherwise add an `## API automation` section saying why there is no test
-   PR, in one of three forms:
+   effect? Then the test goes in:
+   - **CBX1/backend:** add or change it under
+     `api-automation/src/test/java/com/api/tests/` in the same PR. It's one
+     PR, not a companion.
+   - **python-backend, hermes, frontend typescript-backend routes:** add it
+     in a CBX1/backend PR on the same ticket, and link the two PRs both ways
+     (`API automation: https://github.com/CBX1/backend/pull/<n>`). That PR
+     says it merges after the change reaches QA. This thread opens and owns
+     it, the one exception to one PR per sub-thread.
+
+   No explanation excuses such a change. DARS calls it Blocking ("No
+   api-automation test") and posts the author's name in #dev.
+2. Otherwise add an `## API automation` section saying why there is no
+   test, in one of three forms:
    - `Not needed: pure refactor. <What stays the same>; no result the
      suite can see changes.`
-   - `Not needed: covered by <TestClass>, <TestClass> on api-automation
-     main; the results they assert don't change.`
+   - `Not needed: covered by <TestClass>, <TestClass> under backend
+     api-automation/ on main; the results they assert don't change.`
    - `Not needed: the suite can't reach it. <What blocks it>.`
-3. Skip both when every changed file is tests, docs, config or CI. A
-   backend PR that only adds tests needs nothing.
+3. Skip both when every changed file is tests, docs, config or CI. That
+   includes a backend PR that only changes `api-automation/**`, or only
+   adds tests.
 
 "Tests to follow", a TODO or a branch name is no reason. DARS and the hook
 both refuse it.
 
-The api-automation test:
-
-- Write it in its own `api-automation` worktree, on the same CB ticket, in
-  the shape step 2 gives. This thread opens and owns that PR along with the
-  change.
-- It compiles. Its PR is open, links the change's PR, and says it merges
-  after the change reaches QA. It may stay a draft until then.
+Write the test in the house shape step 2 gives (`api-automation/AGENTS.md`
+and `docs/custom-bdd-guidelines.md`). Check that it compiles:
+`./mvnw -f api-automation/pom.xml test-compile`.
 
 **CBX1/frontend: e2e.** The PR's own diff adds or changes its Playwright
 spec under `tests/`. Otherwise an `## E2E` section says why, in the same
@@ -113,9 +121,11 @@ three forms: a refactor with no visible change, covered by
 `tests/<name>.spec.ts` on main and unchanged, or what stops e2e reaching
 it. The same skip applies.
 
-`ox hook ready` checks all this before `gh pr ready` and the label. A link
-must point at an open or merged api-automation PR that links back, and
-every test named as cover must exist on main.
+`ox hook ready` checks all this before `gh pr ready` and the label:
+- a backend diff must touch `api-automation/src/test/java/com/api/tests/`
+- elsewhere, the link must point at an open or merged backend PR that does,
+  and links back
+- every test named as cover must exist on main
 
 ## 4. When the tests finish
 
@@ -129,7 +139,7 @@ Read the log (`Tests run:`, `BUILD SUCCESS`), not the exit code alone.
   run is green.
 - **Red from something else** (it fails before the changed code runs, or in
   code the change didn't touch): name the failure in the body's testing
-  section and go ready as on green, api-automation link included.
+  section and go ready as on green, once "Before ready" is met.
 
 ## 5. After it's up
 

@@ -2017,8 +2017,13 @@
 
 - why: a hermes PR needs its api-automation test before ready
   file: internal/readygate/readygate.go
-  from: "case \"cbx1/backend\", \"cbx1/python-backend\", \"cbx1/hermes\":"
-  to: "case \"cbx1/backend\", \"cbx1/python-backend\":"
+  from: "case \"cbx1/python-backend\", \"cbx1/hermes\":"
+  to: "case \"cbx1/python-backend\":"
+
+- why: a backend PR needs its api-automation test in its own diff
+  file: internal/readygate/readygate.go
+  from: "case \"cbx1/backend\":\n\t\treturn Backend"
+  to: "case \"cbx1/backend\":\n\t\treturn Out"
 
 - why: a frontend PR needs its own e2e spec
   file: internal/readygate/readygate.go
@@ -2034,6 +2039,11 @@
   file: internal/readygate/readygate.go
   from: "case nested && slices.Contains(plainTop, top),"
   to: "case nested && false && slices.Contains(plainTop, top),"
+
+- why: every file under api-automation/ is tests
+  file: internal/readygate/readygate.go
+  from: "\"e2e\", \"api-automation\", \".github\""
+  to: "\"e2e\", \".github\""
 
 - why: a Java module's src/test is plain
   file: internal/readygate/readygate.go
@@ -2092,58 +2102,118 @@
 
 - why: a removed spec isn't a spec the PR adds
   file: internal/readygate/readygate.go
-  from: "if !f.Removed && strings.HasPrefix"
-  to: "if strings.HasPrefix"
+  from: "if !f.Removed && strings.HasPrefix(f.Path, \"tests/\")"
+  to: "if strings.HasPrefix(f.Path, \"tests/\")"
 
 - why: only a Playwright spec under tests/ counts
   file: internal/readygate/readygate.go
   from: "strings.HasPrefix(f.Path, \"tests/\") && strings.HasSuffix"
   to: "strings.HasSuffix"
 
-- why: a placeholder api-automation link doesn't count
-  file: internal/readygate/reason.go
-  from: "api-automation/pull/([0-9]+)|"
-  to: "api-automation/pull/(.+)|"
+- why: a removed api-automation test isn't one the PR adds
+  file: internal/readygate/readygate.go
+  from: "if !f.Removed && strings.HasPrefix(strings.TrimPrefix(f.Path, \"./\"), APITests) {"
+  to: "if strings.HasPrefix(strings.TrimPrefix(f.Path, \"./\"), APITests) {"
 
-- why: a CBX1/api-automation#<n> reference is a link
+- why: only a file under api-automation/src/test/java/com/api/tests/ is an api-automation test
+  file: internal/readygate/readygate.go
+  from: "const APITests = \"api-automation/src/test/java/com/api/tests/\""
+  to: "const APITests = \"api-automation/\""
+
+- why: a placeholder backend link doesn't count
   file: internal/readygate/reason.go
-  from: "|\\bCBX1/api-automation#([0-9]+)`)"
-  to: "|\\bCBX1/api-automation#([0-9]+)NEVER`)"
+  from: "backend/pull/([0-9]+)|"
+  to: "backend/pull/(.+)|"
+
+- why: a CBX1/backend#<n> reference is a link
+  file: internal/readygate/reason.go
+  from: "|\\bCBX1/backend#([0-9]+)`)"
+  to: "|\\bCBX1/backend#([0-9]+)NEVER`)"
 
 - why: a link inside an HTML comment is a template's hint, not a link
   file: internal/readygate/reason.go
-  from: "link.FindAllStringSubmatch(comment.ReplaceAllString(body, \"\"), -1)"
-  to: "link.FindAllStringSubmatch(body, -1)"
+  from: "re.FindAllStringSubmatch(comment.ReplaceAllString(body, \"\"), -1)"
+  to: "re.FindAllStringSubmatch(body, -1)"
 
 - why: one check reads each linked PR once, and at most three
   file: internal/readygate/reason.go
   from: "!slices.Contains(nums, n) && len(nums) < maxLinks"
   to: "true"
 
-- why: a backend PR needs its link or a reason
+- why: a CBX1/api-automation#<n> reference is a locked link
+  file: internal/readygate/reason.go
+  from: "|\\bCBX1/api-automation#([0-9]+)`)"
+  to: "|\\bCBX1/api-automation#([0-9]+)NEVER`)"
+
+- why: a backend PR with its api test in its own diff passes
+  file: internal/readygate/reason.go
+  from: "\tif APITest(files) != \"\" {\n\t\treturn \"\""
+  to: "\tif false {\n\t\treturn \"\""
+
+- why: a backend PR linking the locked repo is refused
+  file: internal/readygate/reason.go
+  from: "if nums := links(body, lockedLink); len(nums) > 0 {\n\t\treturn lockedWhy(nums, \"add the test under api-automation/ in this PR, at"
+  to: "if nums := links(body, lockedLink); false && len(nums) > 0 {\n\t\treturn lockedWhy(nums, \"add the test under api-automation/ in this PR, at"
+
+- why: a python-backend PR linking the locked repo is refused
+  file: internal/readygate/reason.go
+  from: "if nums := links(body, lockedLink); len(nums) > 0 {\n\t\treturn both(linked, lockedWhy("
+  to: "if nums := links(body, lockedLink); false && len(nums) > 0 {\n\t\treturn both(linked, lockedWhy("
+
+- why: a failing backend link falls back to a checked reason
+  file: internal/readygate/reason.go
+  from: "\tcase why == \"\":\n\t\treturn \"\"\n\t}\n\treturn both(linked,"
+  to: "\tcase false:\n\t\treturn \"\"\n\t}\n\treturn both(linked,"
+
+- why: a failing backend link with no section is refused
+  file: internal/readygate/reason.go
+  from: "case !has:\n\t\treturn both(linked,"
+  to: "case !has && false:\n\t\treturn both(linked,"
+
+- why: two whys are both told
+  file: internal/readygate/reason.go
+  from: "return a + \"; and \" + b"
+  to: "return a"
+
+- why: a python-backend PR needs its backend link or a reason
   file: internal/readygate/readygate.go
-  from: "if scope == API {\n\t\treturn e.apiWhy(ctx, body, self)"
-  to: "if scope == API {\n\t\treturn \"\""
+  from: "case API:\n\t\treturn e.apiWhy(ctx, body, self)"
+  to: "case API:\n\t\treturn \"\""
 
-- why: a PR with a link is judged by the link, not a reason
-  file: internal/readygate/reason.go
-  from: "if nums := links(body); len(nums) > 0 {"
-  to: "if nums := links(body); false && len(nums) > 0 {"
+- why: a backend PR needs its own test or a reason
+  file: internal/readygate/readygate.go
+  from: "case Backend:\n\t\treturn e.backendWhy(ctx, files, body)"
+  to: "case Backend:\n\t\treturn \"\""
 
-- why: a linked api-automation PR closed without merging doesn't count
+- why: a backend link that holds passes
   file: internal/readygate/reason.go
-  from: "case v.State != \"OPEN\" && v.State != \"MERGED\":"
-  to: "case v.State == \"NEVER\":"
+  from: "if nums := links(body, backendLink); len(nums) > 0 {"
+  to: "if nums := links(body, backendLink); false && len(nums) > 0 {"
 
-- why: a merged api-automation PR counts
+- why: a linked backend PR closed without merging doesn't count
   file: internal/readygate/reason.go
-  from: "case v.State != \"OPEN\" && v.State != \"MERGED\":"
-  to: "case v.State != \"OPEN\":"
+  from: "if v.State != \"OPEN\" && v.State != \"MERGED\" {"
+  to: "if v.State == \"NEVER\" {"
 
-- why: a linked api-automation PR must link back
+- why: a merged backend PR counts
   file: internal/readygate/reason.go
-  from: "case !linksBack(v.Body, self):"
-  to: "case false:"
+  from: "if v.State != \"OPEN\" && v.State != \"MERGED\" {"
+  to: "if v.State != \"OPEN\" {"
+
+- why: a linked backend PR must link back
+  file: internal/readygate/reason.go
+  from: "if !linksBack(v.Body, self) {"
+  to: "if false {"
+
+- why: a linked backend PR must add or change an api-automation test
+  file: internal/readygate/reason.go
+  from: "if APITest(files) == \"\" {\n\t\t\twhys = append(whys, ref+\" adds or changes no test under \"+APITests)"
+  to: "if APITest(files) == \"NEVER\" {\n\t\t\twhys = append(whys, ref+\" adds or changes no test under \"+APITests)"
+
+- why: gh failing on a linked backend PR's files refuses it
+  file: internal/readygate/reason.go
+  from: "whys = append(whys, \"ox couldn't read \"+ref+\"'s files (gh: \"+err.Error()+\")\")\n\t\t\tcontinue"
+  to: "return \"\""
 
 - why: a link back names this PR's number, not one that starts like it
   file: internal/readygate/reason.go
@@ -2172,23 +2242,28 @@
 
 - why: a closed link, then one that holds, passes
   file: internal/readygate/reason.go
-  from: "whys = append(whys, ref+\" is closed without merging: link the test PR that's open or merged\")"
+  from: "whys = append(whys, ref+\" is closed without merging: link the backend PR that's open or merged\")"
   to: "return ref + \" is closed without merging\""
 
 - why: a PR not open yet can't be linked back to, so its link alone doesn't pass
   file: internal/readygate/reason.go
-  from: "\tif self == \"\" {\n\t\treturn \"it links its api-automation PR"
-  to: "\tif false {\n\t\treturn \"it links its api-automation PR"
+  from: "\tif self == \"\" {\n\t\treturn \"it links a CBX1/backend PR"
+  to: "\tif false {\n\t\treturn \"it links a CBX1/backend PR"
 
 - why: a PR with no link and no "## API automation" section is refused
   file: internal/readygate/reason.go
-  from: "if len(secs) == 0 {\n\t\treturn t.none"
-  to: "if len(secs) == 0 {\n\t\treturn \"\""
+  from: "case !has:\n\t\treturn t.none"
+  to: "case !has:\n\t\treturn \"\""
 
 - why: any one section of several that holds passes
   file: internal/readygate/reason.go
-  from: "\t\tif why == \"\" {\n\t\t\treturn \"\"\n\t\t}\n\t\tif first"
-  to: "\t\tif why == \"\" && false {\n\t\t\treturn \"\"\n\t\t}\n\t\tif first"
+  from: "\t\tif w == \"\" {\n\t\t\treturn \"\", true"
+  to: "\t\tif w == \"\" && false {\n\t\t\treturn \"\", true"
+
+- why: a body with no section is told so
+  file: internal/readygate/reason.go
+  from: "return why, len(secs) > 0"
+  to: "return why, true"
 
 - why: a section runs to the next heading of its level or higher
   file: internal/readygate/reason.go
@@ -2297,7 +2372,7 @@
 
 - why: a lookup that fails refuses the reason
   file: internal/readygate/reason.go
-  from: "return \"names tests ox couldn't look for on \" + t.repo + \" main (\" + err.Error() + \")\""
+  from: "return \"names tests ox couldn't look for on \" + t.where + \" (\" + err.Error() + \")\""
   to: "return \"\""
 
 - why: a word in capitals isn't a test class
@@ -2312,8 +2387,33 @@
 
 - why: a test missing from the clone gets one fetch of main
   file: internal/readygate/reason.go
-  from: "if len(missing) > 0 && clone != \"\" {"
+  from: "if fetchMain(ctx, clone) {"
   to: "if false {"
+
+- why: a test the clone lacks after a failed fetch is looked for with gh
+  file: internal/readygate/reason.go
+  from: "\tswitch {\n\tcase err == nil:\n\t\treturn absent(files, names), nil"
+  to: "\tswitch {\n\tcase err == nil && false:\n\t\treturn absent(files, names), nil"
+
+- why: gh failing after the clone keeps the clone's answer
+  file: internal/readygate/reason.go
+  from: "case read:\n\t\treturn missing, nil"
+  to: "case read && false:\n\t\treturn missing, nil"
+
+- why: the clone is read only under the test's folder
+  file: internal/readygate/reason.go
+  from: "args = append(args, \"--\", dir)"
+  to: "_ = dir"
+
+- why: gh's tree is read only under the test's folder
+  file: internal/readygate/reason.go
+  from: "tree += \":\" + dir"
+  to: "_ = dir"
+
+- why: gh's tree paths are put back under the test's folder
+  file: internal/readygate/reason.go
+  from: "files[i] = dir + \"/\" + f"
+  to: "files[i] = f"
 
 - why: a test is looked for in the clone before gh
   file: internal/readygate/reason.go
@@ -2340,7 +2440,7 @@
   from: "if Spec(files) == \"\" {"
   to: "if true {"
 
-- why: frontend typescript-backend code also needs the api-automation link or reason
+- why: frontend typescript-backend code also needs the backend link or reason
   file: internal/readygate/readygate.go
   from: "if why := e.apiWhy(ctx, body, self); why != \"\" {\n\t\t\twhys = append(whys, \"it touches"
   to: "if why := \"\"; why != \"\" {\n\t\t\twhys = append(whys, \"it touches"

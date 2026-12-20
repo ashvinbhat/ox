@@ -1,15 +1,19 @@
 // Package readygate is Ashvin's rule from 2026-12-11, made smart on
 // 2026-12-14 to match DARS: a PR goes ready for review only once its tests
-// are in, or its body says why none are needed. A CBX1/backend,
-// python-backend or hermes PR, and a frontend PR that touches its
-// typescript-backend code, links its api-automation PR (open or merged, and
-// linking back), or gives the reason in an "## API automation" section: a
-// pure refactor, cover by tests that exist on api-automation main, or what
-// the suite can't reach. A frontend PR adds or changes a Playwright spec in
-// its own diff, or gives the reason in an "## E2E" section. A PR of only
-// docs, config, CI and tests needs neither. A draft never carries the
-// ready-for-review label: CI and DARS skip it. The PreToolUse hook (`ox hook
-// ready`), the goal engine and the frozen harness all ask it.
+// are in, or its body says why none are needed. The api-automation suite
+// lives in the backend repo under api-automation/ (the standalone
+// CBX1/api-automation repo was locked on 2026-12-19). A CBX1/backend PR adds
+// or changes a test under api-automation/src/test/java/com/api/tests/ in its
+// own diff; a python-backend or hermes PR, and a frontend PR that touches its
+// typescript-backend code, links the CBX1/backend PR that does (open or
+// merged, and linking back). Otherwise an "## API automation" section gives
+// the reason: a pure refactor, cover by tests under backend api-automation/
+// on main, or what the suite can't reach. A frontend PR adds or changes a
+// Playwright spec in its own diff, or gives the reason in an "## E2E"
+// section. A PR of only docs, config, CI and tests needs neither. A draft
+// never carries the ready-for-review label: CI and DARS skip it. The
+// PreToolUse hook (`ox hook ready`), the goal engine and the frozen harness
+// all ask it.
 package readygate
 
 import (
@@ -32,20 +36,25 @@ type Scope int
 
 const (
 	// Out: no test is asked for (ox, skills, dars, infra-configurations,
-	// api-automation itself, any other repo).
+	// the locked api-automation repo, any other repo).
 	Out Scope = iota
-	// API: the api-automation link, or the reason why none (backend,
-	// python-backend, hermes).
+	// API: a linked CBX1/backend PR that adds the api-automation test, or
+	// the reason why none (python-backend, hermes).
 	API
 	// Frontend: a Playwright spec in its own diff, or the reason why none;
 	// typescript-backend code also needs what API does.
 	Frontend
+	// Backend: an api-automation test in its own diff, or the reason why
+	// none.
+	Backend
 )
 
 // ScopeOf is repo's scope; repo is owner/name in any case.
 func ScopeOf(repo string) Scope {
 	switch strings.ToLower(strings.TrimSuffix(strings.TrimSpace(repo), ".git")) {
-	case "cbx1/backend", "cbx1/python-backend", "cbx1/hermes":
+	case "cbx1/backend":
+		return Backend
+	case "cbx1/python-backend", "cbx1/hermes":
 		return API
 	case "cbx1/frontend":
 		return Frontend
@@ -76,7 +85,9 @@ func Paths(files []File) []string {
 }
 
 // plainTop are top-level folders of docs, tests, CI and agent tooling.
-var plainTop = []string{"docs", "doc", "test", "tests", "e2e", ".github", ".circleci", ".buildkite", ".husky", ".agents", ".claude", ".cursor"}
+// api-automation/ is the backend's API suite: every file under it is tests,
+// as DARS counts it.
+var plainTop = []string{"docs", "doc", "test", "tests", "e2e", "api-automation", ".github", ".circleci", ".buildkite", ".husky", ".agents", ".claude", ".cursor"}
 
 // plainExt are docs and config by extension.
 var (
@@ -158,6 +169,20 @@ func Spec(files []File) string {
 	return ""
 }
 
+// APITests is where a backend PR's api-automation tests go, in its own diff.
+const APITests = "api-automation/src/test/java/com/api/tests/"
+
+// APITest is the first file under APITests the files add or change, "" for
+// none.
+func APITest(files []File) string {
+	for _, f := range files {
+		if !f.Removed && strings.HasPrefix(strings.TrimPrefix(f.Path, "./"), APITests) {
+			return f.Path
+		}
+	}
+	return ""
+}
+
 const (
 	draftLabel  = `it's a draft, and a draft never carries the ready-for-review label: CI and DARS skip it. Mark it ready first (gh pr ready, in the same command before the label is fine)`
 	newDraftWhy = `a draft never carries the ready-for-review label: CI and DARS skip it. Open it as a draft without the label`
@@ -169,7 +194,10 @@ func (e Env) need(ctx context.Context, scope Scope, files []File, body, self str
 	if scope == Out || allPlain(files) {
 		return ""
 	}
-	if scope == API {
+	switch scope {
+	case Backend:
+		return e.backendWhy(ctx, files, body)
+	case API:
 		return e.apiWhy(ctx, body, self)
 	}
 	var whys []string
@@ -194,17 +222,19 @@ type Denied struct {
 
 func (d *Denied) Error() string { return d.PR + " can't go ready for review: " + d.Why + "." }
 
-// HowTo is what a thread does about a Denied. The three forms are the
-// open-pr skill's, word for word.
-const HowTo = `Ashvin's rule: a PR goes ready for review only once its tests are in, or its body says why none are needed.
-- CBX1/backend, python-backend, hermes, and the frontend's typescript-backend code (app/api/, agentic/, instrumentation.ts): link the api-automation PR anywhere in the body, as https://github.com/CBX1/api-automation/pull/<n> or CBX1/api-automation#<n>. It must be open or merged, and its body must link back to this PR. Write it in an api-automation worktree on the same CB ticket.
-  Otherwise add an "## API automation" section (at the top level or in the folded Addendum) saying why there is no test PR, in one of three forms:
-  - Not needed: pure refactor. <What stays the same>; no result the suite can see changes.
-  - Not needed: covered by <TestClass>, <TestClass> on api-automation main; the results they assert don't change.
-  - Not needed: the suite can't reach it. <What blocks it>.
-  If the API suite can see a new, changed or fixed result (a response, an error, saved state, an async effect), link the test PR instead: DARS posts the author in #dev otherwise.
-- CBX1/frontend: the PR's own diff adds or changes a Playwright spec under tests/ (*.spec.ts). Otherwise an "## E2E" section says why, in the same three forms: a refactor with no visible change, covered by tests/<name>.spec.ts on main and unchanged, or what stops e2e reaching it.
-A promise ("tests to follow", a TODO, a follow-up), a bare N/A or a reason under 8 words is no reason, and every test named as cover must be on main. A PR whose every file is docs, config, CI or tests needs neither.
+// HowTo is what a thread does about a Denied. The three forms and the
+// DARS line are the open-pr skill's, word for word.
+const HowTo = `Ashvin's rule: a PR goes ready for review only once its tests are in, or its body says why none are needed. The api-automation suite lives in the backend repo, under api-automation/. The standalone CBX1/api-automation repo has been locked since 2026-12-19, and a link to it no longer counts.
+API automation (CBX1/backend, python-backend, hermes, and the frontend's typescript-backend code: app/api/, agentic/, instrumentation.ts). If the API suite can see a new, changed or fixed result (a response, an error, saved state, an async effect), the test goes in:
+- CBX1/backend: add or change the test under api-automation/src/test/java/com/api/tests/ in the same PR. It's one PR, not a companion.
+- python-backend, hermes, frontend typescript-backend code: add it in a CBX1/backend PR on the same ticket, and link the two PRs both ways (API automation: https://github.com/CBX1/backend/pull/<n>). That PR must be open or merged, add or change a test under api-automation/src/test/java/com/api/tests/, and link back to this PR.
+No explanation excuses such a change. DARS calls it Blocking ("No api-automation test") and posts the author's name in #dev.
+Otherwise add an "## API automation" section (at the top level or in the folded Addendum) saying why there is no test, in one of three forms:
+- Not needed: pure refactor. <What stays the same>; no result the suite can see changes.
+- Not needed: covered by <TestClass>, <TestClass> under backend api-automation/ on main; the results they assert don't change.
+- Not needed: the suite can't reach it. <What blocks it>.
+E2E (CBX1/frontend): the PR's own diff adds or changes a Playwright spec under tests/ (*.spec.ts). Otherwise an "## E2E" section says why, in the same three forms: a refactor with no visible change, covered by tests/<name>.spec.ts on main and unchanged, or what stops e2e reaching it.
+A promise ("tests to follow", a TODO, a follow-up), a bare N/A or a reason under 8 words is no reason, and every test named as cover must be on main. A PR whose every file is docs, config, CI or tests needs neither; every file under api-automation/ counts as tests.
 Until then the PR stays a draft, and a draft never carries the ready-for-review label. Then gh pr ready, then the label.
 `
 

@@ -52,24 +52,30 @@ It sits here so threads that aren't about ox don't load it.
 - `ox hook ready` — PreToolUse on Bash (`hookready.go`): `gh pr ready`,
   `gh pr edit --add-label ready-for-review` and a `gh pr create` without
   `--draft` pass only once the PR's tests are in, or its body says why
-  none are needed (`readygate.ScopeOf`), as DARS asks. CBX1/backend,
-  python-backend and hermes (API) link the api-automation PR (a
-  `CBX1/api-automation/pull/<n>` URL or `CBX1/api-automation#<n>`), which
-  must be open or merged and link back to this PR; or an `## API
-  automation` section (any level from `##`, top level or in a folded
-  `<details>`) gives a checked reason: a pure refactor, cover by named tests
-  that exist on api-automation main (`~/.ox/repos/api-automation`'s
-  `origin/main`, one fetch on a miss, else gh's tree), or what the suite
-  can't reach. A promise ("tests to follow", TODO, follow-up), a bare N/A,
-  an unfilled `<placeholder>` or a reason under 8 words is refused.
+  none are needed (`readygate.ScopeOf`), as DARS asks. The api-automation
+  suite lives in backend's `api-automation/` (the CBX1/api-automation repo
+  is locked since 2026-12-19). CBX1/backend (`Backend`): its own diff adds
+  or changes a file under `api-automation/src/test/java/com/api/tests/`
+  (`readygate.APITest`). python-backend and hermes (`API`): the body links
+  a CBX1/backend PR (`github.com/CBX1/backend/pull/<n>` or
+  `CBX1/backend#<n>`) that is open or merged, links back and adds such a
+  test. A link to CBX1/api-automation is sent back unless the test is
+  where it belongs. Otherwise an `## API automation` section (any level
+  from `##`, top level or in a folded `<details>`) gives a checked reason:
+  a pure refactor, cover by named tests under `api-automation/src/test/java/`
+  on backend main (`~/.ox/repos/backend`'s `origin/main`, one fetch on a
+  miss, then gh's tree of `main:api-automation/src/test/java`), or what the
+  suite can't reach. A promise ("tests to follow", TODO, follow-up), a bare
+  N/A, an unfilled `<placeholder>` or a reason under 8 words is refused.
   Frontend's own diff adds or changes a `tests/**/*.spec.ts`, or an `## E2E`
   section gives the reason the same way (named specs on frontend main);
   a change to `app/api/`, `agentic/` or `instrumentation.ts` also needs
-  what API does. A new PR opened ready can't pass on a link (nothing to
-  link back to yet). A PR of only docs, config, CI and tests
-  (`readygate.Plain`, DARS's skip) passes. On any CBX1 repo the label on a
-  draft, or `gh pr create --draft` with it, is sent back. Else sent back
-  (exit 2) with what to add and the three forms. The repo comes from `-R`,
+  what python-backend does. A new PR opened ready can't pass on a link
+  (nothing to link back to yet). A PR of only docs, config, CI and tests
+  (`readygate.Plain`, DARS's skip; every file under `api-automation/`
+  counts as tests) passes. On any CBX1 repo the label on a draft, or
+  `gh pr create --draft` with it, is sent back. Else sent back (exit 2)
+  with what to add and the three forms. The repo comes from `-R`,
   `GH_REPO`, a PR URL, or the git remote where it runs (a `cd` before it
   followed); gh failing on an in-scope repo sends it back, an unknown repo
   passes. Every other command passes, parsed with no network
@@ -179,28 +185,33 @@ It sits here so threads that aren't about ox don't load it.
 - `internal/hooks` — registers the start hook (`ox hook session-start`, in
   `internal/cli/hook.go`) and any custom scripts in `~/.ox/hooks/` in
   `~/.claude/settings.json`, and runs setup's check with rollback.
-- `internal/readygate` — Ashvin's 2026-12-11 rule, smart since 2026-12-14:
-  no PR goes ready for review until its tests are in, or its body says why
-  none are needed. `ScopeOf` (API: backend, python-backend, hermes;
-  Frontend: an e2e spec, plus what API needs for `Server` code), `Plain`
-  (docs, config, CI, tests: the skip; text under `src/main/` or `agentic/`
-  is runtime, `service/test/` and `app/api/test/` are code), `Spec`. `Env`
-  is what a check reaches: gh, and `Clones` (`Live`: `~/.ox/repos`).
-  `reason.go`: `links` (the first 3 api-automation PRs a body links,
-  comments skipped) and `linkWhy` (each read with `gh pr view --json
-  state,body`: one that's OPEN or MERGED and links back passes), `Sections`
-  (`## API automation` / `## E2E`, any level from `##`, to the next heading
-  of its level or higher or `</details>`, fences and comments skipped),
+- `internal/readygate` — Ashvin's 2026-12-11 rule, smart since 2026-12-14,
+  on backend's in-repo `api-automation/` since 2026-12-20: no PR goes ready
+  for review until its tests are in, or its body says why none are needed.
+  `ScopeOf` (Backend: backend, its test in its own diff, `APITest`; API:
+  python-backend, hermes, a linked backend PR; Frontend: an e2e spec, plus
+  what API needs for `Server` code), `Plain` (docs, config, CI, tests, all
+  of `api-automation/`: the skip; text under `src/main/` or `agentic/` is
+  runtime, `service/test/` and `app/api/test/` are code), `Spec`. `Env` is
+  what a check reaches: gh, and `Clones` (`Live`: `~/.ox/repos`).
+  `reason.go`: `links` (the first 3 PRs a body links, `backendLink` or
+  `lockedLink`, comments skipped), `backendWhy` (`APITest`, else a locked
+  link refused, else the reason), `apiWhy` and `linkWhy` (each backend PR
+  read with `gh pr view --json state,body` and its files: one that's OPEN
+  or MERGED, links back and adds a test under `APITests` passes; else a
+  locked link is refused; else the reason), `Sections` (`## API
+  automation` / `## E2E`, any level from `##`, to the next heading of its
+  level or higher or `</details>`, fences and comments skipped),
   `reasonWhy` (placeholder, bare, promise, 8 words, then the kind: covered,
-  checked first, names tests that `notOnMain` finds; refactor;
-  unreachable). `Check` (an open PR: `gh pr view --json url,isDraft,body`,
-  then the files from `gh api …/files --paginate`, since `--json files`
-  stops at 100; a label on a CBX1 draft is refused), `MayOpenReady` (a new
-  PR, its files from `git diff --name-status`), `Moves` (the ready moves in
-  a Bash command, mvdan.cc/sh; `Readied` when a `gh pr ready` of the same
-  PR comes first) and `Judge`. The ready hook, the engine's `GH.Publish`
-  (`--draft` on every in-scope repo) and the harness's `ghReady`/`CreatePR`
-  all use it.
+  checked first, names tests that `notOnMain` finds under the test's `dir`;
+  refactor; unreachable). `Check` (an open PR: `gh pr view --json
+  url,isDraft,body`, then the files from `gh api …/files --paginate`, since
+  `--json files` stops at 100; a label on a CBX1 draft is refused),
+  `MayOpenReady` (a new PR, its files from `git diff --name-status`),
+  `Moves` (the ready moves in a Bash command, mvdan.cc/sh; `Readied` when a
+  `gh pr ready` of the same PR comes first) and `Judge`. The ready hook,
+  the engine's `GH.Publish` (`--draft` on every in-scope repo) and the
+  harness's `ghReady`/`CreatePR` all use it.
 - `internal/backup` — `ox backup`: the plan (which files, secrets left out,
   YAML secret keys blanked), `VACUUM INTO` snapshots, tar.gz, rclone (crypt
   remotes only), restore with `.bak`. Tests drive `testdata/rclone`, a fake;

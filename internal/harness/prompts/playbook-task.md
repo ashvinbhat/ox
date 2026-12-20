@@ -74,23 +74,26 @@ out of draft and labels them ready-for-review. If the wider suite is red, keep i
 fix (rung 2 or a `fixer`), and re-run the checks. Only if you never opened a draft do you
 `ship` (non-draft) here, which needs explicit USER APPROVAL.
 
-**No PR goes ready without its tests, or a reason why none.** On CBX1 backend,
-python-backend and hermes: if the API suite can see a new, changed or fixed result (a
-response, an error, saved state, an async effect), write the api-automation test in an
-api-automation worktree on the same CB ticket and open its PR (a draft is fine until the
-change reaches QA). Put `API automation: <its PR url>` in this PR's body and link this PR
-from that one: the link must be open or merged and link back. Otherwise add an
+**No PR goes ready without its tests, or a reason why none.** The api-automation suite
+lives in the backend repo under `api-automation/`; the standalone CBX1/api-automation
+repo is locked, and a link to it no longer counts. If the API suite can see a new,
+changed or fixed result (a response, an error, saved state, an async effect): on CBX1
+backend, add or change the test under `api-automation/src/test/java/com/api/tests/` in
+the same PR; on python-backend and hermes, add it in a CBX1/backend PR on the same CB
+ticket and put `API automation: <its PR url>` in this PR's body, linking this PR from
+that one (it must be open or merged and link back). Otherwise add an
 `## API automation` section in one of three forms: `Not needed: pure refactor. <What
 stays the same>; no result the suite can see changes.`, `Not needed: covered by
-<TestClass>, <TestClass> on api-automation main; the results they assert don't change.`
-(each test must exist on main), or `Not needed: the suite can't reach it. <What blocks
-it>.` A promise ("tests to follow", a TODO) or a bare N/A is no reason. On frontend the
-PR's own diff adds or changes a Playwright spec under `tests/`, or an `## E2E` section
-says why the same way; a change to `app/api/`, `agentic/` or `instrumentation.ts` also
-needs what backend does. A PR of only docs, config, CI and tests needs neither. Unsure
+<TestClass>, <TestClass> under backend api-automation/ on main; the results they assert
+don't change.` (each test must exist on main), or `Not needed: the suite can't reach it.
+<What blocks it>.` A promise ("tests to follow", a TODO) or a bare N/A is no reason. On
+frontend the PR's own diff adds or changes a Playwright spec under `tests/`, or an
+`## E2E` section says why the same way; a change to `app/api/`, `agentic/` or
+`instrumentation.ts` also needs what python-backend does. A PR of only docs, config, CI
+and tests (every file under `api-automation/` counts as tests) needs neither. Unsure
 means write the test. A draft never carries the ready-for-review label. `mark_ready` and
 a non-draft `ship` refuse such a PR until its tests are in; a non-draft `ship` can't pass
-on a link alone, since the test PR can't link back to a PR not open yet.
+on a link alone, since the backend PR can't link back to a PR not open yet.
 
 `ship` (draft or not) runs a comment-polish gate first — added WHAT-comments and
 signature-restating javadocs are pruned into a chore commit automatically; the result
