@@ -689,6 +689,21 @@ mission harness is frozen.
   (`internal/version.Version`); the release workflow and Makefile both set it.
 
 ### Changed
+- The ready gate looks for the api-automation test where it lives now: the
+  backend repo's `api-automation/` folder. The standalone
+  CBX1/api-automation repo was locked on 2026-12-19, and DARS no longer
+  counts a link to it. A CBX1/backend PR goes ready once its own diff adds
+  or changes a test under `api-automation/src/test/java/com/api/tests/`. A
+  python-backend or hermes PR, or a frontend PR touching typescript-backend
+  code, goes ready once its body links a CBX1/backend PR
+  (`github.com/CBX1/backend/pull/<n>` or `CBX1/backend#<n>`) that is open
+  or merged, adds or changes such a test, and links back. A link to
+  CBX1/api-automation is sent back, saying the repo is locked and where the
+  test goes. Otherwise the checked `## API automation` reason still
+  passes; a test named as cover must be under `api-automation/src/test/java/`
+  on backend main (the `~/.ox/repos/backend` clone, one fetch, then gh's
+  tree). A backend PR that only changes `api-automation/**` skips the test,
+  as DARS does. Every send-back shows the open-pr skill's new wording.
 - The ready gate takes a reason when a PR needs no test, as DARS now does.
   On CBX1 backend, python-backend and hermes (and frontend's
   typescript-backend code) a PR goes ready with its api-automation PR

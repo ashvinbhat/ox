@@ -69,23 +69,28 @@ func commitFiles(t *testing.T, dir string, files ...string) {
 func TestAReasonHoldsOnlyWhenChecked(t *testing.T) {
 	ctx := context.Background()
 	clones := t.TempDir()
-	mainClone(t, clones, "api-automation", "src/test/java/com/api/tests/segment/SegmentApiTest.java", "src/test/java/com/api/tests/campaign/CampaignFlowIT.java", "src/test/java/com/api/tests/campaign/CampaignTestData.java")
-	gh := &fakeGH{}
-	env := Env{GH: gh.run, Clones: clones}
+	mainClone(t, clones, "backend",
+		"api-automation/src/test/java/com/api/tests/segment/SegmentApiTest.java",
+		"api-automation/src/test/java/com/api/tests/campaign/CampaignFlowIT.java",
+		"api-automation/src/test/java/com/api/tests/campaign/CampaignTestData.java",
+		"application/src/test/java/ai/cbx1/PlannerTest.java",
+	)
 	for _, c := range []struct {
 		name, text string
 		want       string // in the why; "" holds
 	}{
 		{"the refactor form", "Not needed: pure refactor. PlanStep takes the planner's loop as it was; no result the suite can see changes.", ""},
 		{"a refactor said another way", "No behaviour change: the service is split in two and every response stays the same as before.", ""},
-		{"the covered form", "Not needed: covered by SegmentApiTest, CampaignFlowIT on api-automation main; the results they assert don't change.", ""},
-		{"covered by a path", "- Not needed: covered by `src/test/java/com/api/tests/segment/SegmentApiTest.java#create`; the results it asserts don't change.", ""},
-		{"covered in bold", "**Not needed:** covered by **SegmentApiTest** on api-automation main; the results it asserts don't change.", ""},
-		{"covered by a made-up class", "Not needed: covered by SegmentApiTest and PlannerMadeUpTest on api-automation main; the results they assert don't change.", "names tests that aren't on CBX1/api-automation main: PlannerMadeUpTest"},
-		{"covered by a class only a helper's name starts with", "Not needed: covered by CampaignTest on api-automation main; the results it asserts don't change.", "aren't on CBX1/api-automation main: CampaignTest"},
-		{"covered by a path that moved", "Not needed: covered by src/test/java/com/api/tests/old/SegmentApiTest.java on main; the results it asserts don't change.", "aren't on CBX1/api-automation main: src/test/java/com/api/tests/old/SegmentApiTest.java"},
+		{"the covered form", "Not needed: covered by SegmentApiTest, CampaignFlowIT under backend api-automation/ on main; the results they assert don't change.", ""},
+		{"covered by a path", "- Not needed: covered by `api-automation/src/test/java/com/api/tests/segment/SegmentApiTest.java#create`; the results it asserts don't change.", ""},
+		{"covered by a path from src/test", "Not needed: covered by src/test/java/com/api/tests/segment/SegmentApiTest.java on main; the results it asserts don't change.", ""},
+		{"covered in bold", "**Not needed:** covered by **SegmentApiTest** under backend api-automation/ on main; the results it asserts don't change.", ""},
+		{"covered by a made-up class", "Not needed: covered by SegmentApiTest and PlannerMadeUpTest under backend api-automation/ on main; the results they assert don't change.", "names tests that aren't on CBX1/backend main under api-automation/src/test/java/: PlannerMadeUpTest"},
+		{"covered by a unit test outside the suite", "Not needed: covered by PlannerTest under backend api-automation/ on main; the results it asserts don't change.", "aren't on CBX1/backend main under api-automation/src/test/java/: PlannerTest"},
+		{"covered by a class only a helper's name starts with", "Not needed: covered by CampaignTest under backend api-automation/ on main; the results it asserts don't change.", "under api-automation/src/test/java/: CampaignTest"},
+		{"covered by a path that moved", "Not needed: covered by src/test/java/com/api/tests/old/SegmentApiTest.java on main; the results it asserts don't change.", "under api-automation/src/test/java/: src/test/java/com/api/tests/old/SegmentApiTest.java"},
 		{"covered by a made-up path", "Not needed: covered by src/test/java/com/api/tests/NoSuchApiTest.java on main; the results it asserts don't change.", "src/test/java/com/api/tests/NoSuchApiTest.java, NoSuchApiTest"},
-		{"covered, naming nothing", "Not needed: covered by the existing segment tests on main; the results they assert don't change.", "says it's covered but names no test: name an api-automation test class"},
+		{"covered, naming nothing", "Not needed: covered by the existing segment tests on main; the results they assert don't change.", "says it's covered but names no test: name an api-automation test class (CampaignDeleteConfirmTest)"},
 		{"existing tests, naming nothing", "Not needed: existing tests already exercise this endpoint from end to end, so nothing new.", "names no test"},
 		{"a word in capitals isn't a test", "Not needed: covered by the SUBMIT path the AUDIT job runs on main every single day.", "names no test"},
 		{"the unreachable form", "Not needed: the suite can't reach it. It runs only in the nightly Temporal cron on prod.", ""},
@@ -104,13 +109,14 @@ func TestAReasonHoldsOnlyWhenChecked(t *testing.T) {
 		{"the template left in", "Not needed: pure refactor. <What stays the same>; no result the suite can see changes.", "still has the template's placeholder <What stays the same>"},
 		{"none of the three", "Not needed: this is a small change to the planner and it is quite safe to ship.", "gives none of the three reasons"},
 	} {
-		got := env.reasonWhy(ctx, c.text, apiTest)
+		gh := &fakeGH{}
+		got := (Env{GH: gh.run, Clones: clones}).reasonWhy(ctx, c.text, backendTest)
 		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
 			t.Errorf("%s: reasonWhy = %q, want %q", c.name, got, c.want)
 		}
-	}
-	if len(gh.calls) != 0 {
-		t.Errorf("gh ran with a clone to read: %q", gh.calls)
+		if c.want == "" && len(gh.calls) != 0 {
+			t.Errorf("%s: gh ran with every test in the clone: %q", c.name, gh.calls)
+		}
 	}
 }
 
@@ -118,19 +124,44 @@ func TestATestMissingFromTheCloneIsFetchedOnce(t *testing.T) {
 	ctx := context.Background()
 	upstream := t.TempDir()
 	git(t, upstream, "init", "-q", "-b", "main")
-	commitFiles(t, upstream, "src/test/java/com/api/tests/SegmentApiTest.java")
+	commitFiles(t, upstream, "api-automation/src/test/java/com/api/tests/SegmentApiTest.java", "application/src/test/java/PlannerTest.java")
 	clones := t.TempDir()
-	git(t, clones, "clone", "-q", upstream, "api-automation")
-	commitFiles(t, upstream, "src/test/java/com/api/tests/ResearchCitationStatusTest.java")
+	git(t, clones, "clone", "-q", upstream, "backend")
+	commitFiles(t, upstream, "api-automation/src/test/java/com/api/tests/ResearchCitationStatusTest.java")
 
-	env := Env{GH: (&fakeGH{}).run, Clones: clones}
-	missing, err := env.notOnMain(ctx, "CBX1/api-automation", []string{"SegmentApiTest", "ResearchCitationStatusTest"})
+	gh := &fakeGH{}
+	env := Env{GH: gh.run, Clones: clones}
+	missing, err := env.notOnMain(ctx, "CBX1/backend", apiTestDir, []string{"SegmentApiTest", "ResearchCitationStatusTest"})
 	if err != nil || len(missing) != 0 {
 		t.Errorf("a test merged since the clone last fetched: missing %q, %v", missing, err)
 	}
-	missing, err = env.notOnMain(ctx, "CBX1/api-automation", []string{"ResearchCitationStatusTest", "MadeUpApiTest"})
+	missing, err = env.notOnMain(ctx, "CBX1/backend", apiTestDir, []string{"ResearchCitationStatusTest", "MadeUpApiTest", "PlannerTest"})
+	if err != nil || !slices.Equal(missing, []string{"MadeUpApiTest", "PlannerTest"}) {
+		t.Errorf("a made-up test and one outside api-automation/: missing %q, %v", missing, err)
+	}
+	if len(gh.calls) != 0 {
+		t.Errorf("gh ran after a fetch that worked: %q", gh.calls)
+	}
+}
+
+func TestAFetchThatFailsAsksGH(t *testing.T) {
+	ctx := context.Background()
+	clones := t.TempDir()
+	stale := mainClone(t, clones, "backend", "api-automation/src/test/java/com/api/tests/SegmentApiTest.java")
+	git(t, stale, "remote", "add", "origin", filepath.Join(t.TempDir(), "gone"))
+	gh := &fakeGH{tree: apiMain}
+	env := Env{GH: gh.run, Clones: clones}
+	missing, err := env.notOnMain(ctx, "CBX1/backend", apiTestDir, []string{"SegmentApiTest", "CampaignDeleteConfirmTest", "MadeUpApiTest"})
 	if err != nil || !slices.Equal(missing, []string{"MadeUpApiTest"}) {
-		t.Errorf("a made-up test: missing %q, %v", missing, err)
+		t.Errorf("a stale clone that can't fetch, then gh: missing %q, %v", missing, err)
+	}
+	if want := []string{"api repos/CBX1/backend/git/trees/main:api-automation/src/test/java?recursive=1 --jq .tree[].path"}; !slices.Equal(gh.calls, want) {
+		t.Errorf("gh calls = %q, want %q", gh.calls, want)
+	}
+	env.GH = (&fakeGH{fail: true}).run
+	missing, err = env.notOnMain(ctx, "CBX1/backend", apiTestDir, []string{"SegmentApiTest", "CampaignDeleteConfirmTest"})
+	if err != nil || !slices.Equal(missing, []string{"CampaignDeleteConfirmTest"}) {
+		t.Errorf("gh failing too keeps the clone's answer: missing %q, %v", missing, err)
 	}
 }
 
@@ -138,36 +169,48 @@ func TestWithNoCloneGHListsMain(t *testing.T) {
 	ctx := context.Background()
 	gh := &fakeGH{tree: apiMain}
 	env := Env{GH: gh.run, Clones: t.TempDir()}
-	missing, err := env.notOnMain(ctx, "CBX1/frontend", []string{"tests/test-research-record.spec.ts", "tests/test-made-up.spec.ts"})
+	missing, err := env.notOnMain(ctx, "CBX1/frontend", "", []string{"tests/test-research-record.spec.ts", "tests/test-made-up.spec.ts"})
 	if err != nil || !slices.Equal(missing, []string{"tests/test-made-up.spec.ts"}) {
 		t.Errorf("gh's tree of frontend main: missing %q, %v", missing, err)
 	}
 	if want := []string{"api repos/CBX1/frontend/git/trees/main?recursive=1 --jq .tree[].path"}; !slices.Equal(gh.calls, want) {
 		t.Errorf("gh calls = %q, want %q", gh.calls, want)
 	}
+	gh = &fakeGH{tree: apiMain}
+	env.GH = gh.run
+	missing, err = env.notOnMain(ctx, "CBX1/backend", apiTestDir, []string{"CampaignDeleteConfirmTest", "src/test/java/com/api/tests/segment/SegmentApiTest.java", "PlannerTest"})
+	if err != nil || !slices.Equal(missing, []string{"PlannerTest"}) {
+		t.Errorf("gh's tree of backend's api-automation/: missing %q, %v", missing, err)
+	}
+	if want := []string{"api repos/CBX1/backend/git/trees/main:api-automation/src/test/java?recursive=1 --jq .tree[].path"}; !slices.Equal(gh.calls, want) {
+		t.Errorf("gh calls = %q, want %q", gh.calls, want)
+	}
 	gh = &fakeGH{fail: true}
-	if got := (Env{GH: gh.run}).reasonWhy(ctx, "Not needed: covered by SegmentApiTest on api-automation main; the results it asserts don't change.", apiTest); !strings.Contains(got, "couldn't look for on CBX1/api-automation main (HTTP 502") {
+	if got := (Env{GH: gh.run}).reasonWhy(ctx, "Not needed: covered by SegmentApiTest under backend api-automation/ on main; the results it asserts don't change.", apiTest); !strings.Contains(got, "couldn't look for on CBX1/backend main under api-automation/src/test/java/ (HTTP 502") {
 		t.Errorf("gh failing to list main: %q", got)
 	}
 }
 
-func TestALinkHoldsOnlyOpenOrMergedAndLinkingBack(t *testing.T) {
+func TestALinkHoldsOnlyOpenOrMergedLinkingBackWithItsTest(t *testing.T) {
 	ctx := context.Background()
-	self := "CBX1/backend#7776"
+	self := "CBX1/python-backend#1643"
+	test := []string{apiFile}
 	for _, c := range []struct {
 		name   string
 		nums   []string
 		linked map[string]linkedPR
 		want   string // in the why; "" holds
 	}{
-		{"open, linking back by URL", []string{"1069"}, map[string]linkedPR{"1069": {"OPEN", "Backend: https://github.com/CBX1/backend/pull/7776, which removes the flag."}}, ""},
-		{"merged, linking back by reference", []string{"1069"}, map[string]linkedPR{"1069": {"MERGED", "API test for cbx1/backend#7776 (CB-1)."}}, ""},
-		{"closed without merging", []string{"1002"}, map[string]linkedPR{"1002": {"CLOSED", "API test for CBX1/backend#7776."}}, "CBX1/api-automation#1002 is closed without merging"},
-		{"open, linking another PR", []string{"1069"}, map[string]linkedPR{"1069": {"OPEN", "API test for CBX1/backend#77761 and https://github.com/CBX1/backend/pull/777."}}, "CBX1/api-automation#1069 doesn't link back to CBX1/backend#7776"},
-		{"open, linking back only in a comment", []string{"1069"}, map[string]linkedPR{"1069": {"OPEN", "<!-- CBX1/backend#7776 -->"}}, "doesn't link back"},
-		{"no such PR", []string{"9"}, nil, "ox couldn't read CBX1/api-automation#9 (gh: GraphQL"},
-		{"a closed one, then one that holds", []string{"1002", "1069"}, map[string]linkedPR{"1002": {"CLOSED", ""}, "1069": {"OPEN", "CBX1/backend#7776"}}, ""},
-		{"two that don't", []string{"1002", "1069"}, map[string]linkedPR{"1002": {"CLOSED", ""}, "1069": {"OPEN", ""}}, "closed without merging: link the test PR that's open or merged; CBX1/api-automation#1069 doesn't link back"},
+		{"open, linking back by URL, adding its test", []string{"7776"}, map[string]linkedPR{"7776": {"OPEN", "For https://github.com/CBX1/python-backend/pull/1643, which removes the flag.", test}}, ""},
+		{"merged, linking back by reference, changing a test", []string{"7776"}, map[string]linkedPR{"7776": {"MERGED", "API test for cbx1/python-backend#1643 (CB-1).", []string{"modified api-automation/src/test/java/com/api/tests/segment/SegmentApiTest.java"}}}, ""},
+		{"closed without merging", []string{"7002"}, map[string]linkedPR{"7002": {"CLOSED", "API test for CBX1/python-backend#1643.", test}}, "CBX1/backend#7002 is closed without merging"},
+		{"open, linking another PR", []string{"7776"}, map[string]linkedPR{"7776": {"OPEN", "For CBX1/python-backend#16431 and https://github.com/CBX1/python-backend/pull/164.", test}}, "CBX1/backend#7776 doesn't link back to CBX1/python-backend#1643"},
+		{"open, linking back only in a comment", []string{"7776"}, map[string]linkedPR{"7776": {"OPEN", "<!-- CBX1/python-backend#1643 -->", test}}, "doesn't link back"},
+		{"open, linking back, with no api test", []string{"7776"}, map[string]linkedPR{"7776": {"OPEN", "For CBX1/python-backend#1643.", []string{"modified application/src/main/java/Planner.java", "added application/src/test/java/PlannerTest.java"}}}, "CBX1/backend#7776 adds or changes no test under api-automation/src/test/java/com/api/tests/"},
+		{"open, linking back, only removing a test", []string{"7776"}, map[string]linkedPR{"7776": {"OPEN", "For CBX1/python-backend#1643.", []string{"removed api-automation/src/test/java/com/api/tests/segment/SegmentApiTest.java"}}}, "adds or changes no test"},
+		{"no such PR", []string{"9"}, nil, "ox couldn't read CBX1/backend#9 (gh: GraphQL"},
+		{"a closed one, then one that holds", []string{"7002", "7776"}, map[string]linkedPR{"7002": {"CLOSED", "", test}, "7776": {"OPEN", "CBX1/python-backend#1643", test}}, ""},
+		{"two that don't", []string{"7002", "7776"}, map[string]linkedPR{"7002": {"CLOSED", "", test}, "7776": {"OPEN", "", test}}, "its CBX1/backend link doesn't hold: CBX1/backend#7002 is closed without merging: link the backend PR that's open or merged; CBX1/backend#7776 doesn't link back"},
 	} {
 		gh := &fakeGH{linked: c.linked}
 		got := (Env{GH: gh.run}).linkWhy(ctx, c.nums, self)
@@ -176,7 +219,7 @@ func TestALinkHoldsOnlyOpenOrMergedAndLinkingBack(t *testing.T) {
 		}
 	}
 	gh := &fakeGH{}
-	if got := (Env{GH: gh.run}).linkWhy(ctx, []string{"1069"}, ""); !strings.Contains(got, "isn't open yet") || len(gh.calls) != 0 {
+	if got := (Env{GH: gh.run}).linkWhy(ctx, []string{"7776"}, ""); !strings.Contains(got, "isn't open yet") || len(gh.calls) != 0 {
 		t.Errorf("a PR not open yet: %q, gh calls %q", got, gh.calls)
 	}
 }

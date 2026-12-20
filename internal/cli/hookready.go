@@ -21,17 +21,21 @@ var hookReadyCmd = &cobra.Command{
 for review (gh pr ready, gh pr edit --add-label ready-for-review, or gh pr create
 without --draft) passes only once the PR's tests are in, or its body says why
 none are needed:
-- CBX1/backend, python-backend and hermes: the body links its api-automation
-  PR (a github.com/CBX1/api-automation/pull/<n> URL or CBX1/api-automation#<n>),
-  open or merged and linking back; or an "## API automation" section gives a
-  checked reason: a pure refactor, covered by named tests that are on
-  api-automation main, or what the suite can't reach. A promise, a bare N/A or
-  a reason under 8 words is sent back.
+- CBX1/backend: the PR's own diff adds or changes a test under
+  api-automation/src/test/java/com/api/tests/. python-backend and hermes: the
+  body links the CBX1/backend PR that does (a github.com/CBX1/backend/pull/<n>
+  URL or CBX1/backend#<n>), open or merged and linking back. A link to the
+  standalone CBX1/api-automation repo, locked since 2026-12-19, is sent back.
+  Otherwise an "## API automation" section gives a checked reason: a pure
+  refactor, covered by named tests under backend api-automation/ on main, or
+  what the suite can't reach. A promise, a bare N/A or a reason under 8
+  words is sent back.
 - CBX1/frontend: the PR's own diff adds or changes a Playwright spec under
   tests/, or an "## E2E" section gives the reason the same way (named specs on
   frontend main); typescript-backend code (app/api/, agentic/,
-  instrumentation.ts) also needs what backend does.
-A PR whose every file is docs, config, CI or tests skips the test. A draft
+  instrumentation.ts) also needs what python-backend does.
+A PR whose every file is docs, config, CI or tests (every file under
+api-automation/ counts as tests) skips the test. A draft
 never carries the ready-for-review label on a CBX1 repo: adding it to a
 draft, or opening a draft with it, is sent back. Anything else is sent back
 saying what to add.

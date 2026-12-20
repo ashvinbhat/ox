@@ -22,8 +22,7 @@ func shipRepo(t *testing.T, url string) string {
 }
 
 // fakeShipGH puts a gh first on PATH that logs each call, answers pr view
-// with $FAKE_GH_VIEW, pr view of an api-automation PR with
-// $FAKE_GH_LINKED, gh api's files with $FAKE_GH_FILES and pr create with
+// with $FAKE_GH_VIEW, gh api's files with $FAKE_GH_FILES and pr create with
 // a URL, and passes the rest. HOME is a temp dir, with no clones.
 func fakeShipGH(t *testing.T) (calls func() []string) {
 	t.Helper()
@@ -34,8 +33,7 @@ func fakeShipGH(t *testing.T) (calls func() []string) {
 	log := filepath.Join(t.TempDir(), "gh.log")
 	script := `#!/bin/sh
 printf '%s\n' "$1 $2 $3" >> "$FAKE_GH_LOG"
-case "$1 $2 $5" in
-"pr view CBX1/api-automation") printf '%s\n' "$FAKE_GH_LINKED" ;;
+case "$1 $2" in
 "pr view"*) printf '%s\n' "$FAKE_GH_VIEW" ;;
 "api repos/"*) printf '%s\n' "$FAKE_GH_FILES" ;;
 "pr create"*) echo "https://github.com/CBX1/backend/pull/9" ;;
@@ -53,7 +51,7 @@ esac
 	}
 }
 
-func TestMarkReadyWaitsForTheAPIAutomationLink(t *testing.T) {
+func TestMarkReadyWaitsForTheAPIAutomationTest(t *testing.T) {
 	calls := fakeShipGH(t)
 	backend := shipRepo(t, "git@github.com:CBX1/backend.git")
 
@@ -73,16 +71,21 @@ func TestMarkReadyWaitsForTheAPIAutomationLink(t *testing.T) {
 	}
 
 	view("API automation: https://github.com/CBX1/api-automation/pull/812")
-	t.Setenv("FAKE_GH_LINKED", `{"state":"OPEN","body":"API test for CBX1/backend#9."}`)
-	if msg, err := ghReady(backend); err != nil {
-		t.Errorf("ghReady on a linked backend PR = %q, %v", msg, err)
+	if msg, err := ghReady(backend); err == nil || !strings.Contains(msg, "CBX1/api-automation has been locked since 2026-12-19") {
+		t.Errorf("ghReady on a backend PR linking the locked repo = %q, %v", msg, err)
 	}
-	if got := strings.Join(calls(), "|"); got != "pr view --json|api repos/CBX1/backend/pulls/9/files --paginate|pr view 812|pr ready |pr edit --add-label" {
+	calls()
+	view("Fix the planner.")
+	t.Setenv("FAKE_GH_FILES", "modified application/src/main/java/ai/cbx1/Planner.java\nadded api-automation/src/test/java/com/api/tests/PlannerApiTest.java")
+	if msg, err := ghReady(backend); err != nil {
+		t.Errorf("ghReady on a backend PR with its api test = %q, %v", msg, err)
+	}
+	if got := strings.Join(calls(), "|"); got != "pr view --json|api repos/CBX1/backend/pulls/9/files --paginate|pr ready |pr edit --add-label" {
 		t.Errorf("gh calls = %q", got)
 	}
 
 	if _, err := CreatePR(backend, "CB-1: Fix", "Fix the planner.", false); err == nil || !strings.Contains(err.Error(), "A new CBX1/backend PR can't go ready") {
-		t.Errorf("a ready backend PR with no link = %v", err)
+		t.Errorf("a ready backend PR with no test = %v", err)
 	}
 	if got := calls(); len(got) != 1 || got[0] != "" {
 		t.Errorf("gh ran %q for a refused PR", got)
